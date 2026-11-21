@@ -205,20 +205,12 @@ PODS:
   - PromisesObjC (2.4.0)
   - PromisesSwift (2.4.0):
     - PromisesObjC (= 2.4.0)
-  - purchases_flutter (9.10.3):
+  - purchases_flutter (10.19.1):
     - Flutter
-    - PurchasesHybridCommon (= 17.26.0)
-  - purchases_ui_flutter (9.10.3):
-    - Flutter
-    - PurchasesHybridCommonUI (= 17.26.0)
-  - PurchasesHybridCommon (17.26.0):
-    - RevenueCat (= 5.52.0)
-  - PurchasesHybridCommonUI (17.26.0):
-    - PurchasesHybridCommon (= 17.26.0)
-    - RevenueCatUI (= 5.52.0)
-  - RevenueCat (5.52.0)
-  - RevenueCatUI (5.52.0):
-    - RevenueCat (= 5.52.0)
+    - PurchasesHybridCommon (= 19.17.2)
+  - PurchasesHybridCommon (19.17.2):
+    - RevenueCat (= 5.99.0)
+  - RevenueCat (5.99.0)
   - share_plus (0.0.1):
     - Flutter
   - shared_preferences_foundation (0.0.1):
@@ -251,7 +243,6 @@ DEPENDENCIES:
   - path_provider_foundation (from `.symlinks/plugins/path_provider_foundation/darwin`)
   - permission_handler_apple (from `.symlinks/plugins/permission_handler_apple/ios`)
   - purchases_flutter (from `.symlinks/plugins/purchases_flutter/ios`)
-  - purchases_ui_flutter (from `.symlinks/plugins/purchases_ui_flutter/ios`)
   - share_plus (from `.symlinks/plugins/share_plus/ios`)
   - shared_preferences_foundation (from `.symlinks/plugins/shared_preferences_foundation/darwin`)
   - sqflite_darwin (from `.symlinks/plugins/sqflite_darwin/darwin`)
@@ -285,9 +276,7 @@ SPEC REPOS:
     - PromisesObjC
     - PromisesSwift
     - PurchasesHybridCommon
-    - PurchasesHybridCommonUI
     - RevenueCat
-    - RevenueCatUI
 
 EXTERNAL SOURCES:
   app_links:
@@ -328,8 +317,6 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/permission_handler_apple/ios"
   purchases_flutter:
     :path: ".symlinks/plugins/purchases_flutter/ios"
-  purchases_ui_flutter:
-    :path: ".symlinks/plugins/purchases_ui_flutter/ios"
   share_plus:
     :path: ".symlinks/plugins/share_plus/ios"
   shared_preferences_foundation:
@@ -383,12 +370,9 @@ SPEC CHECKSUMS:
   permission_handler_apple: 4ed2196e43d0651e8ff7ca3483a069d469701f2d
   PromisesObjC: f5707f49cb48b9636751c5b2e7d227e43fba9f47
   PromisesSwift: 9d77319bbe72ebf6d872900551f7eeba9bce2851
-  purchases_flutter: 5727d7312e3a565aee127fe69af0b1d9b5544f2d
-  purchases_ui_flutter: 8413f7693193409b65cb79d4f58437aaee09252c
-  PurchasesHybridCommon: 93399cb2ba29164dbab79d6398e79f7723b41653
-  PurchasesHybridCommonUI: ebbb750fc4592418a15a16c88061dd8734a509db
-  RevenueCat: 946aceaf97c1eee083dd7fad65a0e0d0c64c837e
-  RevenueCatUI: 9e4a7e2ccff6b4fc9becd72b7efc9476c458e936
+  purchases_flutter: e835a212175a42c86eda660b9f3bf555f7d666ad
+  PurchasesHybridCommon: b1b74239edae2a2233dfc3ef7ab8fc9a0cd69fab
+  RevenueCat: 8e91d216b71708bb2c97be0aa86f47bfdb450655
   share_plus: 50da8cb520a8f0f65671c6c6a99b3617ed10a58a
   shared_preferences_foundation: 9e1978ff2562383bd5676f64ec4e9aa8fa06a6f7
   sqflite_darwin: 20b2a3a3b70e43edae938624ce550a3cbf66a3d0

@@ -55,8 +55,10 @@ dependencies:
   hive: ^2.2.3
   hive_flutter: ^1.1.0
   crypto: ^3.0.7
-  purchases_flutter: ^9.10.3
-  purchases_ui_flutter: ^9.10.3
+  # 10.19.1+: RevenueCat iOS 5.99, which compiles with Xcode 27 / Swift 6.4
+  # (5.52 failed: "invalid redeclaration of synthesized memberwise init").
+  # purchases_ui_flutter was removed: VoyZa draws its own paywall.
+  purchases_flutter: ^10.19.1
   google_maps_url_extractor: ^2.0.1
   in_app_review: ^2.0.10
   device_info_plus: ^12.4.0

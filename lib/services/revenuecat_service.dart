@@ -516,7 +516,7 @@ class RevenueCatService {
   Future<void> syncPurchases() async {
     await waitForInitialization();
     try {
-      await Purchases.syncPurchases();
+      await Purchases.syncPurchasesForResult();
       debugPrint('RevenueCatService: Purchases synced');
     } catch (e) {
       debugPrint('RevenueCatService: Failed to sync purchases - $e');
