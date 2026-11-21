@@ -4,10 +4,22 @@ import Flutter
 import UIKit
 import GoogleMaps
 import Firebase
+import app_links
 
 @main
 @objc class AppDelegate: FlutterAppDelegate {
-  private let metaAds = MetaAdsBridge()
+  /// The app's one Flutter engine. It starts here, at launch, and every
+  /// plugin registers on it here, at the same moment as before the move to
+  /// scenes.
+  ///
+  /// iOS 27 stops at launch any app built with its SDK that has no scene
+  /// delegate. With a scene, Flutter's default is to create the engine later,
+  /// when the window appears, and plugins that set themselves up when the app
+  /// finishes launching would miss that moment: firebase_messaging does
+  /// (push token, notification taps, getInitialMessage). SceneDelegate below
+  /// only puts this engine on screen.
+  let flutterEngine = FlutterEngine(name: "voyza")
+  let metaAds = MetaAdsBridge()
 
   override func application(
     _ application: UIApplication,
@@ -19,43 +31,91 @@ import Firebase
     // Initialize Google Maps with API key
     GMSServices.provideAPIKey("AIzaSyDuBPtEpO7gM7409RVrkTkXWimCKmNkgw8")
 
-    GeneratedPluginRegistrant.register(with: self)
+    flutterEngine.run()
+    GeneratedPluginRegistrant.register(with: flutterEngine)
 
     // Ads measurement. Only listens here; Meta's SDK starts when Dart says
     // the person has allowed it (see MetaAdsBridge below).
-    if let bridgeRegistrar = self.registrar(forPlugin: "MetaAdsBridge") {
-      metaAds.attach(to: bridgeRegistrar.messenger())
-    }
+    metaAds.attach(to: flutterEngine.binaryMessenger)
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
+}
 
-  // Links that open the app. Both overrides hand everything on to Flutter's
-  // plugins exactly as before; the bridge only looks at links from a Meta ad.
-  // If the app ever moves to the UIScene lifecycle these stop being called
-  // and the same two lines belong in the scene delegate.
-  override func application(
-    _ app: UIApplication,
-    open url: URL,
-    options: [UIApplication.OpenURLOptionsKey: Any] = [:]
-  ) -> Bool {
-    metaAds.noteOpened(url, options: options)
-    return super.application(app, open: url, options: options)
+/// The app's window. Info.plist names this class in UIApplicationSceneManifest.
+/// It shows the engine AppDelegate started and passes on the links the app is
+/// opened with.
+///
+/// Links that arrive while the app runs reach the plugins (app_links among
+/// them) through FlutterSceneDelegate. The link a cold start brings arrives
+/// only in `willConnectTo`, and app_links 6.x cannot read it from there, so it
+/// is handed over below. app_links 7 reads scenes itself: drop the hand-over
+/// when upgrading (supabase_flutter 2.10 holds app_links at 6.x).
+///
+/// Meta's SDK sees a link only if it came from a Meta ad
+/// (MetaAdsBridge.noteOpened decides).
+final class SceneDelegate: FlutterSceneDelegate {
+  override func scene(
+    _ scene: UIScene,
+    willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions
+  ) {
+    if let windowScene = scene as? UIWindowScene,
+       let app = UIApplication.shared.delegate as? AppDelegate {
+      let root: FlutterViewController
+      if let shown = app.flutterEngine.viewController {
+        root = shown
+      } else {
+        root = FlutterViewController(engine: app.flutterEngine, nibName: nil, bundle: nil)
+        // The launch screen stays up until Flutter draws its first frame.
+        root.loadDefaultSplashScreenView()
+      }
+      let window = UIWindow(windowScene: windowScene)
+      window.rootViewController = root
+      self.window = window
+      window.makeKeyAndVisible()
+    }
+    // With the window in place, Flutter ties the engine to this scene.
+    super.scene(scene, willConnectTo: session, options: connectionOptions)
+
+    for context in connectionOptions.urlContexts {
+      noteOpened(context)
+      AppLinks.shared.handleLink(url: context.url)
+    }
+    for activity in connectionOptions.userActivities {
+      guard let url = activity.webpageURL else { continue }
+      if activity.activityType == NSUserActivityTypeBrowsingWeb {
+        metaAds?.noteOpened(url, options: [:])
+      }
+      AppLinks.shared.handleLink(url: url)
+    }
   }
 
-  override func application(
-    _ application: UIApplication,
-    continue userActivity: NSUserActivity,
-    restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void
-  ) -> Bool {
+  override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+    URLContexts.forEach(noteOpened)
+    super.scene(scene, openURLContexts: URLContexts)
+  }
+
+  override func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
     if userActivity.activityType == NSUserActivityTypeBrowsingWeb,
        let url = userActivity.webpageURL {
-      metaAds.noteOpened(url, options: [:])
+      metaAds?.noteOpened(url, options: [:])
     }
-    return super.application(
-      application,
-      continue: userActivity,
-      restorationHandler: restorationHandler
-    )
+    super.scene(scene, continue: userActivity)
+  }
+
+  private var metaAds: MetaAdsBridge? {
+    (UIApplication.shared.delegate as? AppDelegate)?.metaAds
+  }
+
+  private func noteOpened(_ context: UIOpenURLContext) {
+    var options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+    if let source = context.options.sourceApplication {
+      options[.sourceApplication] = source
+    }
+    if let annotation = context.options.annotation {
+      options[.annotation] = annotation
+    }
+    metaAds?.noteOpened(context.url, options: options)
   }
 }
 
