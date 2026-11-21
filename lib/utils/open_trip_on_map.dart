@@ -10,6 +10,7 @@ import '../providers/map_ui_state_provider.dart';
 import '../providers/onboarding_checklist_provider.dart';
 import '../providers/onboarding_provider.dart';
 import '../providers/trip_provider.dart';
+import 'trip_dates.dart';
 
 /// Index of the Map tab on the home screen.
 const int mapTabIndex = 1;
@@ -29,6 +30,17 @@ Future<bool> setMapTrip(WidgetRef ref, Trip trip) async {
       .read(checklistProvider.notifier)
       .mark(ChecklistStep.activateTrip, silent: true);
   return true;
+}
+
+/// The map shows no trip: the places saved without one, on today. The
+/// trip's pins and route leave `TripNotifier` at once; the loose places
+/// arrive through the locations stream (it restarts on the id).
+Future<void> showNoTripOnMap(WidgetRef ref, {DateTime? now}) async {
+  if (ref.read(localActiveTripIdProvider) == null) return;
+  ref.read(tripProvider.notifier).clearTrip();
+  await ref.read(localActiveTripIdProvider.notifier).deactivateTrip();
+  ref.read(allDaysModeProvider.notifier).state = false;
+  ref.read(selectedDateProvider.notifier).state = dayKey(now ?? DateTime.now());
 }
 
 /// [setMapTrip], then the landing day and the Map tab.

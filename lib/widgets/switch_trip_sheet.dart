@@ -4,15 +4,17 @@ import 'package:intl/intl.dart';
 
 import '../models/trip.dart';
 import '../providers/local_active_trip_provider.dart';
+import '../providers/location_provider.dart';
 import '../providers/onboarding_provider.dart';
 import '../providers/trip_collaborator_provider.dart';
 import '../providers/user_trip_provider.dart';
 import '../utils/countries.dart';
 import '../utils/open_trip_on_map.dart';
 
-/// "Which trip should the map show?" — every trip the user can open, the
-/// current one marked. Picking one makes it the map trip and lands on its
-/// day. With no trips at all it points to the Trips tab instead.
+/// "Which trip should the map show?" — "No trip" (the places saved without
+/// one) and every trip the user can open, the current one marked. Picking
+/// a trip makes it the map trip and lands on its day; "No trip" clears it.
+/// With no trips at all it also points to the Trips tab.
 Future<void> showSwitchTripSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
@@ -33,6 +35,7 @@ class SwitchTripSheet extends ConsumerWidget {
     final own = ref.watch(userTripsProvider);
     final shared = ref.watch(sharedTripsProvider);
     final onMapId = ref.watch(localActiveTripIdProvider);
+    final looseCount = ref.watch(ownLoosePlaceCountProvider);
 
     return DraggableScrollableSheet(
       initialChildSize: 0.55,
@@ -70,8 +73,13 @@ class SwitchTripSheet extends ConsumerWidget {
                 child: own.isLoading && !own.hasValue
                     ? const Center(
                         child: CircularProgressIndicator(strokeWidth: 2))
-                    : _list(context, ref, scrollController,
-                        _rows(own.valueOrNull, shared.valueOrNull), onMapId),
+                    : _list(
+                        context,
+                        ref,
+                        scrollController,
+                        _rows(own.valueOrNull, shared.valueOrNull),
+                        onMapId,
+                        looseCount),
               ),
             ],
           ),
@@ -109,42 +117,85 @@ class SwitchTripSheet extends ConsumerWidget {
     return [...mine, ...theirs];
   }
 
+  /// The places saved without a trip, shown on the map like a trip is.
+  Widget _noTripRow(
+      BuildContext context, WidgetRef ref, String? onMapId, int looseCount) {
+    final theme = Theme.of(context);
+    final onMap = onMapId == null;
+    return ListTile(
+      key: const ValueKey('switch-trip-no-trip'),
+      leading:
+          Icon(Icons.bookmark_border_rounded, color: theme.colorScheme.primary),
+      title: const Text('No trip'),
+      subtitle: Text(
+        looseCount == 0
+            ? 'Places you save without a trip'
+            : looseCount == 1
+                ? '1 place saved without a trip'
+                : '$looseCount places saved without a trip',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: onMap
+          ? Text('On the map',
+              style: theme.textTheme.labelMedium
+                  ?.copyWith(color: theme.colorScheme.primary))
+          : const Icon(Icons.chevron_right),
+      selected: onMap,
+      onTap: onMap
+          ? () => Navigator.of(context).pop()
+          : () async {
+              await showNoTripOnMap(ref);
+              if (context.mounted) Navigator.of(context).pop();
+            },
+    );
+  }
+
   Widget _list(BuildContext context, WidgetRef ref, ScrollController controller,
-      List<_Row> rows, String? onMapId) {
+      List<_Row> rows, String? onMapId, int looseCount) {
     final theme = Theme.of(context);
     if (rows.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Create a trip first — the map draws one trip at a time.',
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-              textAlign: TextAlign.center,
+      return ListView(
+        controller: controller,
+        padding: const EdgeInsets.fromLTRB(8, 4, 8, 24),
+        children: [
+          _noTripRow(context, ref, onMapId, looseCount),
+          const Divider(height: 1, indent: 56),
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Create a trip first — the map draws one trip at a time.',
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    ref.read(mainTabRequestProvider.notifier).state = 0;
+                  },
+                  icon: const Icon(Icons.add),
+                  label: const Text('Create a trip'),
+                ),
+              ],
             ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: () {
-                Navigator.of(context).pop();
-                ref.read(mainTabRequestProvider.notifier).state = 0;
-              },
-              icon: const Icon(Icons.add),
-              label: const Text('Create a trip'),
-            ),
-          ],
-        ),
+          ),
+        ],
       );
     }
 
     return ListView.separated(
       controller: controller,
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 24),
-      itemCount: rows.length,
+      itemCount: rows.length + 1,
       separatorBuilder: (_, __) => const Divider(height: 1, indent: 56),
       itemBuilder: (context, i) {
-        final row = rows[i];
+        if (i == 0) return _noTripRow(context, ref, onMapId, looseCount);
+        final row = rows[i - 1];
         final trip = row.trip;
         final onMap = trip.id == onMapId;
         return ListTile(

@@ -59,6 +59,24 @@ final tripCardStatsProvider = Provider<Map<String, TripCardStats>>((ref) {
 /// watchLocations() stream that immediately emits the full Hive snapshot, propagating
 /// through TripNotifier → cachedMarkerBitmapsProvider → finalMarkersProvider →
 /// map blink.  currentUserIdProvider only changes on login / logout.
+/// A place saved without a trip that belongs on this person's "No trip"
+/// map: a guest's own on-device rows, or a signed-in user's own rows (a
+/// stale row from another account that used this device is left out).
+bool isOwnLoosePlace(SavedLocation l, {required String? userId}) {
+  if (l.tripId != null && l.tripId!.isNotEmpty) return false;
+  return userId == null ? l.source == 'local' : l.userId == userId;
+}
+
+/// How many places this person saved without a trip: the trip switcher's
+/// "No trip" row.
+final ownLoosePlaceCountProvider = Provider<int>((ref) {
+  final userId = ref.watch(currentUserIdProvider);
+  return ref.watch(savedLocationsProvider.select((rows) =>
+      (rows.valueOrNull ?? const <SavedLocation>[])
+          .where((l) => isOwnLoosePlace(l, userId: userId))
+          .length));
+});
+
 final filteredLocationsForMapProvider =
     StreamProvider<List<SavedLocation>>((ref) async* {
   // Watch ONLY the resolved trip id — never the AsyncValue itself. Every
@@ -98,9 +116,11 @@ final filteredLocationsForMapProvider =
           'filteredLocationsForMapProvider: ✅ Trip $activeTripId active → emitting ${filtered.length}/${locations.length} locations');
       yield filtered;
     } else if (!isAuthenticated) {
-      // Anonymous user with no active trip: show all local locations
+      // Guest with no trip on the map: their places saved without a trip.
+      // (Guests have trips too since local trips landed; their stops must
+      // not leak onto the "No trip" map.)
       final localLocations =
-          locations.where((loc) => loc.source == 'local').toList();
+          locations.where((loc) => isOwnLoosePlace(loc, userId: null)).toList();
       debugPrint(
           'filteredLocationsForMapProvider: Anonymous mode → emitting ${localLocations.length} local locations');
       yield localLocations;
@@ -109,9 +129,7 @@ final filteredLocationsForMapProvider =
       // The userId filter prevents stale entries from a previous user (who shared this
       // device) from appearing on the current user's map.
       final unassignedLocations = locations
-          .where((loc) =>
-              (loc.tripId == null || loc.tripId!.isEmpty) &&
-              loc.userId == currentUserId)
+          .where((loc) => isOwnLoosePlace(loc, userId: currentUserId))
           .toList();
       debugPrint(
           'filteredLocationsForMapProvider: No trip active (authenticated) → emitting ${unassignedLocations.length} unassigned locations');

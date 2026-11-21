@@ -3382,7 +3382,7 @@ class _PickTripPill extends StatelessWidget {
                         color: Colors.white, size: 18),
                     SizedBox(width: 8),
                     Text(
-                      'Pick a trip to show',
+                      'No trip on the map',
                       style: TextStyle(
                         color: Colors.white,
                         fontSize: 14,

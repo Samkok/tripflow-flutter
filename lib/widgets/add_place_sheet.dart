@@ -33,7 +33,9 @@ enum AddPlaceSegment { search, nearby, paste }
 /// page's button, a day's "+", the map long-press, the accommodation
 /// prompt. Bound to one [trip] (null on a trip-less map: loose places) and
 /// one [day], shown in the header so the person always knows where the
-/// place will land. Stays open after an add for the next one.
+/// place will land. With a trip, the header also offers "No trip": the
+/// place is saved without one, dated today, and shows on the map's "No
+/// trip" view. Stays open after an add for the next one.
 Future<void> showAddPlaceSheet(
   BuildContext context, {
   required Trip? trip,
@@ -106,10 +108,18 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
   /// state is app-lifetime, so clearing it after unmount is safe.
   late final PaginatedSearchNotifier _search;
 
-  Trip? get _trip => widget.trip;
+  /// Where the next place goes: the bound trip, or no trip (switchable in
+  /// the header when the sheet was opened for a trip).
+  late Trip? _target = widget.trip;
+  late DateTime _day = widget.day;
+
+  Trip? get _trip => _target;
   PlacesGateway get _places => ref.read(placesGatewayProvider);
-  String get _targetName => _trip?.name ?? 'your places';
-  String get _dayLabel => DayLabeler.forTrip(_trip)(widget.day);
+  String get _dayLabel => DayLabeler.forTrip(_trip)(_day);
+
+  /// "to Tokyo" / "without a trip", for the success toasts.
+  String get _addedWhere =>
+      _trip == null ? 'without a trip' : 'to ${_trip!.name}';
 
   @override
   void initState() {
@@ -150,7 +160,7 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
 
   /// The rows of this trip (or the loose places) planned on the day.
   Iterable<SavedLocation> _rowsOnDay() {
-    final day = dayKey(widget.day);
+    final day = dayKey(_day);
     final all =
         ref.read(savedLocationsProvider).valueOrNull ?? const <SavedLocation>[];
     return all.where((l) =>
@@ -192,7 +202,7 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
       context,
       details,
       trip: _trip,
-      day: widget.day,
+      day: _day,
       tag: tag,
       tagConfirmed: tagConfirmed,
       skipLimitCheck: skipLimitCheck,
@@ -261,7 +271,7 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
       }
       final added = await _add(details);
       if (!mounted || !added) return;
-      AppToast.success(context, 'Added ${details.name} to $_targetName');
+      _toastAdded(details.name);
       _resetSearch();
     } catch (e) {
       if (mounted) AppToast.error(context, 'Error: $e');
@@ -316,7 +326,7 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
       }
       final added = await _add(details);
       if (!mounted || !added) return;
-      AppToast.success(context, 'Added ${details.name} to $_targetName');
+      _toastAdded(details.name);
       setState(() => _pasteController.clear());
     } catch (e) {
       if (mounted) AppToast.error(context, 'Failed to decode URL: $e');
@@ -377,12 +387,8 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
         if (added) names.add(details.name);
       }
       if (names.isEmpty) return;
-      AppToast.success(
-        context,
-        names.length == 1
-            ? 'Added ${names.first} to $_targetName'
-            : 'Added ${names.length} locations to $_targetName',
-      );
+      _toastAdded(
+          names.length == 1 ? names.first : '${names.length} locations');
       if (_trip?.id == ref.read(localActiveTripIdProvider)) {
         ref.read(mapUIStateProvider.notifier).clearHighlights();
       }
@@ -390,6 +396,38 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
     } finally {
       if (mounted) setState(() => _busy = null);
     }
+  }
+
+  /// "Added Café to Tokyo". A place saved without a trip while the map
+  /// shows one is not on screen, so the toast says where to find it.
+  void _toastAdded(String what) {
+    final hidden = _trip == null && ref.read(localActiveTripIdProvider) != null;
+    AppToast.success(
+      context,
+      hidden
+          ? 'Added $what without a trip. To see it, tap the trip name on '
+              'the map and pick No trip.'
+          : 'Added $what $_addedWhere',
+    );
+  }
+
+  /// Switches where the next place goes. "No trip" is dated today: an
+  /// undated place shows on no day of the map.
+  Future<void> _setTarget(bool toTrip) async {
+    if (toTrip == (_target != null)) return;
+    if (!toTrip) {
+      // A view-only member skipped the Pro question at the door; their own
+      // places without a trip still need Pro.
+      final ok = await SubscriptionLimitService.ensureCanAdd(context);
+      if (!ok || !mounted) return;
+    }
+    setState(() {
+      _target = toTrip ? widget.trip : null;
+      _day = toTrip ? widget.day : dayKey(DateTime.now());
+    });
+    // Results lean to the target's country: ask again for the new one.
+    final query = _searchController.text;
+    if (query.isNotEmpty) _onSearchChanged(query);
   }
 
   // ── Build ────────────────────────────────────────────────────────────
@@ -505,13 +543,7 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
                       ?.copyWith(fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  '$_targetName · $_dayLabel',
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                _targetLine(theme),
               ],
             ),
           ),
@@ -520,6 +552,50 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
             icon: const Icon(Icons.close),
             onPressed: () => Navigator.of(context).pop(),
           ),
+        ],
+      ),
+    );
+  }
+
+  /// "Tokyo · Day 3". Opened for a trip, it is a menu: the trip or "No
+  /// trip". On a map with no trip there is nothing to choose.
+  Widget _targetLine(ThemeData theme) {
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final style = theme.textTheme.bodySmall?.copyWith(color: muted);
+    final label = '${_trip?.name ?? 'No trip'} · $_dayLabel';
+    final trip = widget.trip;
+    if (trip == null) {
+      return Text(label,
+          style: style, maxLines: 1, overflow: TextOverflow.ellipsis);
+    }
+    return PopupMenuButton<bool>(
+      key: const ValueKey('add-place-target'),
+      tooltip: 'Where the place goes',
+      position: PopupMenuPosition.under,
+      onSelected: _setTarget,
+      itemBuilder: (_) => [
+        CheckedPopupMenuItem<bool>(
+          value: true,
+          checked: _target != null,
+          child: Text(trip.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+        CheckedPopupMenuItem<bool>(
+          value: false,
+          checked: _target == null,
+          child: const Text('No trip'),
+        ),
+      ],
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(label,
+                style: style?.copyWith(color: theme.colorScheme.primary),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis),
+          ),
+          Icon(Icons.arrow_drop_down,
+              size: 18, color: theme.colorScheme.primary),
         ],
       ),
     );

@@ -236,4 +236,46 @@ void main() {
         reason: 'a nearby batch closes the sheet, as the picker did');
     await _settleToasts(tester);
   });
+
+  testWidgets('"No trip" in the header saves the place without a trip, today',
+      (tester) async {
+    final h = await _open(tester);
+    await tester.tap(find.byKey(const ValueKey('add-place-target')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No trip').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No trip ·'), findsOneWidget);
+
+    await tester.enterText(
+        find.byKey(const ValueKey('add-place-search')), 'din');
+    await tester.pump(const Duration(milliseconds: 350)); // debounce
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Din Tai Fung'));
+    await _confirmTag(tester);
+
+    final row = h.repo.added.single;
+    expect(row.tripId, isNull);
+    final now = DateTime.now();
+    expect(row.scheduledDate, DateTime(now.year, now.month, now.day),
+        reason: 'an undated place would show on no day of the map');
+    expect(h.trips.routeClears, 0,
+        reason: 'the trip on the map keeps its route');
+    expect(find.textContaining('pick No trip'), findsOneWidget,
+        reason: 'the place is not on screen; the toast says where it is');
+    await _settleToasts(tester);
+  });
+
+  testWidgets('switching back to the trip restores its day', (tester) async {
+    await _open(tester);
+    await tester.tap(find.byKey(const ValueKey('add-place-target')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No trip').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('add-place-target')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Taipei').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Taipei · Oct 6'), findsOneWidget);
+  });
 }

@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:voyza/models/saved_location.dart';
 import 'package:voyza/models/trip.dart';
+import 'package:voyza/providers/auth_provider.dart';
 import 'package:voyza/providers/local_active_trip_provider.dart';
 import 'package:voyza/providers/location_provider.dart';
+import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:voyza/providers/onboarding_checklist_provider.dart';
 import 'package:voyza/providers/onboarding_provider.dart';
 import 'package:voyza/providers/trip_collaborator_provider.dart';
 import 'package:voyza/providers/trip_provider.dart';
 import 'package:voyza/providers/user_trip_provider.dart';
+import 'package:voyza/utils/trip_dates.dart';
 import 'package:voyza/utils/open_trip_on_map.dart';
 import 'package:voyza/widgets/switch_trip_sheet.dart';
 
@@ -30,7 +34,9 @@ class _Trips extends FakeTripNotifier {
 
 Future<({FakeLocalActiveTripNotifier mapTrip, ProviderContainer container})>
     _open(WidgetTester tester,
-        {required List<Trip> trips, String? onMap}) async {
+        {required List<Trip> trips,
+        String? onMap,
+        List<SavedLocation> rows = const []}) async {
   tester.view.physicalSize = const Size(1170, 2532);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
@@ -41,8 +47,10 @@ Future<({FakeLocalActiveTripNotifier mapTrip, ProviderContainer container})>
     localActiveTripIdProvider.overrideWith((ref) => mapTrip),
     tripProvider.overrideWith((ref) => _Trips()),
     checklistProvider.overrideWith((ref) => _Checklist()),
-    savedLocationsProvider.overrideWith((ref) => Stream.value(const [])),
+    savedLocationsProvider.overrideWith((ref) => Stream.value(rows)),
+    currentUserIdProvider.overrideWithValue('u1'),
   ]);
+  await container.read(savedLocationsProvider.future);
   addTearDown(container.dispose);
   await tester.pumpWidget(UncontrolledProviderScope(
     container: container,
@@ -94,5 +102,48 @@ void main() {
 
     expect(h.container.read(mainTabRequestProvider), 0);
     expect(h.mapTrip.state, isNull);
+  });
+
+  testWidgets('"No trip" takes the trip off the map and lands on today',
+      (tester) async {
+    final a = sampleTrip(id: 'a', name: 'Taipei');
+    SavedLocation loose(String id) => SavedLocation(
+          id: id,
+          userId: 'u1',
+          name: 'Café $id',
+          lat: 1,
+          lng: 1,
+          createdAt: DateTime(2026, 11, 21),
+          fingerprint: 'fp-$id',
+        );
+    final h = await _open(tester,
+        trips: [a], onMap: 'a', rows: [loose('x'), loose('y')]);
+
+    expect(find.text('No trip'), findsOneWidget);
+    expect(find.text('2 places saved without a trip'), findsOneWidget);
+
+    await tester.tap(find.text('No trip'));
+    await tester.pumpAndSettle();
+
+    expect(h.mapTrip.state, isNull);
+    expect(h.mapTrip.log, contains('deactivate'));
+    expect(h.container.read(selectedDateProvider), dayKey(DateTime.now()));
+    expect(find.text('Show on the map'), findsNothing,
+        reason: 'the sheet closes after the switch');
+  });
+
+  testWidgets('with no trip on the map, "No trip" is the one marked',
+      (tester) async {
+    final a = sampleTrip(id: 'a', name: 'Taipei');
+    final h = await _open(tester, trips: [a]);
+
+    final row = find.byKey(const ValueKey('switch-trip-no-trip'));
+    expect(find.descendant(of: row, matching: find.text('On the map')),
+        findsOneWidget);
+    expect(find.text('Places you save without a trip'), findsOneWidget);
+
+    await tester.tap(find.text('No trip'));
+    await tester.pumpAndSettle();
+    expect(h.mapTrip.log, isEmpty, reason: 'nothing to clear');
   });
 }
