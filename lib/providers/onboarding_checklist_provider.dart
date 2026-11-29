@@ -11,11 +11,14 @@ import 'local_active_trip_provider.dart';
 /// The four getting-started steps, in order.
 enum ChecklistStep { createTrip, addLocations, activateTrip, optimizeRoute }
 
-/// Spotlight requests that screens fulfil, one per step.
-enum ChecklistGuide { createTrip, addLocations, activateTrip, optimizeRoute }
+/// Checklist steps that another screen finishes: trip details opens Add
+/// place, the map opens Plan. [suggestOptimize] is the hand-on after
+/// "Open it on the map": the map offers Optimize in a message instead of
+/// opening Plan over the pins the person just came to see.
+enum ChecklistGuide { addLocations, optimizeRoute, suggestOptimize }
 
-/// Cross-screen guide bus. Set by the checklist (or a flow hook), consumed
-/// by the screen that owns the target widget. Offstage IndexedStack tabs
+/// Cross-screen guide bus. Set by a checklist tap, consumed by the screen
+/// that owns the action. Offstage IndexedStack tabs
 /// must use watch-and-compare, not ref.listen (see riverpod-offstage-listen).
 final checklistGuideRequestProvider =
     StateProvider<ChecklistGuide?>((_) => null);

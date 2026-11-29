@@ -14,10 +14,14 @@ import 'dart:ui';
 import 'package:voyza/screens/trip_screen.dart';
 import 'package:voyza/screens/map_screen.dart';
 import 'package:voyza/screens/settings_screen.dart';
-import 'package:voyza/screens/onboarding/onboarding_screen.dart';
 import 'package:voyza/core/measurement_config.dart';
 import 'package:voyza/models/trip.dart';
 import 'package:voyza/services/first_run_coordinator.dart';
+import 'package:voyza/services/analytics_service.dart';
+import 'package:voyza/services/anonymous_user_service.dart';
+import 'package:voyza/services/onboarding_service.dart';
+import 'package:voyza/providers/subscription_provider.dart';
+import 'package:voyza/screens/paywall_screen.dart';
 import 'package:voyza/providers/user_trip_provider.dart';
 import 'package:voyza/widgets/analytics_consent_dialog.dart';
 import 'package:voyza/widgets/measurement_consent_dialog.dart';
@@ -50,6 +54,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       // know whether they're actually visible. Post-frame: providers must
       // not be mutated during build/init.
       ref.read(selectedTabIndexProvider.notifier).state = _selectedIndex;
+      AnalyticsService.instance.tab(_tabNames[_selectedIndex]);
 
       // A trip link that launched the app has been waiting for a screen it
       // can open over (the splash replaces itself). First thing, so the
@@ -58,7 +63,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       TripLinkService.instance.homeScreenMounted();
 
       // A carry-forward that ran before this screen existed (resume hook
-      // while onboarding/auth was up) still gets its one toast.
+      // while auth was up) still gets its one toast.
       final pendingRollover = ref.read(rolloverNoticeProvider);
       if (pendingRollover != null) _showRolloverNotice(pendingRollover);
 
@@ -78,18 +83,12 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       // Ongoing trips with "carry unvisited places forward" on: move what
       // wasn't visited on past days to today (once per trip per day).
       if (mounted) unawaited(TripRolloverService.runIfDue(ref));
-      // Who goes first — see FirstRunCoordinator. Onboarding before
-      // anything else (skipped for someone who arrived through a trip
-      // link: the copy wizard is already up). Then the consent/notice,
-      // but only once there is a trip; on an empty home it waits for the
-      // first one (the listener in build). Then, on ads builds, Apple's
-      // tracking question — never in the session that just asked consent,
-      // and never before a trip exists.
+      // Who goes first — see FirstRunCoordinator. The consent/notice, but
+      // only once there is a trip; on an empty home it waits for the first
+      // one (the listener in build). Then, on ads builds, Apple's tracking
+      // question — never in the session that just asked consent, and never
+      // before a trip exists.
       final firstRun = FirstRunCoordinator.instance;
-      if (mounted && !TripLinkService.instance.linkSeen) {
-        final shown = await maybeShowOnboarding(context, ref);
-        firstRun.onboardingShown = firstRun.onboardingShown || shown;
-      }
       final hasTrip =
           ref.read(userTripsProvider).valueOrNull?.isNotEmpty ?? false;
       if (mounted && context.mounted) {
@@ -109,10 +108,10 @@ class _MainScreenState extends ConsumerState<MainScreen> {
           )) {
         await maybeAskTrackingPermission(context);
       }
-      // Startup chrome resolved — let the map tutorial re-evaluate in case
-      // the user is already on the map tab.
+      // Startup prompts resolved — a launch already on the Map tab may now
+      // take its first location reading.
       if (mounted) {
-        ref.read(mapTutorialRecheckProvider.notifier).state++;
+        ref.read(startupPromptsResolvedProvider.notifier).state++;
       }
     });
   }
@@ -120,6 +119,43 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   /// Whether this screen has told the trip-link service it is mounted, so
   /// dispose only takes back what was given.
   bool _registeredWithTripLinks = false;
+
+  /// Analytics names of the tabs, in [_widgetOptions] order.
+  static const _tabNames = ['trips', 'map', 'settings'];
+
+  /// The checklist celebration while it is on screen, so the Optimize
+  /// paywall waits for it rather than stacking on top.
+  Future<void>? _celebration;
+  bool _upsellInFlight = false;
+
+  /// Once per person, ~2 s after an Optimize by someone without Pro: the
+  /// paywall they can close, framed on what they just saw.
+  Future<void> _maybeShowOptimizeUpsell() async {
+    if (_upsellInFlight) return;
+    _upsellInFlight = true;
+    try {
+      final userId =
+          ref.read(currentUserIdProvider) ?? await AnonymousUserService.id;
+      final service = OnboardingService.instance;
+      if (await service.hasCelebrated(
+          userId, OnboardingMilestone.optimizeUpsell)) {
+        return;
+      }
+      await service.markCelebrated(userId, OnboardingMilestone.optimizeUpsell);
+      // Let the new route be seen first.
+      await Future.delayed(const Duration(seconds: 2));
+      final celebration = _celebration;
+      if (celebration != null) {
+        await celebration;
+        await Future.delayed(const Duration(milliseconds: 400));
+      }
+      if (!mounted || !context.mounted || ref.read(isProProvider)) return;
+      AnalyticsService.instance.paywallViewed('first_optimize');
+      await showPaywall(context, trigger: PaywallTrigger.firstOptimize);
+    } finally {
+      _upsellInFlight = false;
+    }
+  }
 
   /// The one-time measurement prompt for this build: consent in the EEA,
   /// the UK and Switzerland, a notice elsewhere (ads builds), or the
@@ -191,8 +227,21 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       if (next <= (prev ?? 0)) return;
       Future.delayed(const Duration(milliseconds: 600), () {
         if (!mounted || !context.mounted) return;
-        showChecklistCompleteCelebration(context);
+        _celebration = showChecklistCompleteCelebration(context)
+            .whenComplete(() => _celebration = null);
       });
+    });
+
+    // A free user's Optimize: show what Pro adds, once (see above).
+    ref.listen<int>(optimizeUpsellTriggerProvider, (prev, next) {
+      if (next <= (prev ?? 0)) return;
+      unawaited(_maybeShowOptimizeUpsell());
+    });
+
+    // Analytics: which tab the person is on.
+    ref.listen<int>(selectedTabIndexProvider, (prev, next) {
+      if (next == prev || next < 0 || next >= _tabNames.length) return;
+      AnalyticsService.instance.tab(_tabNames[next]);
     });
 
     // "Carry unvisited places forward" moved something on this device: ONE
@@ -257,14 +306,8 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         if (mounted) {
           ref.read(initialSyncCompleteProvider.notifier).state = true;
         }
-        // A user who signed up mid-session (anonymous → account) gets the
-        // one-time onboarding too, once their sync has settled — unless
-        // they signed up to copy a trip someone sent them.
-        if (mounted && context.mounted && !TripLinkService.instance.linkSeen) {
-          await maybeShowOnboarding(context, ref);
-        }
         if (mounted) {
-          ref.read(mapTutorialRecheckProvider.notifier).state++;
+          ref.read(startupPromptsResolvedProvider.notifier).state++;
         }
         // A trip link tapped before signing in opens now.
         if (mounted) unawaited(_openWaitingTripLinkWhenVisible());

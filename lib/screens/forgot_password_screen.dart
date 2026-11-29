@@ -3,8 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/app_toast.dart';
+import '../widgets/auth_layout.dart';
 import '../widgets/otp_entry_sheet.dart';
-import 'signup_screen.dart';
 
 /// Password reset by 6-digit code: the recovery email carries a
 /// {{ .Token }} code the user types here (auth.verifyOTP type recovery
@@ -75,6 +75,13 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
       email: _emailController.text.trim(),
       sendOnOpen: false,
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // An account screen: switching to Sign in / Create account replaces it.
+    AuthRoutes.mark(context);
   }
 
   @override
@@ -150,8 +157,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                         side: BorderSide(
-                          color:
-                              theme.colorScheme.error.withValues(alpha: 0.4),
+                          color: theme.colorScheme.error.withValues(alpha: 0.4),
                         ),
                       ),
                       child: Padding(
@@ -168,8 +174,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                                     'No VoyZa account uses this email. '
                                     'Check for typos — or create an '
                                     'account instead.',
-                                    style:
-                                        theme.textTheme.bodyMedium?.copyWith(
+                                    style: theme.textTheme.bodyMedium?.copyWith(
                                       color: theme.colorScheme.error,
                                     ),
                                   ),
@@ -177,16 +182,11 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                               ],
                             ),
                             TextButton(
-                              onPressed: () {
-                                Navigator.of(context).pushReplacement(
-                                  MaterialPageRoute(
-                                      builder: (_) => const SignupScreen()),
-                                );
-                              },
+                              onPressed: () =>
+                                  AuthRoutes.switchTo(context, AuthMode.signUp),
                               child: const Text(
                                 'Create an account',
-                                style:
-                                    TextStyle(fontWeight: FontWeight.w800),
+                                style: TextStyle(fontWeight: FontWeight.w800),
                               ),
                             ),
                           ],

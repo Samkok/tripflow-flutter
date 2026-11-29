@@ -31,9 +31,14 @@ class CreateTripScreen extends ConsumerStatefulWidget {
     this.initialDates,
     this.onCreated,
     this.pickDateRange,
+    this.source,
   });
 
-  /// Pre-picked country (onboarding hand-off). Empty string = "explicitly
+  /// Which button opened the form (a TripEntrySource), sent with
+  /// trip_created.
+  final String? source;
+
+  /// Pre-picked country. Empty string = "explicitly
   /// no country".
   final String? initialCountryCode;
 
@@ -64,6 +69,7 @@ class _CreateTripScreenState extends ConsumerState<CreateTripScreen> {
   @override
   void initState() {
     super.initState();
+    AnalyticsService.instance.enter('create_trip');
     final code = widget.initialCountryCode;
     if (code != null && code.isNotEmpty) {
       _countryCode = code.toUpperCase();
@@ -74,6 +80,7 @@ class _CreateTripScreenState extends ConsumerState<CreateTripScreen> {
 
   @override
   void dispose() {
+    AnalyticsService.instance.leave('create_trip');
     _nameController.dispose();
     super.dispose();
   }
@@ -138,13 +145,12 @@ class _CreateTripScreenState extends ConsumerState<CreateTripScreen> {
             datesTbd: dates == null,
           );
       ref.invalidate(userTripsProvider);
-      AnalyticsService.instance.tripCreated();
-      // Checklist step 1 — and pre-arm the add-locations spotlight for the
-      // trip page this screen opens next, only while step 2 is still the
-      // goal (veterans creating their fifth trip get no tour).
+      AnalyticsService.instance.tripCreated(source: widget.source);
+      // Checklist step 1. Created from the getting-started card (also its
+      // "next trip" page after every trip was deleted): hand on to step 2,
+      // so the new trip opens with Add place up.
       ref.read(checklistProvider.notifier).mark(ChecklistStep.createTrip);
-      final checklist = ref.read(checklistProvider);
-      if (!checklist.skipped && !checklist.isDone(ChecklistStep.addLocations)) {
+      if (widget.source == TripEntrySource.checklist) {
         ref.read(checklistGuideRequestProvider.notifier).state =
             ChecklistGuide.addLocations;
       }

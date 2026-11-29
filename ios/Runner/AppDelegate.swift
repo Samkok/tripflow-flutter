@@ -37,6 +37,20 @@ import app_links
     // Ads measurement. Only listens here; Meta's SDK starts when Dart says
     // the person has allowed it (see MetaAdsBridge below).
     metaAds.attach(to: flutterEngine.binaryMessenger)
+
+    // Test installs: TestFlight, App Review and Xcode builds carry a sandbox
+    // receipt. Their analytics are marked as test traffic
+    // (lib/services/test_traffic_service.dart).
+    let device = FlutterMethodChannel(
+      name: "voyza/device", binaryMessenger: flutterEngine.binaryMessenger)
+    device.setMethodCallHandler { call, result in
+      switch call.method {
+      case "isTestEnvironment":
+        result(Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt")
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 }

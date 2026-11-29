@@ -112,8 +112,10 @@ void main() {
   final fired = <({String name, Map<String, Object>? params})>[];
   setUp(() {
     fired.clear();
-    AnalyticsService.debugOnFire =
-        (name, params) => fired.add((name: name, params: params));
+    // Only the event under test: screens and errors report too.
+    AnalyticsService.debugOnFire = (name, params) {
+      if (name == 'trip_created') fired.add((name: name, params: params));
+    };
   });
   tearDown(() => AnalyticsService.debugOnFire = null);
 

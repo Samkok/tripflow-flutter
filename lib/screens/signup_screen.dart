@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:voyza/screens/forgot_password_screen.dart';
 import 'package:voyza/screens/terms_screen.dart';
-import 'package:voyza/widgets/rotating_globe_background.dart';
 import '../providers/auth_provider.dart';
 import '../providers/onboarding_provider.dart';
 import '../providers/subscription_provider.dart';
@@ -14,10 +13,12 @@ import '../providers/user_trip_provider.dart';
 import '../services/auth_service.dart';
 import '../services/email_history_service.dart';
 import '../widgets/sync_confirmation_dialog.dart';
-import 'login_screen.dart';
 import '../widgets/app_toast.dart';
+import '../widgets/auth_layout.dart';
 import '../widgets/email_suggestions.dart';
 import '../widgets/save_password_prompt.dart';
+import '../widgets/social_sign_in_buttons.dart';
+import '../services/analytics_service.dart';
 
 class SignupScreen extends ConsumerStatefulWidget {
   const SignupScreen({super.key});
@@ -37,12 +38,16 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
   String _authStage = '';
   double _authProgress = 0;
   bool _agreedToTerms = false;
+  // Create account tapped without the Terms ticked: point at the box
+  // instead of a greyed-out button that reads as broken.
+  bool _termsMissing = false;
   // Referral field starts collapsed — see the AnimatedSize block in build.
   bool _showReferralField = false;
 
   @override
   void initState() {
     super.initState();
+    AnalyticsService.instance.enter('signup');
     // Suggestions react to BOTH focus and typing, so rebuild on either.
     _emailFocusNode.addListener(_onEmailUiChanged);
     _emailController.addListener(_onEmailUiChanged);
@@ -262,21 +267,6 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     }
   }
 
-  /// Leaves sign-up without an account: back to whatever pushed us, or —
-  /// when we ARE the first screen (post-onboarding on a fresh install) —
-  /// into the app on the Map tab, where an anonymous user can search and
-  /// save places right away.
-  void _goToSignIn() {
-    final navigator = Navigator.of(context);
-    if (navigator.canPop()) {
-      navigator.pop(); // pushed from LoginScreen — just go back
-    } else {
-      navigator.pushReplacement(
-        MaterialPageRoute(builder: (_) => const LoginScreen()),
-      );
-    }
-  }
-
   void _continueAsGuest() {
     final navigator = Navigator.of(context);
     // Home tab: first thing a guest sees is the getting-started
@@ -289,324 +279,273 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     }
   }
 
+  void _onCreatePressed() {
+    if (!_agreedToTerms) {
+      setState(() => _termsMissing = true);
+      return;
+    }
+    _signUp();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    AuthRoutes.mark(context);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Stack(
+    final muted = theme.textTheme.bodyMedium
+        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    return AuthScaffold(
+      mode: AuthMode.signUp,
+      title: 'Create your account',
+      subtitle: 'Save your trips and plan with friends.',
+      onClose: _isLoading ? () {} : _continueAsGuest,
+      closeTooltip: 'Continue as guest',
+      switchEnabled: !_isLoading,
       children: [
-        // Ambient rotating globe behind the sign-up surface.
-        Positioned.fill(
-          child: ColoredBox(
-            color: theme.scaffoldBackgroundColor,
-            child: const RotatingGlobeBackground(),
+        // Continue with Apple / Google (hidden until configured). Lands like
+        // the email sign-up: home, with a clean stack.
+        if (SocialSignInButtons.anyAvailable) ...[
+          SocialSignInButtons(
+            source: 'signup',
+            referralCode: () => _referralCodeController.text,
+            onSignedIn: (ctx) => Navigator.of(ctx)
+                .pushNamedAndRemoveUntil('/home', (_) => false),
           ),
-        ),
-        Scaffold(
-          backgroundColor: Colors.transparent,
-          // An AppBar is useful on secondary screens for the back button
-          appBar: AppBar(
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-          ),
-          // Tap anywhere outside a field to dismiss the keyboard. Translucent
-          // so the fields and buttons still get their own taps first.
-          body: GestureDetector(
-            onTap: () => FocusScope.of(context).unfocus(),
-            behavior: HitTestBehavior.translucent,
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24.0, 0, 24.0, 24.0),
-                child: Form(
-                  key: _formKey,
-                  // AutofillGroup binds the three fields together so the platform
-                  // autofill service treats them as one credential. Submitting
-                  // via TextInput.finishAutofillContext (in _signUp) then shows
-                  // the OS save prompt for the email + new-password pair, and
-                  // on iOS the Suggested Strong Password fills BOTH password
-                  // fields simultaneously because they share the same
-                  // AutofillHints.newPassword tag inside the group.
-                  child: AutofillGroup(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          'Create Your Account',
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.headlineMedium
-                              ?.copyWith(fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Start planning your next adventure',
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant),
-                        ),
-                        const SizedBox(height: 40),
-                        TextFormField(
-                          cursorOpacityAnimates: false,
-                          controller: _emailController,
-                          focusNode: _emailFocusNode,
-                          keyboardType: TextInputType.emailAddress,
-                          // username + email is the order iOS's Strong-Password
-                          // pairing heuristic prefers — it tells the platform
-                          // "this is the login identifier; the newPassword
-                          // field below pairs with me". email alone sometimes
-                          // makes iOS treat the form as sign-in instead of
-                          // sign-up and skip the Strong Password offer.
-                          autofillHints: const [
-                            AutofillHints.username,
-                            AutofillHints.email,
-                          ],
-                          textInputAction: TextInputAction.next,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          decoration: const InputDecoration(
-                            labelText: 'Email',
-                            prefixIcon: Icon(Icons.email_outlined),
-                          ),
-                          validator: (val) {
-                            if (val == null ||
-                                val.isEmpty ||
-                                !val.contains('@')) {
-                              return 'Please enter a valid email';
-                            }
-                            return null;
-                          },
-                        ),
-                        // Emails this device has used before — offered on
-                        // focus, narrowed as they type.
-                        EmailSuggestions(
-                          visible: _emailFocusNode.hasFocus,
-                          query: _emailController.text,
-                          onSelected: (email) {
-                            _emailController.text = email;
-                            _emailFocusNode.unfocus();
-                          },
-                          onForget: (email) async {
-                            await EmailHistoryService.instance.forget(email);
-                            if (mounted) setState(() {});
-                          },
-                        ),
-                        const SizedBox(height: 20),
-                        _NewPasswordField(
-                          controller: _passwordController,
-                          label: 'Password',
-                          textInputAction: TextInputAction.next,
-                          validator: (val) => (val?.length ?? 0) < 6
-                              ? 'Password must be at least 6 characters'
-                              : null,
-                        ),
-                        // In-app strong-password generator. Independent of iOS
-                        // Suggested Strong Password — which is slow on focus
-                        // because the system has to negotiate with the
-                        // QuickType bar / iCloud Keychain before the keyboard
-                        // is even usable, and doesn't exist at all on Android.
-                        // Tapping this is instant: generate, fill both fields,
-                        // done.
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton.icon(
-                            onPressed: _useSuggestedStrongPassword,
-                            icon: const Icon(Icons.password_rounded, size: 18),
-                            label: const Text('Suggest strong password'),
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 4),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              visualDensity: VisualDensity.compact,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        _NewPasswordField(
-                          controller: _confirmPasswordController,
-                          label: 'Confirm Password',
-                          textInputAction: TextInputAction.done,
-                          validator: (val) => val != _passwordController.text
-                              ? 'Passwords do not match'
-                              : null,
-                        ),
-                        const SizedBox(height: 8),
-                        // Referral code: collapsed by default — most signups
-                        // come from a link that carries the code automatically,
-                        // so the typed field is the exception, not a fourth
-                        // form row. Expands into a field styled by the SAME
-                        // input theme as the rest of the form (the old one
-                        // overrode the theme with a bare OutlineInputBorder
-                        // and read as a foreign element).
-                        AnimatedSize(
-                          duration: const Duration(milliseconds: 200),
-                          curve: Curves.easeOut,
-                          alignment: Alignment.topCenter,
-                          child: !_showReferralField
-                              ? Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: TextButton.icon(
-                                    onPressed: () => setState(
-                                        () => _showReferralField = true),
-                                    icon: const Icon(
-                                        Icons.card_giftcard_rounded,
-                                        size: 18),
-                                    label: const Text('Have a referral code?'),
-                                  ),
-                                )
-                              : Padding(
-                                  padding: const EdgeInsets.only(top: 8),
-                                  child: TextFormField(
-                                    cursorOpacityAnimates: false,
-                                    controller: _referralCodeController,
-                                    autofocus: true,
-                                    textCapitalization:
-                                        TextCapitalization.characters,
-                                    decoration: InputDecoration(
-                                      labelText: 'Referral code',
-                                      hintText: 'VOYZA-XXXXXX',
-                                      prefixIcon: const Icon(
-                                          Icons.card_giftcard_rounded),
-                                      suffixIcon: IconButton(
-                                        tooltip: 'Remove code',
-                                        icon: const Icon(Icons.close, size: 18),
-                                        onPressed: () => setState(() {
-                                          // Collapse AND clear — a hidden
-                                          // field must never submit a code.
-                                          _referralCodeController.clear();
-                                          _showReferralField = false;
-                                        }),
-                                      ),
-                                    ),
-                                    validator: (val) {
-                                      final v = (val ?? '').trim();
-                                      if (v.isEmpty) return null;
-                                      return RegExp(r'^[A-Za-z0-9-]{4,12}$')
-                                              .hasMatch(v)
-                                          ? null
-                                          : 'That code doesn\'t look right';
-                                    },
-                                  ),
-                                ),
-                        ),
-                        const SizedBox(height: 24),
-                        Row(
-                          children: [
-                            Checkbox(
-                              value: _agreedToTerms,
-                              onChanged: (value) {
-                                setState(() {
-                                  _agreedToTerms = value ?? false;
-                                });
-                              },
-                            ),
-                            Expanded(
-                              child: Wrap(
-                                alignment: WrapAlignment.start,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  const Text('I agree to the '),
-                                  GestureDetector(
-                                    onTap: () => Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                            builder: (_) =>
-                                                const TermsScreen())),
-                                    child: Text(
-                                      'Terms & Conditions',
-                                      style: TextStyle(
-                                        color: theme.colorScheme.primary,
-                                        decoration: TextDecoration.underline,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 24),
-                        ElevatedButton(
-                          onPressed:
-                              (_isLoading || !_agreedToTerms) ? null : _signUp,
-                          child: _isLoading
-                              ? const SizedBox(
-                                  height: 24,
-                                  width: 24,
-                                  child:
-                                      CircularProgressIndicator(strokeWidth: 3))
-                              : const Text('Sign Up'),
-                        ),
-                        // Staged progress — account creation does real work
-                        // (RevenueCat link, referral, notifications); naming
-                        // the running step keeps a slow network from reading
-                        // as a frozen app.
-                        if (_isLoading) ...[
-                          const SizedBox(height: 14),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(3),
-                            child: TweenAnimationBuilder<double>(
-                              tween: Tween(end: _authProgress),
-                              duration: const Duration(milliseconds: 350),
-                              builder: (_, v, __) => LinearProgressIndicator(
-                                value: v,
-                                minHeight: 5,
-                                color: Theme.of(context).colorScheme.primary,
-                                backgroundColor: Theme.of(context)
-                                    .colorScheme
-                                    .primary
-                                    .withValues(alpha: 0.15),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            _authStage,
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant),
-                          ),
-                        ],
-                        const SizedBox(height: 8),
-                        // Existing users who landed here (first-run flow
-                        // shows sign-up first): back to sign-in. Pops when
-                        // this screen was pushed FROM login (no stacking
-                        // login→signup→login→…), replaces when it's the root.
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              'Already have an account?',
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: _isLoading ? null : _goToSignIn,
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                              ),
-                              child: const Text(
-                                'Sign in',
-                                style: TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                            ),
-                          ],
-                        ),
-                        // Escape hatch for first-run users who don't want an
-                        // account yet — drops them on the map as an anonymous
-                        // user (where search + adding places already works).
-                        TextButton(
-                          onPressed: _isLoading ? null : _continueAsGuest,
-                          child: Text(
-                            'Continue as guest',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
+          const SizedBox(height: 22),
+          const AuthDivider('or with email'),
+          const SizedBox(height: 22),
+        ],
+        Form(
+          key: _formKey,
+          // AutofillGroup binds the three fields together so the platform
+          // autofill service treats them as one credential. Submitting via
+          // TextInput.finishAutofillContext (in _signUp) then shows the OS
+          // save prompt for the email + new-password pair, and on iOS the
+          // Suggested Strong Password fills BOTH password fields at once
+          // because they share the same AutofillHints.newPassword tag.
+          child: AutofillGroup(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextFormField(
+                  cursorOpacityAnimates: false,
+                  controller: _emailController,
+                  focusNode: _emailFocusNode,
+                  keyboardType: TextInputType.emailAddress,
+                  // username + email is the order iOS's Strong-Password
+                  // pairing heuristic prefers — it tells the platform "this
+                  // is the login identifier; the newPassword field below
+                  // pairs with me". email alone sometimes makes iOS treat
+                  // the form as sign-in and skip the Strong Password offer.
+                  autofillHints: const [
+                    AutofillHints.username,
+                    AutofillHints.email,
+                  ],
+                  textInputAction: TextInputAction.next,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(
+                    labelText: 'Email',
+                    prefixIcon: Icon(Icons.email_outlined),
+                  ),
+                  validator: (val) {
+                    if (val == null || val.isEmpty || !val.contains('@')) {
+                      return 'Please enter a valid email';
+                    }
+                    return null;
+                  },
+                ),
+                // Emails this device has used before — offered on focus,
+                // narrowed as they type.
+                EmailSuggestions(
+                  visible: _emailFocusNode.hasFocus,
+                  query: _emailController.text,
+                  onSelected: (email) {
+                    _emailController.text = email;
+                    _emailFocusNode.unfocus();
+                  },
+                  onForget: (email) async {
+                    await EmailHistoryService.instance.forget(email);
+                    if (mounted) setState(() {});
+                  },
+                ),
+                const SizedBox(height: 12),
+                _NewPasswordField(
+                  controller: _passwordController,
+                  label: 'Password',
+                  textInputAction: TextInputAction.next,
+                  validator: (val) => (val?.length ?? 0) < 6
+                      ? 'Password must be at least 6 characters'
+                      : null,
+                ),
+                // In-app strong-password generator. Independent of iOS
+                // Suggested Strong Password, which is slow on focus and
+                // doesn't exist on Android: generate, fill both fields,
+                // done.
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: _useSuggestedStrongPassword,
+                    icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                    label: const Text('Suggest a strong password'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: VisualDensity.compact,
                     ),
                   ),
                 ),
+                const SizedBox(height: 6),
+                _NewPasswordField(
+                  controller: _confirmPasswordController,
+                  label: 'Confirm password',
+                  textInputAction: TextInputAction.done,
+                  validator: (val) => val != _passwordController.text
+                      ? 'Passwords do not match'
+                      : null,
+                ),
+                const SizedBox(height: 6),
+                // Referral code: collapsed by default — most sign-ups come
+                // from a link that carries the code automatically, so the
+                // typed field is the exception, not a fourth form row.
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOut,
+                  alignment: Alignment.topCenter,
+                  child: !_showReferralField
+                      ? Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: () =>
+                                setState(() => _showReferralField = true),
+                            icon: const Icon(Icons.card_giftcard_rounded,
+                                size: 18),
+                            label: const Text('Have a referral code?'),
+                          ),
+                        )
+                      : Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: TextFormField(
+                            cursorOpacityAnimates: false,
+                            controller: _referralCodeController,
+                            autofocus: true,
+                            textCapitalization: TextCapitalization.characters,
+                            decoration: InputDecoration(
+                              labelText: 'Referral code',
+                              hintText: 'VOYZA-XXXXXX',
+                              prefixIcon:
+                                  const Icon(Icons.card_giftcard_rounded),
+                              suffixIcon: IconButton(
+                                tooltip: 'Remove code',
+                                icon: const Icon(Icons.close, size: 18),
+                                onPressed: () => setState(() {
+                                  // Collapse AND clear — a hidden field
+                                  // must never submit a code.
+                                  _referralCodeController.clear();
+                                  _showReferralField = false;
+                                }),
+                              ),
+                            ),
+                            validator: (val) {
+                              final v = (val ?? '').trim();
+                              if (v.isEmpty) return null;
+                              return RegExp(r'^[A-Za-z0-9-]{4,12}$').hasMatch(v)
+                                  ? null
+                                  : 'That code doesn\'t look right';
+                            },
+                          ),
+                        ),
+                ),
+                const SizedBox(height: 10),
+                // Agreeing to the Terms: the row is one tap target.
+                InkWell(
+                  key: const Key('signup-terms'),
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => setState(() {
+                    _agreedToTerms = !_agreedToTerms;
+                    _termsMissing = false;
+                  }),
+                  child: Row(
+                    children: [
+                      Checkbox(
+                        value: _agreedToTerms,
+                        visualDensity: VisualDensity.compact,
+                        isError: _termsMissing,
+                        onChanged: (value) => setState(() {
+                          _agreedToTerms = value ?? false;
+                          _termsMissing = false;
+                        }),
+                      ),
+                      Expanded(
+                        child: Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text('I agree to the ',
+                                style: muted?.copyWith(
+                                    color: theme.colorScheme.onSurface)),
+                            GestureDetector(
+                              onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                      builder: (_) => const TermsScreen())),
+                              // The page's own link colour (AuthScaffold
+                              // deepens it in light mode).
+                              child: Builder(builder: (ctx) {
+                                final link = Theme.of(ctx).colorScheme.primary;
+                                return Text(
+                                  'Terms & Conditions',
+                                  style: muted?.copyWith(
+                                    color: link,
+                                    fontWeight: FontWeight.w600,
+                                    decoration: TextDecoration.underline,
+                                    decorationColor: link,
+                                  ),
+                                );
+                              }),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_termsMissing)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 12, top: 2),
+                    child: Text(
+                      'Tick the box to agree to the Terms and continue.',
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: theme.colorScheme.error),
+                    ),
+                  ),
+                const SizedBox(height: 16),
+                AuthPrimaryButton(
+                  key: const Key('auth-submit'),
+                  label: 'Create account',
+                  loading: _isLoading,
+                  onPressed: _onCreatePressed,
+                ),
+                if (_isLoading)
+                  AuthProgress(stage: _authStage, progress: _authProgress),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 18),
+        // Escape hatch for people who don't want an account yet: drops
+        // them into the app as a guest.
+        Center(
+          child: TextButton(
+            onPressed: _isLoading ? null : _continueAsGuest,
+            child: Text(
+              'Continue as guest',
+              style: TextStyle(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
@@ -617,6 +556,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
 
   @override
   void dispose() {
+    AnalyticsService.instance.leave('signup');
     _emailFocusNode.removeListener(_onEmailUiChanged);
     _emailController.removeListener(_onEmailUiChanged);
     _emailFocusNode.dispose();

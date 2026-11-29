@@ -1021,13 +1021,17 @@ class LocationRepository {
     await _ensureInitialized();
     final user = _supabase.auth.currentUser;
 
-    // Delete from Supabase (filter by user_id so RLS is respected and other
-    // collaborators' locations are not touched)
-    await _supabase
-        .from('locations')
-        .delete()
-        .eq('trip_id', tripId)
-        .eq('user_id', user?.id ?? '');
+    // Signed in: delete from Supabase (filter by user_id so RLS is respected
+    // and other collaborators' locations are not touched). A guest's places
+    // live only on this device: there is no server row to delete, and an
+    // empty user_id filter is rejected by the server (uuid column).
+    if (user != null) {
+      await _supabase
+          .from('locations')
+          .delete()
+          .eq('trip_id', tripId)
+          .eq('user_id', user.id);
+    }
 
     // Delete matching entries from the local Hive cache immediately so the map
     // updates without waiting for the realtime subscription.
@@ -1039,6 +1043,21 @@ class LocationRepository {
     if (keysToDelete.isNotEmpty) {
       await _box!.deleteAll(keysToDelete);
     }
+  }
+
+  /// A trip was deleted and its places kept: the places on this device lose
+  /// their trip link, as the server's ON DELETE SET NULL does for synced
+  /// rows. For a guest this is the only copy, and a link to a trip that no
+  /// longer exists would fail the trip_id foreign key when the places upload
+  /// at sign-in. The dirty flag is left as it is: nothing is uploaded here.
+  Future<void> detachLocationsFromTrip(String tripId) async {
+    await _ensureInitialized();
+    final detached = {
+      for (final loc in _box!.values)
+        if (loc.tripId == tripId)
+          loc.id: _applyWhitelisted(loc, {'trip_id': null}),
+    };
+    if (detached.isNotEmpty) await _box!.putAll(detached);
   }
 
   /// Get the count of local (anonymous) locations

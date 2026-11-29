@@ -151,9 +151,14 @@ Future<void> _moveOrCopySelectedToDay(
   required BuildContext promptContext,
   required bool followDay,
 }) async {
-  // A copy creates new place rows: an add like any other, so it is Pro.
-  if (copy && !await SubscriptionLimitService(ref).canAddPlace(context)) {
-    return;
+  // A copy creates new place rows: adds like any other, so they count
+  // against the free places (one paywall for the whole selection).
+  if (copy) {
+    final count = ref.read(selectedLocationsProvider).length;
+    if (await SubscriptionLimitService(ref).canAddPlaces(context, count) <
+        count) {
+      return;
+    }
   }
   if (!context.mounted) return;
   final highlightedDates = ref.read(datesWithLocationsProvider);

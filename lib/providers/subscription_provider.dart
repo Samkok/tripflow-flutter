@@ -5,6 +5,7 @@ import 'package:purchases_flutter/purchases_flutter.dart';
 import '../services/revenuecat_service.dart';
 import '../services/subscription_realtime_service.dart';
 import '../services/supabase_service.dart';
+import '../services/test_traffic_service.dart';
 import '../utils/pro_status_copy.dart';
 
 /// Provider for the RevenueCat service singleton
@@ -466,6 +467,11 @@ class SubscriptionNotifier extends StateNotifier<SubscriptionState> {
   void _updateFromCustomerInfo(CustomerInfo info) {
     final isPro = info.entitlements.active
         .containsKey(RevenueCatConfig.entitlementVoyZaPro);
+    // A store test purchase (TestFlight, sandbox, licence tester): this
+    // device is a test device for analytics from now on.
+    if (info.entitlements.all.values.any((e) => e.isSandbox)) {
+      unawaited(TestTrafficService.instance.noteSandboxEntitlement());
+    }
 
     debugPrint('SubscriptionProvider: Updating from customer info');
     debugPrint(
@@ -869,9 +875,14 @@ class SubscriptionNotifier extends StateNotifier<SubscriptionState> {
   }
 
   /// Purchase a specific package
+  /// Why the last purchase did not go through: the store's error name, or
+  /// null when it succeeded or the person cancelled (analytics only).
+  String? lastPurchaseErrorCode;
+
   Future<bool> purchasePackage(Package package) async {
     debugPrint(
         'SubscriptionProvider: Starting purchase for package: ${package.identifier}');
+    lastPurchaseErrorCode = null;
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
       final result = await _service.purchasePackage(package);
@@ -890,6 +901,7 @@ class SubscriptionNotifier extends StateNotifier<SubscriptionState> {
       } else {
         debugPrint(
             'SubscriptionProvider: Purchase failed - ${result.errorMessage}');
+        lastPurchaseErrorCode = result.errorCode ?? 'unexpected';
         state = state.copyWith(
           isLoading: false,
           errorMessage: result.errorMessage,
@@ -898,6 +910,7 @@ class SubscriptionNotifier extends StateNotifier<SubscriptionState> {
       }
     } catch (e) {
       debugPrint('SubscriptionProvider: Purchase exception - $e');
+      lastPurchaseErrorCode = 'exception';
       state = state.copyWith(
         isLoading: false,
         errorMessage: 'Purchase failed. Please try again.',
@@ -1023,6 +1036,11 @@ final isProProvider = Provider<bool>((ref) {
   final state = ref.watch(subscriptionProvider);
   return state.isPro;
 });
+
+/// Bumped by TripNotifier after a successful Optimize for someone without
+/// Pro. MainScreen answers it once per person with a paywall they can
+/// close ("Plan your whole trip like this").
+final optimizeUpsellTriggerProvider = StateProvider<int>((_) => 0);
 
 /// Convenience provider for subscription loading state
 final subscriptionLoadingProvider = Provider<bool>((ref) {

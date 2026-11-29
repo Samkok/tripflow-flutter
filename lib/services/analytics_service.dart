@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/measurement_config.dart';
 import 'measurement_consent_service.dart';
+import 'test_traffic_service.dart';
 
 /// Funnel instrumentation — the master unblock from the marketing plan.
 ///
@@ -30,13 +31,21 @@ class AnalyticsService {
   static void Function(String name, Map<String, Object>? params)? debugOnFire;
 
   void _fire(String name, [Map<String, Object>? params]) {
-    debugOnFire?.call(name, params);
     // Advertising SDKs hear about a short, fixed list of these events, and
     // only while ads measurement is on (see adsEventFor). Independent of
     // Firebase, so it runs before the Firebase guard below. Never throws.
     if (MeasurementConfig.adsMeasurement) {
       MeasurementConsentService.instance.logAdsEvent(name, params);
     }
+    // Test devices are labelled on every event (also set as a default
+    // parameter once Firebase is up; this covers the moments before).
+    if (TestTrafficService.instance.isInternal) {
+      params = {
+        ...?params,
+        TestTrafficService.param: TestTrafficService.value,
+      };
+    }
+    debugOnFire?.call(name, params);
     // `Firebase.apps` never throws; `FirebaseAnalytics.instance` does (before
     // init). Resolve lazily inside the guard + try/catch so nothing escapes.
     if (Firebase.apps.isEmpty) return;
@@ -53,15 +62,35 @@ class AnalyticsService {
     }
   }
 
-  /// A new account was created. [method] = 'email' (extend for OAuth later).
+  /// A new account was created. [method] = 'email', 'google' or 'apple'.
   void signup(String method) => _fire('signup', {'method': method});
+
+  /// "Continue with Google / Apple" was tapped on the Sign in or Sign up
+  /// screen ([source] = login | signup). New accounts then also fire
+  /// [signup] with that method.
+  void socialSignInTapped(String provider, {required String source}) =>
+      _fire('social_sign_in_tapped', {'provider': provider, 'source': source});
+
+  /// A Google / Apple sign-in failed (closing the sheet is not a failure).
+  /// [code] is the provider's or Supabase's error name, never a message.
+  void socialSignInFailed(String provider, {required String code}) =>
+      _fire('social_sign_in_failed', {'provider': provider, 'code': code});
 
   /// A trip was created (first real activation step). [copied] marks a trip
   /// that came from someone else's shared code or link: it counts the same,
   /// and the marker lets the two be told apart in Firebase. Ad platforms
   /// are told only that a trip was created (see adsEventFor).
-  void tripCreated({bool copied = false}) =>
-      _fire('trip_created', copied ? {'source': 'copy'} : null);
+  ///
+  /// A new trip carries the button it was started from as [source] (see
+  /// [TripEntrySource]), so each "create a trip" door can be measured to
+  /// the end. Copies always say 'copy'.
+  void tripCreated({bool copied = false, String? source}) => _fire(
+      'trip_created',
+      copied
+          ? {'source': 'copy'}
+          : source != null
+              ? {'source': source}
+              : null);
 
   /// A place was saved. [totalPlaces] feeds the 3–5 "aha" threshold analysis
   /// (approximate — derived from the current in-memory list).
@@ -116,47 +145,6 @@ class AnalyticsService {
   void paywallViewed(String source) =>
       _fire('paywall_viewed', {'source': source});
 
-  /// First-run onboarding flow appeared.
-  void onboardingStarted() => _fire('onboarding_started');
-
-  /// Onboarding finished via a CTA. [travelerType] is the page-1 answer
-  /// (city|food|nature|mixed); [pickedCountry] whether page 2 got a pick.
-  void onboardingCompleted(String travelerType, bool pickedCountry) => _fire(
-        'onboarding_completed',
-        {
-          'traveler_type': travelerType,
-          'picked_country': pickedCountry ? 'yes' : 'no',
-        },
-      );
-
-  /// Onboarding dismissed via Skip/back. [step] = 0-based page index.
-  void onboardingSkipped(int step) =>
-      _fire('onboarding_skipped', {'step': step});
-
-  /// Which onboarding CTA the user tapped to finish. [cta] = 'sample' (the
-  /// seeded sample trip — the fastest path to the optimize aha) | 'plan'
-  /// (create their own trip / start adding places). Measures sample-trip
-  /// uptake, especially for anonymous users once they can see that CTA.
-  void onboardingCta(String cta) => _fire('onboarding_cta', {'cta': cta});
-
-  /// A sample trip's places were seeded (the one-tap path to the aha).
-  /// [anonymous] distinguishes the no-account local seed from the
-  /// authenticated Supabase-trip seed; [placeCount] = seeded place count.
-  void sampleTripSeeded({required bool anonymous, required int placeCount}) =>
-      _fire('sample_trip_seeded', {
-        'anonymous': anonymous ? 'yes' : 'no',
-        'place_count': placeCount,
-      });
-
-  /// The one-time map spotlight tour was completed ("Got it" on the last
-  /// step).
-  void mapTutorialCompleted() => _fire('map_tutorial_completed');
-
-  /// The map spotlight tour was skipped. [step] = 0-based index of the
-  /// step that was on screen when the user bailed.
-  void mapTutorialSkipped(int step) =>
-      _fire('map_tutorial_skipped', {'step': step});
-
   /// The Plan Card dialog was shown (plan-complete moment: every trip day
   /// with places has an optimized route).
   void planCardShown() => _fire('plan_card_shown');
@@ -199,4 +187,147 @@ class AnalyticsService {
   /// The route card was saved to the photo library instead of shared.
   void routeCardSaved({String format = 'story'}) =>
       _fire('route_card_saved', {'format': format});
+
+  // ── Screens ──────────────────────────────────────────────────────────
+  // Flutter draws every screen inside one native view, so Firebase's own
+  // screen tracking only ever sees "FlutterViewController" or
+  // "MainActivity". Screens and sheets name themselves here instead: the
+  // tab at the bottom of a small stack, pushed screens and sheets above it.
+  // Leaving one re-reports the screen underneath, so time on screen lands
+  // where the person actually is.
+  final List<String> _screens = [];
+
+  /// The screen on top, for events that say where something happened.
+  String? get currentScreen => _screens.isEmpty ? null : _screens.last;
+
+  /// A bottom tab came forward ('trips', 'map', 'settings').
+  void tab(String name) {
+    if (_screens.isEmpty) {
+      _screens.add(name);
+    } else {
+      _screens[0] = name;
+    }
+    if (_screens.length == 1) _logScreen(name);
+  }
+
+  /// A screen or sheet opened over the tabs.
+  void enter(String name) {
+    _screens.add(name);
+    _logScreen(name);
+  }
+
+  /// That screen or sheet closed.
+  void leave(String name) {
+    final i = _screens.lastIndexOf(name);
+    if (i <= 0) return;
+    _screens.removeAt(i);
+    if (i == _screens.length) _logScreen(_screens.last);
+  }
+
+  @visibleForTesting
+  void debugResetScreens() => _screens.clear();
+
+  void _logScreen(String name) {
+    final params = TestTrafficService.instance.isInternal
+        ? <String, Object>{TestTrafficService.param: TestTrafficService.value}
+        : null;
+    debugOnFire?.call('screen_view', {'screen_name': name, ...?params});
+    if (Firebase.apps.isEmpty) return;
+    try {
+      unawaited(
+        FirebaseAnalytics.instance
+            .logScreenView(
+                screenName: name, screenClass: name, parameters: params)
+            .catchError((Object e) {
+          debugPrint('AnalyticsService screen $name: $e');
+        }),
+      );
+    } catch (e) {
+      debugPrint('AnalyticsService screen $name (pre-init): $e');
+    }
+  }
+
+  // ── Paywall ──────────────────────────────────────────────────────────
+
+  /// The paywall closed without a purchase. [source] as in [paywallViewed];
+  /// [seconds] on screen.
+  void paywallClosed(String source, int seconds) =>
+      _fire('paywall_closed', {'source': source, 'seconds': seconds});
+
+  /// A plan was tapped on the paywall.
+  void planSelected(String source, String product) =>
+      _fire('plan_selected', {'source': source, 'product': product});
+
+  /// The store sheet was dismissed without buying.
+  void purchaseCancelled(String source, String product) =>
+      _fire('purchase_cancelled', {'source': source, 'product': product});
+
+  /// The store refused or the purchase failed. [code] is the store's error
+  /// name (no personal data).
+  void purchaseFailed(String source, String product, String code) => _fire(
+      'purchase_failed', {'source': source, 'product': product, 'code': code});
+
+  // ── Getting a trip ───────────────────────────────────────────────────
+
+  /// The Trips tab's floating Add trip button opened its menu. What was
+  /// picked from it arrives as [createTripTapped] / [copyTripTapped] with
+  /// source 'add_trip_menu'; opens minus those = menus closed unused.
+  void addTripMenuOpened({required bool hasTrips}) =>
+      _fire('add_trip_menu_opened', {'has_trips': hasTrips ? 1 : 0});
+
+  /// A "create a trip" button was tapped. [source]: a [TripEntrySource].
+  /// The matching trip_created carries the same source.
+  void createTripTapped(String source) =>
+      _fire('create_trip_tapped', {'source': source});
+
+  /// A "copy a trip with a code" button was tapped. [source]: a
+  /// [TripEntrySource].
+  void copyTripTapped(String source) =>
+      _fire('copy_trip_tapped', {'source': source});
+
+  // ── Routes ───────────────────────────────────────────────────────────
+
+  /// The map's Clear route button took the drawn route off the map.
+  /// [preview]: a point-to-point route from a place's sheet (from your
+  /// location, or From / To) rather than a day's optimized route.
+  void routeCleared({required bool preview}) =>
+      _fire('route_cleared', {'kind': preview ? 'point_to_point' : 'day'});
+
+  // ── Friction ─────────────────────────────────────────────────────────
+
+  /// A getting-started checklist step was tapped. [step] = createTrip,
+  /// addLocations, activateTrip or optimizeRoute.
+  void checklistStepTapped(String step) =>
+      _fire('checklist_step_tapped', {'step': step});
+
+  /// A place search came back empty. [surface] says which search; the
+  /// query itself is never sent.
+  void searchNoResults(String surface) =>
+      _fire('search_no_results', {'surface': surface});
+
+  /// The add-place sheet closed. [added] places were saved while it was
+  /// open (0 = opened and left); [segment] it was on when closed.
+  void addPlaceClosed({required int added, required String segment}) =>
+      _fire('add_place_closed', {'added': added, 'segment': segment});
+
+  /// An error message was shown, on [currentScreen]. The message text is
+  /// never sent (it can contain trip or place names).
+  void errorShown() =>
+      _fire('error_shown', {'screen': currentScreen ?? 'unknown'});
+}
+
+/// Where a "create a trip" or "copy a trip" tap came from: the `source`
+/// parameter of create_trip_tapped, copy_trip_tapped and trip_created.
+abstract final class TripEntrySource {
+  /// The menu of the Trips tab's floating Add trip button.
+  static const addTripMenu = 'add_trip_menu';
+
+  /// The "Plan your first trip" box shown while the trip list is empty.
+  static const emptyList = 'empty_list';
+
+  /// The map's Show on the map sheet.
+  static const mapSheet = 'map_sheet';
+
+  /// Step 1 of the getting-started checklist.
+  static const checklist = 'checklist';
 }

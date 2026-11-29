@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart' as ph;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:voyza/core/theme.dart';
@@ -18,6 +21,7 @@ import '../providers/zoom_fit_settings_provider.dart';
 import '../services/notification_service.dart';
 import '../core/measurement_config.dart';
 import '../services/analytics_consent_service.dart';
+import '../services/test_traffic_service.dart';
 import '../widgets/measurement_settings_tiles.dart';
 import '../providers/referral_provider.dart';
 import '../providers/trip_collaborator_provider.dart';
@@ -34,6 +38,8 @@ import 'profile_screen.dart';
 import 'referral_screen.dart';
 import 'security_screen.dart';
 import 'signup_screen.dart';
+import '../services/social_auth_service.dart';
+import '../widgets/google_logo.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -88,9 +94,15 @@ class SettingsScreen extends ConsumerWidget {
               // Security Section (only for signed-in users)
               if (ref.watch(currentUserProvider) != null) ...[
                 _buildSectionHeader(context, 'Security'),
-                _buildSecurityTile(context),
-                const SizedBox(height: 12),
-                _buildEmailTile(context, ref),
+                // A Google / Apple-only account has no password to change
+                // and its email belongs to that provider: one line saying
+                // how it signs in instead.
+                if (_signInMethods(ref).hasPassword) ...[
+                  _buildSecurityTile(context),
+                  const SizedBox(height: 12),
+                  _buildEmailTile(context, ref),
+                ] else
+                  _buildSignInMethodTile(context, ref),
                 const SizedBox(height: 24),
               ],
 
@@ -123,7 +135,9 @@ class SettingsScreen extends ConsumerWidget {
               _buildRateTile(context),
               const SizedBox(height: 12),
               _buildFeedbackTile(context),
-              const SizedBox(height: 24),
+              const SizedBox(height: 12),
+              const _VersionLine(),
+              const SizedBox(height: 12),
 
               // Danger Zone - only show for authenticated users
               if (ref.watch(currentUserProvider) != null) ...[
@@ -434,6 +448,58 @@ class SettingsScreen extends ConsumerWidget {
         title: const Text('Change Password'),
         subtitle: const Text('Update your account password'),
         trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+      ),
+    );
+  }
+
+  /// How the signed-in account can sign in. An account Supabase lists no
+  /// providers for (an older session) counts as a password account.
+  ({bool hasPassword, bool google, bool apple}) _signInMethods(WidgetRef ref) {
+    final providers =
+        SocialAuthService.providersOf(ref.watch(currentUserProvider));
+    return (
+      hasPassword: providers.isEmpty || providers.contains('email'),
+      google: providers.contains('google'),
+      apple: providers.contains('apple'),
+    );
+  }
+
+  /// Security row for an account without a password (Google / Apple only).
+  Widget _buildSignInMethodTile(BuildContext context, WidgetRef ref) {
+    final methods = _signInMethods(ref);
+    final label = methods.google && methods.apple
+        ? 'Google or Apple'
+        : methods.apple
+            ? 'Apple'
+            : 'Google';
+    final email = ref.watch(currentUserProvider)?.email ?? '';
+    return Container(
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardColor.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: ListTile(
+        leading: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: methods.apple && !methods.google
+              ? Icon(Icons.apple, color: Theme.of(context).colorScheme.primary)
+              : const GoogleLogo(size: 22),
+        ),
+        title: Text('Signed in with $label'),
+        subtitle: Text(
+          email.isEmpty
+              ? 'No password on this account'
+              : '$email · no password on this account',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
         ),
@@ -814,6 +880,39 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   Future<void> _deleteAccount(BuildContext context, WidgetRef ref) async {
+    final authService = ref.read(authServiceProvider);
+
+    // An account that signs in with Apple, with no Apple token on the
+    // server yet: one more Apple confirmation, so the deletion can also
+    // remove VoyZa from the person's Apple ID (App Review 5.1.1(v)). The
+    // deletion goes ahead whatever Apple answers.
+    if (await authService.needsAppleConfirmationBeforeDeletion()) {
+      if (!context.mounted) return;
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Confirm with Apple'),
+          content: const Text(
+            'Apple asks you to confirm once more, so deleting your account '
+            'also removes VoyZa from your Apple ID.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      );
+      if (go != true) return;
+      await authService.confirmAppleBeforeDeletion();
+    }
+    if (!context.mounted) return;
+
     // Show loading dialog
     showDialog(
       context: context,
@@ -836,7 +935,6 @@ class SettingsScreen extends ConsumerWidget {
     );
 
     try {
-      final authService = ref.read(authServiceProvider);
       await authService.deleteAccount();
 
       // Account deleted successfully - navigation will be handled by auth state change
@@ -1031,13 +1129,17 @@ class _NotificationTileState extends State<_NotificationTile>
   Future<void> _loadState() async {
     try {
       final svc = NotificationService();
-      final pref = await svc.getPreference();
       final granted = await svc.isSystemPermissionGranted();
+      final optedOut = await NotificationService.isOptedOut();
+      final effective = NotificationService.switchOn(
+          systemGranted: granted, optedOut: optedOut);
 
-      final effective = pref && granted;
-      if (pref && !granted) {
-        await NotificationService().disableNotifications();
-      }
+      // Only reads: a phone that has not granted permission yet is not the
+      // person switching notifications off. (This used to save "off"
+      // here, which kept the switch off after they tapped Allow.)
+      // Allowed in the phone's settings while VoyZa was in the
+      // background: register this device now, not at the next launch.
+      if (effective && !_enabled) unawaited(svc.registerToken());
 
       if (mounted)
         setState(() {
@@ -1060,9 +1162,13 @@ class _NotificationTileState extends State<_NotificationTile>
       if (value) {
         final granted = await NotificationService().enableNotifications();
         if (!granted && mounted) {
+          // The phone blocks them, and won't show its prompt again: send
+          // the person to VoyZa's page in the phone's settings.
           AppToast.warning(
             context,
-            'Permission denied. Enable notifications in System Settings.',
+            'Notifications are off for VoyZa in your phone\'s settings.',
+            actionLabel: 'Open Settings',
+            onAction: () => ph.openAppSettings(),
           );
         }
         if (mounted)
@@ -1313,6 +1419,71 @@ class _ArrivalRadiusTile extends ConsumerWidget {
             onChanged: (v) => ref.read(arrivalRadiusProvider.notifier).set(v),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// "VoyZa 1.12.0 (56)" under About. A long press marks this device's
+/// analytics as test traffic, or clears the mark: for the team's own
+/// phones, which the automatic checks cannot always tell apart (see
+/// TestTrafficService).
+class _VersionLine extends StatefulWidget {
+  const _VersionLine();
+
+  @override
+  State<_VersionLine> createState() => _VersionLineState();
+}
+
+class _VersionLineState extends State<_VersionLine> {
+  String? _label;
+
+  @override
+  void initState() {
+    super.initState();
+    PackageInfo.fromPlatform().then((info) {
+      if (mounted) {
+        setState(() => _label = 'VoyZa ${info.version} (${info.buildNumber})');
+      }
+    }).catchError((Object _) {});
+  }
+
+  Future<void> _toggle() async {
+    final service = TestTrafficService.instance;
+    final on = !service.isManualTester;
+    await service.setManualTester(on);
+    if (!mounted) return;
+    setState(() {});
+    AppToast.info(
+      context,
+      on
+          ? 'Tester mode on: this device\'s analytics are marked as test '
+              'traffic.'
+          : service.isInternal
+              ? 'Tester mode off. This device is a test install, so its '
+                  'analytics stay marked as test traffic.'
+              : 'Tester mode off.',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = _label;
+    if (label == null) return const SizedBox(height: 20);
+    final theme = Theme.of(context);
+    final tester = TestTrafficService.instance.isInternal;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPress: _toggle,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Center(
+          child: Text(
+            tester ? '$label · test device' : label,
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ),
       ),
     );
   }

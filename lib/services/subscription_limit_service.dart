@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,52 +10,76 @@ import '../screens/paywall_screen.dart';
 import 'analytics_service.dart';
 import '../models/saved_location.dart';
 
-/// Gate for adding places. Since 2026-11-10 adding a place is a VoyZa Pro
-/// feature for everyone: the free saved-place allowance (5, then 10) is
-/// gone and the referral bonus slots are retired. "Pro" includes the store
-/// trial, so one isPro check covers both.
+/// Gate for adding places. The free plan holds [freePlaceAllowance] places
+/// the person added themselves, across all their trips; removing one frees
+/// its slot. Past that, adding needs VoyZa Pro ("Pro" includes the store
+/// trial, so one isPro check covers both).
+///
+/// History: 10 free places, then none from 2026-11-10 (paywall on the first
+/// add), then 5 from 2026-11-29 so people can plan a day and see Optimize
+/// before they are asked to pay. Referral bonus slots stay retired.
 ///
 /// The rule follows the PERSON ADDING, never the trip's owner: a Pro member
-/// can add to anyone's trip they may edit, a free member to none.
+/// can add to anyone's trip they may edit; a free member uses their own 5.
 ///
-/// Not gated: creating trips, the sample trip, the one free copy of a
-/// shared trip, and everything done with places that already exist
-/// (reorder, move, schedule, optimize, mark done, share). The Terms
-/// (Subscriptions section) say the same in words; change both together.
+/// Not counted: creating trips, the one free copy of a shared trip, and
+/// everything done with places that already exist (reorder, move, schedule,
+/// optimize, mark done, share). Copying places to another day and
+/// duplicating a trip with its places do count. The Terms (Subscriptions
+/// section) say the same in words; change both together.
 class SubscriptionLimitService {
   final WidgetRef _ref;
 
   SubscriptionLimitService(this._ref);
+
+  /// Places the free plan holds.
+  static const freePlaceAllowance = 5;
 
   /// Test seam: stands in for the paywall route.
   @visibleForTesting
   static Future<bool> Function(BuildContext context)? paywallOverride;
 
   /// The one decision, for doors that only have a context: true when the
-  /// person is Pro, or became Pro at the paywall just now.
-  static Future<bool> ensureCanAdd(BuildContext context) async {
+  /// person is Pro, has room for [count] more free places, or became Pro at
+  /// the paywall just now.
+  static Future<bool> ensureCanAdd(BuildContext context,
+      {int count = 1}) async {
     final container = ProviderScope.containerOf(context, listen: false);
     if (container.read(isProProvider)) return true;
+    final left = freePlacesLeft(
+      container.read(savedLocationsProvider).valueOrNull,
+      container.read(currentUserIdProvider),
+    );
+    if (count <= left) return true;
     AnalyticsService.instance.paywallViewed('place_limit');
     final override = paywallOverride;
     if (override != null) return override(context);
     return await showPaywall(context, trigger: PaywallTrigger.placeLimit);
   }
 
-  /// True when adding a NEW place may proceed; false when the paywall was
-  /// shown and dismissed without subscribing.
-  Future<bool> canAddPlace(BuildContext context) async {
-    if (_ref.read(isProProvider)) return true;
-    if (!context.mounted) return false;
-    return ensureCanAdd(context);
-  }
+  /// True when adding a NEW place may proceed; false when the free places
+  /// are used up and the paywall was dismissed without subscribing.
+  Future<bool> canAddPlace(BuildContext context) async =>
+      await canAddPlaces(context, 1) == 1;
 
   /// Batch variant (nearby picker, duplicate, copy to another day): ONE
   /// decision — and at most one paywall — for the whole selection. Returns
-  /// [count] when the adds may proceed, else 0.
+  /// [count] when the adds may proceed, else 0 (all or nothing).
   Future<int> canAddPlaces(BuildContext context, int count) async {
     if (count <= 0) return 0;
-    return await canAddPlace(context) ? count : 0;
+    if (_ref.read(isProProvider)) return count;
+    if (!context.mounted) return 0;
+    return await ensureCanAdd(context, count: count) ? count : 0;
+  }
+
+  /// Free places still open for [userId] given the saved [rows] (null while
+  /// they load: counted as none used). Signed-out guests own every row.
+  static int freePlacesLeft(List<SavedLocation>? rows, String? userId) {
+    final all = rows ?? const <SavedLocation>[];
+    final used = userId == null
+        ? all.length
+        : all.where((l) => countsAsOwnPlace(l, userId)).length;
+    return math.max(0, freePlaceAllowance - used);
   }
 
   /// Live count of places the current user created themselves. Anonymous
@@ -71,6 +97,16 @@ class SubscriptionLimitService {
   static bool countsAsOwnPlace(SavedLocation l, String userId) =>
       l.userId == userId && !l.handedOver;
 }
+
+/// Free places left for the person using the app; null for Pro (no limit).
+/// Watched by the add-place sheet's header.
+final freePlacesLeftProvider = Provider<int?>((ref) {
+  if (ref.watch(isProProvider)) return null;
+  return SubscriptionLimitService.freePlacesLeft(
+    ref.watch(savedLocationsProvider).valueOrNull,
+    ref.watch(currentUserIdProvider),
+  );
+});
 
 final subscriptionLimitServiceProvider =
     Provider.family<SubscriptionLimitService, WidgetRef>(

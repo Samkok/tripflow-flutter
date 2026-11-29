@@ -33,17 +33,12 @@ class TripBottomSheet extends ConsumerStatefulWidget {
   final VoidCallback? onShowMapSettings;
   final int? highlightedLocationIndex;
 
-  /// Anchor for the map spotlight tour's "Optimize" step. Attached to the
-  /// header optimize BUTTON only (never the 1–2-place nudge pill).
-  final GlobalKey? optimizeKey;
-
   const TripBottomSheet({
     super.key,
     this.sheetController,
     this.onLocationTap,
     this.onShowMapSettings,
     this.highlightedLocationIndex,
-    this.optimizeKey,
   });
 
   /// Places needed before route optimization is worth offering (the "aha").
@@ -805,10 +800,9 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
             //     );
             //   },
             // ),
-            // Clear route lives in the route summary, beside Share.
+            // Clear route lives on the map, in its button column.
             // The one planning verb — ALWAYS rendered (disabled at 0 places)
-            // so brand-new users see the goal from the start and the
-            // first-run spotlight tour has an anchor. Opens the Plan sheet
+            // so brand-new users see the goal from the start. Opens the Plan sheet
             // on this day (or the whole trip while All days is on).
             Consumer(builder: (context, ref, _) {
               final isGenerating = ref.watch(isGeneratingRouteProvider);
@@ -869,7 +863,6 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
               final canTap =
                   (hasLocations || allDaysMode) && !isGenerating && !isPastDate;
               final button = Container(
-                key: widget.optimizeKey,
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     colors: canTap
@@ -1194,38 +1187,6 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          // The same Clear as the full card, small enough not to grow the
-          // strip. Whenever a route exists (as the old map button did).
-          if (hasRoute)
-            Consumer(builder: (context, ref, _) {
-              final generating = ref.watch(isGeneratingRouteProvider);
-              return Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: Container(
-                  width: 24,
-                  height: 24,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.errorContainer
-                        .withValues(alpha: generating ? 0.3 : 0.7),
-                    shape: BoxShape.circle,
-                  ),
-                  child: IconButton(
-                    key: const Key('compact-clear-route'),
-                    padding: EdgeInsets.zero,
-                    iconSize: 14,
-                    visualDensity: VisualDensity.compact,
-                    tooltip: 'Clear route',
-                    onPressed: generating
-                        ? null
-                        : () => ref
-                            .read(tripProvider.notifier)
-                            .clearOptimizedRoute(),
-                    icon: Icon(Icons.close_rounded,
-                        color: theme.colorScheme.onErrorContainer),
-                  ),
-                ),
-              );
-            }),
         ],
       ),
     );
@@ -1375,35 +1336,6 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                               padding: const EdgeInsets.all(8),
                             ),
                           ),
-                        // Clear the day's route, whenever one exists (as
-                        // the old map button did). Disabled while optimizing.
-                        if (hasRoute) ...[
-                          const SizedBox(width: 8),
-                          Consumer(builder: (context, ref, _) {
-                            final generating =
-                                ref.watch(isGeneratingRouteProvider);
-                            return IconButton.filledTonal(
-                              key: const Key('summary-clear-route'),
-                              onPressed: generating
-                                  ? null
-                                  : () => ref
-                                      .read(tripProvider.notifier)
-                                      .clearOptimizedRoute(),
-                              icon: const Icon(Icons.close_rounded, size: 20),
-                              tooltip: 'Clear route',
-                              style: IconButton.styleFrom(
-                                backgroundColor: Theme.of(context)
-                                    .colorScheme
-                                    .errorContainer
-                                    .withValues(alpha: 0.6),
-                                foregroundColor: Theme.of(context)
-                                    .colorScheme
-                                    .onErrorContainer,
-                                padding: const EdgeInsets.all(8),
-                              ),
-                            );
-                          }),
-                        ],
                       ],
                     );
                   },

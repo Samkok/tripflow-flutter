@@ -19,6 +19,7 @@ import '../services/multi_modal_router.dart';
 import '../services/places_service.dart';
 import 'trip_simulation_provider.dart' show effectiveTripStartTimeProvider;
 import '../services/analytics_service.dart';
+import 'subscription_provider.dart';
 import '../services/review_prompt_service.dart';
 import '../services/storage_service.dart';
 import '../services/time_saved_ledger_service.dart';
@@ -2132,6 +2133,11 @@ class TripNotifier extends StateNotifier<TripState> {
           state.optimizedLocationsForSelectedDate.length,
           minutesSaved: timeSaved.inMinutes,
         );
+        // They have just seen what Optimize does: the moment to show what
+        // Pro adds (once per person; MainScreen decides).
+        if (!_ref.read(isProProvider)) {
+          _ref.read(optimizeUpsellTriggerProvider.notifier).state++;
+        }
         // Social currency: accrue the lifetime time-saved ledger. Keyed per
         // trip-day with a max policy, so re-optimizing never double-counts.
         if (timeSaved > Duration.zero) {

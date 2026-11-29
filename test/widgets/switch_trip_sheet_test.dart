@@ -12,6 +12,8 @@ import 'package:voyza/providers/onboarding_provider.dart';
 import 'package:voyza/providers/trip_collaborator_provider.dart';
 import 'package:voyza/providers/trip_provider.dart';
 import 'package:voyza/providers/user_trip_provider.dart';
+import 'package:voyza/screens/create_trip_screen.dart';
+import 'package:voyza/services/analytics_service.dart';
 import 'package:voyza/utils/trip_dates.dart';
 import 'package:voyza/utils/open_trip_on_map.dart';
 import 'package:voyza/widgets/switch_trip_sheet.dart';
@@ -82,6 +84,8 @@ void main() {
     expect(find.text('Taipei'), findsOneWidget);
     expect(find.text('Tokyo'), findsOneWidget);
     expect(find.text('On the map'), findsOneWidget);
+    expect(find.text('Create a trip'), findsOneWidget,
+        reason: 'offered with trips too');
 
     await tester.tap(find.text('Tokyo'));
     await tester.pumpAndSettle();
@@ -92,15 +96,33 @@ void main() {
         reason: 'the sheet closes after the switch');
   });
 
-  testWidgets('with no trips it sends the user to the Trips tab',
+  testWidgets('with no trips, Create a trip opens the create form',
       (tester) async {
+    final taps = <Map<String, Object>?>[];
+    AnalyticsService.debugOnFire = (name, p) {
+      if (name == 'create_trip_tapped') taps.add(p);
+    };
+    addTearDown(() => AnalyticsService.debugOnFire = null);
     final h = await _open(tester, trips: const []);
-    expect(find.textContaining('Create a trip first'), findsOneWidget);
+    expect(find.textContaining('No trips yet'), findsOneWidget);
 
     await tester.tap(find.text('Create a trip'));
-    await tester.pumpAndSettle();
+    // The form's globe background never settles: pump past the transitions.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
 
-    expect(h.container.read(mainTabRequestProvider), 0);
+    expect(find.byType(CreateTripScreen), findsOneWidget);
+    expect(
+        tester.widget<CreateTripScreen>(find.byType(CreateTripScreen)).source,
+        'map_sheet',
+        reason: 'trip_created will say where it started');
+    expect(taps, [
+      {'source': 'map_sheet'}
+    ]);
+    expect(find.textContaining('No trips yet'), findsNothing,
+        reason: 'the sheet closed first');
+    expect(h.container.read(mainTabRequestProvider), isNull,
+        reason: 'no jump to the Trips tab');
     expect(h.mapTrip.state, isNull);
   });
 

@@ -8,8 +8,10 @@ import 'package:voyza/services/email_otp_service.dart';
 import 'package:voyza/services/supabase_service.dart';
 import 'package:voyza/services/revenuecat_service.dart';
 import 'package:voyza/services/analytics_service.dart';
+import 'package:voyza/services/apple_token_service.dart';
 import 'package:voyza/services/notification_service.dart';
 import 'package:voyza/services/referral_service.dart';
+import 'package:voyza/services/social_auth_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../models/saved_location.dart';
@@ -86,63 +88,136 @@ class AuthService {
 
       if (response.user != null) {
         onStage?.call('Linking your subscription…', 0.45);
-        // Link RevenueCat user identity with Supabase user
-        try {
-          await RevenueCatService().login(response.user!.id);
-
-          // Subscriber attributes: name only; this also removes an email
-          // an older version stored (see RevenueCatService.setUserAttributes).
-          await RevenueCatService().setUserAttributes();
-
-          // Safety: an anonymous trial bought on this device gets restored onto
-          // this account by login(). Record it (with the original RC id) so the
-          // row exists immediately AND the webhook can map later anon-keyed
-          // lifecycle events back to it — otherwise it could get stuck 'active'.
-          try {
-            final customerInfo = await RevenueCatService().getCustomerInfo();
-            final entitlement = customerInfo.entitlements.active['premium'];
-            if (entitlement != null) {
-              await _userProfileRepository.syncTrialSubscription(
-                userId: response.user!.id,
-                productIdentifier: entitlement.productIdentifier,
-                trialExpiresAt: entitlement.expirationDate != null
-                    ? DateTime.tryParse(entitlement.expirationDate!)
-                    : null,
-                revenueCatAppUserId: customerInfo.originalAppUserId,
-              );
-              debugPrint('AuthService: ✅ Synced subscription on sign-in');
-            }
-          } catch (e) {
-            debugPrint(
-                'AuthService: ⚠️ Failed to sync subscription on sign-in (non-fatal): $e');
-          }
-        } catch (e) {
-          debugPrint('Failed to link RevenueCat user: $e');
-          // Don't fail the whole login if RevenueCat fails
-        }
+        await _linkSubscription(response.user!.id);
 
         // Register device for push notifications (fire-and-forget). This is
         // the ONE place allowed to show the OS prompt — and only on the very
         // first sign-in (the service persists a "already asked" flag).
         onStage?.call('Setting up notifications…', 0.75);
-        try {
-          await NotificationService().registerToken(allowPrompt: true);
-        } catch (e) {
-          debugPrint('AuthService: Failed to register push token: $e');
-        }
+        await _registerPushToken();
 
         onStage?.call('Almost there…', 0.92);
         // Count guest data before offering the sync
-        await _locationRepository.init();
-        final localLocationCount =
-            await _locationRepository.getLocalLocationCount();
-        final localTripCount = await _tripRepository.getLocalTripCount();
-        return (trips: localTripCount, places: localLocationCount);
+        return _localDataCounts();
       }
       return (trips: 0, places: 0);
     } catch (e) {
       rethrow;
     }
+  }
+
+  /// RevenueCat follows the signed-in account. Never throws: a RevenueCat
+  /// failure must not fail the sign-in.
+  Future<void> _linkSubscription(String userId, {String? displayName}) async {
+    try {
+      await RevenueCatService().login(userId);
+
+      // Subscriber attributes: name only; this also removes an email
+      // an older version stored (see RevenueCatService.setUserAttributes).
+      await RevenueCatService().setUserAttributes(displayName: displayName);
+
+      // Safety: an anonymous trial bought on this device gets restored onto
+      // this account by login(). Record it (with the original RC id) so the
+      // row exists immediately AND the webhook can map later anon-keyed
+      // lifecycle events back to it — otherwise it could get stuck 'active'.
+      try {
+        final customerInfo = await RevenueCatService().getCustomerInfo();
+        final entitlement = customerInfo.entitlements.active['premium'];
+        if (entitlement != null) {
+          await _userProfileRepository.syncTrialSubscription(
+            userId: userId,
+            productIdentifier: entitlement.productIdentifier,
+            trialExpiresAt: entitlement.expirationDate != null
+                ? DateTime.tryParse(entitlement.expirationDate!)
+                : null,
+            revenueCatAppUserId: customerInfo.originalAppUserId,
+          );
+          debugPrint('AuthService: ✅ Synced subscription on sign-in');
+        }
+      } catch (e) {
+        debugPrint(
+            'AuthService: ⚠️ Failed to sync subscription on sign-in (non-fatal): $e');
+      }
+    } catch (e) {
+      debugPrint('Failed to link RevenueCat user: $e');
+      // Don't fail the whole login if RevenueCat fails
+    }
+  }
+
+  Future<void> _registerPushToken() async {
+    try {
+      await NotificationService().registerToken(allowPrompt: true);
+    } catch (e) {
+      debugPrint('AuthService: Failed to register push token: $e');
+    }
+  }
+
+  Future<({int trips, int places})> _localDataCounts() async {
+    await _locationRepository.init();
+    final localLocationCount =
+        await _locationRepository.getLocalLocationCount();
+    final localTripCount = await _tripRepository.getLocalTripCount();
+    return (trips: localTripCount, places: localLocationCount);
+  }
+
+  /// After a Google or Apple sign-in ([SocialAuthService]): the same steps
+  /// as [signIn], plus the profile row and name a new account needs.
+  ///
+  /// The database creates the profile itself (and marks the address
+  /// verified) when the provider vouched for the email — see migration
+  /// 20261129090000_social_sign_in. This covers the rest: a provider that
+  /// shared no verified email, and the name Apple gives only on the very
+  /// first sign-in. Returns whether the account is brand new (for the
+  /// signup event).
+  Future<bool> completeSocialSignIn(
+    User user,
+    String provider, {
+    String? givenName,
+    String? familyName,
+    void Function(String label, double progress)? onStage,
+  }) async {
+    final (:first, :last) = socialNameParts(
+      givenName: givenName,
+      familyName: familyName,
+      metadata: user.userMetadata,
+    );
+    final displayName = [first, last].whereType<String>().join(' ');
+
+    onStage?.call('Linking your subscription…', 0.45);
+    await _linkSubscription(user.id,
+        displayName: displayName.isEmpty ? null : displayName);
+
+    onStage?.call('Preparing your account…', 0.6);
+    final created = DateTime.tryParse(user.createdAt);
+    final isNew = created != null &&
+        DateTime.now().toUtc().difference(created.toUtc()) <
+            const Duration(minutes: 5);
+    try {
+      final profile = await _userProfileRepository.getUserProfile(user.id);
+      if (profile == null) {
+        await _userProfileRepository.createUserProfile(
+          userId: user.id,
+          email: user.email ?? '',
+          firstName: first,
+          lastName: last,
+        );
+      } else if ((profile.firstName ?? '').isEmpty &&
+          (first != null || last != null)) {
+        await _userProfileRepository.updateProfileField(user.id, {
+          if (first != null) 'first_name': first,
+          if (last != null) 'last_name': last,
+        });
+      }
+    } catch (e) {
+      // Not fatal: the account works; the profile can be completed later.
+      debugPrint('AuthService: social profile step failed: $e');
+    }
+    if (isNew) AnalyticsService.instance.signup(provider);
+
+    onStage?.call('Setting up notifications…', 0.8);
+    await _registerPushToken();
+    onStage?.call('Almost there…', 0.92);
+    return isNew;
   }
 
   /// Performs the sync of local locations to the cloud
@@ -464,6 +539,10 @@ class AuthService {
   ///      navigator listener in main.dart watches for. UI flips
   ///      immediately.
   Future<void> signOut() async {
+    // Read before the session goes: did this account use Google?
+    final usedGoogle =
+        SocialAuthService.providersOf(currentUser).contains('google');
+
     // 1. Fast local cleanups — these never block on the network.
     await Future.wait([
       clearSyncChoice(),
@@ -479,6 +558,10 @@ class AuthService {
     // can't surface to the caller after we've already torn things down.
     unawaited(_deregisterPushTokenSafely());
     unawaited(_logoutRevenueCatSafely());
+    // Forget the Google account on this device, so the next "Continue
+    // with Google" offers the account list again.
+    unawaited(
+        SocialAuthService.instance.signOutOfProviders(usedGoogle: usedGoogle));
 
     // 3. Tear down the Supabase session — fires signedOut, listener
     // navigates the user to LoginScreen.
@@ -501,6 +584,30 @@ class AuthService {
     }
   }
 
+  /// Before deleting an account that signs in with Apple: true when the
+  /// server has no Apple token to revoke yet (the token exchange failed at
+  /// sign-in, say), so the person should confirm with Apple once more.
+  Future<bool> needsAppleConfirmationBeforeDeletion() async {
+    final providers = SocialAuthService.providersOf(_supabase.auth.currentUser);
+    if (!providers.contains('apple') || !SocialAuthService.appleAvailable) {
+      return false;
+    }
+    return AppleTokenService.shouldConfirmBeforeDeletion(
+      providers: providers,
+      appleAvailable: SocialAuthService.appleAvailable,
+      stored: await AppleTokenService.instance.isStored(),
+    );
+  }
+
+  /// Apple's sheet once more, so the server holds a token to revoke when
+  /// the account goes. False when the person closed it or the server could
+  /// not keep the token; the deletion goes ahead either way. Never throws.
+  Future<bool> confirmAppleBeforeDeletion() async {
+    final code = await SocialAuthService.instance.appleAuthorizationCode();
+    if (code == null) return false;
+    return AppleTokenService.instance.storeAuthorizationCode(code);
+  }
+
   /// Permanently deletes the current user's account. The server does it in
   /// one transaction (`delete_user_account`):
   /// - places the user added to OTHER people's trips are handed over to
@@ -509,7 +616,9 @@ class AuthService {
   /// - the user's own places, trips and profile are deleted (places other
   ///   members added to those trips fall back to their authors);
   /// - the login itself, with subscriptions, collaborations, tokens and the
-  ///   rest cascading.
+  ///   rest cascading. An account that signs in with Apple has its Apple
+  ///   token revoked on the way (the delete trigger on
+  ///   apple_sign_in_tokens queues it for the apple-token-revoke function).
   /// Then the local cache, the RevenueCat identity and the local session go.
   Future<void> deleteAccount() async {
     final user = _supabase.auth.currentUser;
@@ -576,4 +685,31 @@ class AuthService {
       // Don't throw - local storage cleanup is best-effort
     }
   }
+}
+
+/// First and last name for a Google / Apple account: Apple's name (it
+/// arrives only on the very first sign-in) wins, then the provider's
+/// metadata (given_name / family_name), then a split of full_name / name.
+@visibleForTesting
+({String? first, String? last}) socialNameParts({
+  String? givenName,
+  String? familyName,
+  Map<String, dynamic>? metadata,
+}) {
+  String? clean(Object? v) {
+    final s = v?.toString().trim();
+    return s == null || s.isEmpty ? null : s;
+  }
+
+  final meta = metadata ?? const <String, dynamic>{};
+  final fullName = clean(meta['full_name']) ?? clean(meta['name']);
+  final first = clean(givenName) ??
+      clean(meta['given_name']) ??
+      fullName?.split(' ').first;
+  final last = clean(familyName) ??
+      clean(meta['family_name']) ??
+      (fullName == null || !fullName.contains(' ')
+          ? null
+          : fullName.substring(fullName.indexOf(' ') + 1).trim());
+  return (first: first, last: last);
 }

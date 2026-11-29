@@ -2,19 +2,23 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../core/theme.dart';
+
 import '../models/trip.dart';
 import '../providers/local_active_trip_provider.dart';
 import '../providers/location_provider.dart';
-import '../providers/onboarding_provider.dart';
 import '../providers/trip_collaborator_provider.dart';
 import '../providers/user_trip_provider.dart';
+import '../screens/create_trip_screen.dart';
+import '../services/analytics_service.dart';
 import '../utils/countries.dart';
+import 'static_glow.dart';
 import '../utils/open_trip_on_map.dart';
 
 /// "Which trip should the map show?" — "No trip" (the places saved without
 /// one) and every trip the user can open, the current one marked. Picking
 /// a trip makes it the map trip and lands on its day; "No trip" clears it.
-/// With no trips at all it also points to the Trips tab.
+/// A "Create a trip" button is pinned under the list, trips or not.
 Future<void> showSwitchTripSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
@@ -80,6 +84,19 @@ class SwitchTripSheet extends ConsumerWidget {
                         _rows(own.valueOrNull, shared.valueOrNull),
                         onMapId,
                         looseCount),
+              ),
+              // Always offered, with or without trips (2026-11-29), and
+              // pinned so a long list never scrolls it away.
+              Container(
+                padding: EdgeInsets.fromLTRB(
+                    16, 12, 16, 12 + MediaQuery.paddingOf(context).bottom),
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(
+                        color: theme.dividerColor.withValues(alpha: 0.25)),
+                  ),
+                ),
+                child: const _CreateTripButton(),
               ),
             ],
           ),
@@ -163,25 +180,12 @@ class SwitchTripSheet extends ConsumerWidget {
           const Divider(height: 1, indent: 56),
           Padding(
             padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Create a trip first — the map draws one trip at a time.',
-                  style: theme.textTheme.bodyMedium
-                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 16),
-                FilledButton.icon(
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                    ref.read(mainTabRequestProvider.notifier).state = 0;
-                  },
-                  icon: const Icon(Icons.add),
-                  label: const Text('Create a trip'),
-                ),
-              ],
+            child: Text(
+              'No trips yet. The map shows one trip at a time: create one '
+              'below to see it here.',
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              textAlign: TextAlign.center,
             ),
           ),
         ],
@@ -242,5 +246,74 @@ class SwitchTripSheet extends ConsumerWidget {
           .add('${fmt.format(trip.startDate!)} – ${fmt.format(trip.endDate!)}');
     }
     return parts.join(' · ');
+  }
+}
+
+/// The sheet's pinned "Create a trip" button: full width, the app's cyan
+/// with black content (set here, not taken from the theme) and the same
+/// soft glow as the other create buttons. It closes the sheet and opens
+/// the create form over the map; once the trip is made, its trip page
+/// replaces the form.
+class _CreateTripButton extends StatelessWidget {
+  const _CreateTripButton();
+
+  static const _radius = 14.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final textStyle = Theme.of(context).textTheme.titleSmall?.copyWith(
+          color: Colors.black,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.3,
+        );
+    return StaticGlow(
+      shape: BoxShape.rectangle,
+      borderRadius: BorderRadius.circular(_radius),
+      glowColor: AppTheme.primaryColor,
+      minBlur: 6,
+      maxBlur: 16,
+      maxSpread: 1,
+      minAlpha: 0.12,
+      maxAlpha: 0.35,
+      child: Material(
+        color: AppTheme.primaryColor,
+        borderRadius: BorderRadius.circular(_radius),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(_radius),
+          splashColor: Colors.black12,
+          highlightColor: Colors.black12,
+          onTap: () {
+            AnalyticsService.instance
+                .createTripTapped(TripEntrySource.mapSheet);
+            final navigator = Navigator.of(context);
+            navigator.pop();
+            navigator.push(MaterialPageRoute(
+                builder: (_) =>
+                    const CreateTripScreen(source: TripEntrySource.mapSheet)));
+          },
+          child: SizedBox(
+            height: 52,
+            width: double.infinity,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 26,
+                  height: 26,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.black,
+                  ),
+                  child: const Icon(Icons.add_rounded,
+                      size: 20, color: AppTheme.primaryColor),
+                ),
+                const SizedBox(width: 10),
+                Text('Create a trip', style: textStyle),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

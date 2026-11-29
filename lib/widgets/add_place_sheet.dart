@@ -16,6 +16,7 @@ import '../providers/nearby_radius_provider.dart';
 import '../providers/paginated_search_provider.dart';
 import '../providers/trip_collaborator_provider.dart';
 import '../providers/trip_provider.dart';
+import '../services/analytics_service.dart';
 import '../services/location_add_service.dart';
 import '../services/places_gateway.dart';
 import '../services/places_service.dart';
@@ -44,7 +45,7 @@ Future<void> showAddPlaceSheet(
   LatLng? nearbyCenter,
   String? nearbyCenterLabel,
 }) async {
-  // Adding places is VoyZa Pro: ask before the sheet opens, so nobody
+  // Free places used up and no Pro: ask before the sheet opens, so nobody
   // searches for a place they cannot save. A member who may only view the
   // trip skips the question; the sheet itself tells them why they can't add.
   final container = ProviderScope.containerOf(context, listen: false);
@@ -113,6 +114,9 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
   late Trip? _target = widget.trip;
   late DateTime _day = widget.day;
 
+  /// Places saved while the sheet was open, for the close event.
+  int _addedCount = 0;
+
   Trip? get _trip => _target;
   PlacesGateway get _places => ref.read(placesGatewayProvider);
   String get _dayLabel => DayLabeler.forTrip(_trip)(_day);
@@ -126,10 +130,14 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
     super.initState();
     _search = ref.read(paginatedSearchProvider.notifier);
     _nearbyVisited = widget.initial == AddPlaceSegment.nearby;
+    AnalyticsService.instance.enter('add_place');
   }
 
   @override
   void dispose() {
+    AnalyticsService.instance
+      ..addPlaceClosed(added: _addedCount, segment: _segment.name)
+      ..leave('add_place');
     _debounce?.cancel();
     _searchController.dispose();
     _searchFocus.dispose();
@@ -197,8 +205,10 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
       AppToast.warning(context, '"$name" is already planned for $_dayLabel');
 
   Future<bool> _add(PlaceDetails details,
-      {String? tag, bool tagConfirmed = false, bool skipLimitCheck = false}) {
-    return LocationAddService(ref).addPlace(
+      {String? tag,
+      bool tagConfirmed = false,
+      bool skipLimitCheck = false}) async {
+    final added = await LocationAddService(ref).addPlace(
       context,
       details,
       trip: _trip,
@@ -207,6 +217,8 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
       tagConfirmed: tagConfirmed,
       skipLimitCheck: skipLimitCheck,
     );
+    if (added) _addedCount++;
+    return added;
   }
 
   // ── Search ───────────────────────────────────────────────────────────
@@ -417,7 +429,7 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
     if (toTrip == (_target != null)) return;
     if (!toTrip) {
       // A view-only member skipped the Pro question at the door; their own
-      // places without a trip still need Pro.
+      // places without a trip count against their free places.
       final ok = await SubscriptionLimitService.ensureCanAdd(context);
       if (!ok || !mounted) return;
     }
@@ -544,6 +556,7 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
                 ),
                 const SizedBox(height: 2),
                 _targetLine(theme),
+                _freePlacesLine(theme),
               ],
             ),
           ),
@@ -553,6 +566,28 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
             onPressed: () => Navigator.of(context).pop(),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Free plan only: how many of the free places are left, so the paywall
+  /// at the next one is no surprise.
+  Widget _freePlacesLine(ThemeData theme) {
+    final left = ref.watch(freePlacesLeftProvider);
+    if (left == null) return const SizedBox.shrink();
+    const total = SubscriptionLimitService.freePlaceAllowance;
+    final text = left == 0
+        ? 'Free places used — the next one needs Pro'
+        : '$left of $total free places left';
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Text(
+        text,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: left == 0
+              ? theme.colorScheme.error
+              : theme.colorScheme.onSurfaceVariant,
+        ),
       ),
     );
   }

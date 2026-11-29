@@ -39,6 +39,7 @@ import 'services/tracking_permission.dart';
 import 'repositories/location_repository.dart';
 import 'providers/location_provider.dart';
 import 'services/trip_rollover_service.dart';
+import 'services/test_traffic_service.dart';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -231,6 +232,9 @@ Future<void> _bootstrap() async {
         } else {
           await AnalyticsConsentService.instance.applyAtStartup();
         }
+        // Test devices (TestFlight, App Review, Google's pre-launch test
+        // devices, debug builds) label their analytics as test traffic.
+        await TestTrafficService.instance.init();
         // Link Firebase App Instance ID → RevenueCat so the RC↔Firebase
         // integration attributes server events to the same GA user.
         unawaited(RevenueCatService().linkFirebaseAppInstanceId());

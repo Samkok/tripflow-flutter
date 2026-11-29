@@ -2,9 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:voyza/screens/signup_screen.dart';
 import 'package:voyza/screens/forgot_password_screen.dart';
-import 'package:voyza/widgets/rotating_globe_background.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../providers/trip_collaborator_provider.dart';
 import '../providers/user_trip_provider.dart';
@@ -13,9 +11,12 @@ import '../providers/subscription_provider.dart';
 import '../services/auth_service.dart';
 import '../services/email_history_service.dart';
 import '../widgets/app_toast.dart';
+import '../widgets/auth_layout.dart';
 import '../widgets/email_suggestions.dart';
 import '../widgets/save_password_prompt.dart';
+import '../widgets/social_sign_in_buttons.dart';
 import '../widgets/sync_confirmation_dialog.dart';
+import '../services/analytics_service.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -38,6 +39,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   void initState() {
     super.initState();
+    AnalyticsService.instance.enter('login');
     _loadRememberMe();
     // Suggestions react to BOTH focus and typing, so rebuild on either.
     _emailFocusNode.addListener(_onEmailUiChanged);
@@ -187,6 +189,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    AuthRoutes.mark(context);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     // True when LoginScreen is the only route on the stack — i.e. it was
@@ -209,247 +217,177 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         if (didPop) return;
         dismiss();
       },
-      child: Stack(
+      child: AuthScaffold(
+        mode: AuthMode.signIn,
+        title: 'Welcome back',
+        subtitle: 'Pick up your trips where you left them.',
+        onClose: dismiss,
+        closeTooltip: isRootRoute ? 'Continue as guest' : 'Close',
+        switchEnabled: !_isLoading,
         children: [
-          // Ambient rotating globe behind the sign-in surface.
-          Positioned.fill(
-            child: ColoredBox(
-              color: Theme.of(context).scaffoldBackgroundColor,
-              child: const RotatingGlobeBackground(),
+          // Continue with Apple / Google (hidden until configured). Lands
+          // like the email sign-in.
+          if (SocialSignInButtons.anyAvailable) ...[
+            SocialSignInButtons(
+              source: 'login',
+              onSignedIn: (ctx) {
+                final navigator = Navigator.of(ctx);
+                if (navigator.canPop()) {
+                  navigator.pop();
+                } else {
+                  navigator.pushReplacementNamed('/home');
+                }
+              },
             ),
-          ),
-          Scaffold(
-            backgroundColor: Colors.transparent,
-            // Tap anywhere outside a field to dismiss the keyboard.
-            // Translucent so fields and buttons still get their taps first.
-            body: GestureDetector(
-              onTap: () => FocusScope.of(context).unfocus(),
-              behavior: HitTestBehavior.translucent,
-              child: SafeArea(
-                child: Stack(
-                  children: [
-                    Center(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(24.0),
-                        child: Form(
-                          key: _formKey,
-                          // AutofillGroup pairs the email + password fields as
-                          // one credential, so the platform autofill picker
-                          // (iOS Passwords AutoFill / Android Google Password
-                          // Manager / etc.) fills both at once when the user
-                          // picks a saved login.
-                          child: AutofillGroup(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Image.asset(
-                                  'assets/images/logo.png',
-                                  width: 100,
-                                  height: 100,
-                                ),
-                                const SizedBox(height: 16),
-                                Text(
-                                  'Welcome Back',
-                                  textAlign: TextAlign.center,
-                                  style:
-                                      theme.textTheme.headlineMedium?.copyWith(
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  'Sign in to continue your journey',
-                                  textAlign: TextAlign.center,
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                      color:
-                                          theme.colorScheme.onSurfaceVariant),
-                                ),
-                                const SizedBox(height: 40),
-                                TextFormField(
-                                  cursorOpacityAnimates: false,
-                                  controller: _emailController,
-                                  focusNode: _emailFocusNode,
-                                  keyboardType: TextInputType.emailAddress,
-                                  // username + email pair maximises coverage: iOS
-                                  // matches saved logins by `username`, Android
-                                  // by `email`. The Passwords / yellow-key bar
-                                  // above the keyboard appears once the field
-                                  // focuses.
-                                  autofillHints: const [
-                                    AutofillHints.username,
-                                    AutofillHints.email,
-                                  ],
-                                  textInputAction: TextInputAction.next,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Email',
-                                    prefixIcon: Icon(Icons.email_outlined),
-                                  ),
-                                  validator: (val) {
-                                    if (val == null ||
-                                        val.isEmpty ||
-                                        !val.contains('@')) {
-                                      return 'Please enter a valid email';
-                                    }
-                                    return null;
-                                  },
-                                ),
-                                // Emails this device has used before.
-                                EmailSuggestions(
-                                  visible: _emailFocusNode.hasFocus,
-                                  query: _emailController.text,
-                                  onSelected: (email) {
-                                    _emailController.text = email;
-                                    _emailFocusNode.unfocus();
-                                  },
-                                  onForget: (email) async {
-                                    await EmailHistoryService.instance
-                                        .forget(email);
-                                    if (mounted) setState(() {});
-                                  },
-                                ),
-                                const SizedBox(height: 20),
-                                TextFormField(
-                                  cursorOpacityAnimates: false,
-                                  controller: _passwordController,
-                                  obscureText: !_isPasswordVisible,
-                                  autofillHints: const [AutofillHints.password],
-                                  textInputAction: TextInputAction.done,
-                                  onFieldSubmitted: (_) {
-                                    if (!_isLoading) _signIn();
-                                  },
-                                  decoration: InputDecoration(
-                                    labelText: 'Password',
-                                    prefixIcon: const Icon(Icons.lock_outline),
-                                    suffixIcon: IconButton(
-                                      icon: Icon(
-                                        _isPasswordVisible
-                                            ? Icons.visibility_off_outlined
-                                            : Icons.visibility_outlined,
-                                      ),
-                                      onPressed: () {
-                                        setState(() {
-                                          _isPasswordVisible =
-                                              !_isPasswordVisible;
-                                        });
-                                      },
-                                    ),
-                                  ),
-                                  validator: (val) => val == null || val.isEmpty
-                                      ? 'Please enter your password'
-                                      : null,
-                                ),
-                                const SizedBox(height: 8),
-                                Row(
-                                  children: [
-                                    Checkbox(
-                                      value: _rememberMe,
-                                      onChanged: (val) => setState(
-                                          () => _rememberMe = val ?? true),
-                                      activeColor: theme.colorScheme.primary,
-                                    ),
-                                    const Text('Remember Me'),
-                                  ],
-                                ),
-                                const SizedBox(height: 16),
-                                ElevatedButton(
-                                  onPressed: _isLoading ? null : _signIn,
-                                  child: _isLoading
-                                      ? const SizedBox(
-                                          height: 24,
-                                          width: 24,
-                                          child: CircularProgressIndicator(
-                                              strokeWidth: 3),
-                                        )
-                                      : const Text('Sign In'),
-                                ),
-                                // Staged progress: signing in does real work
-                                // (subscription link, notifications, sync) —
-                                // show which step is running so a slow network
-                                // never reads as a frozen app.
-                                if (_isLoading) ...[
-                                  const SizedBox(height: 14),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(3),
-                                    child: TweenAnimationBuilder<double>(
-                                      tween: Tween(end: _authProgress),
-                                      duration:
-                                          const Duration(milliseconds: 350),
-                                      builder: (_, v, __) =>
-                                          LinearProgressIndicator(
-                                        value: v,
-                                        minHeight: 5,
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .primary,
-                                        backgroundColor: Theme.of(context)
-                                            .colorScheme
-                                            .primary
-                                            .withValues(alpha: 0.15),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    _authStage,
-                                    textAlign: TextAlign.center,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .onSurfaceVariant),
-                                  ),
-                                ],
-                                const SizedBox(height: 24),
-                                TextButton(
-                                  onPressed: () {
-                                    Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                            builder: (_) =>
-                                                const SignupScreen()));
-                                  },
-                                  child: const Text(
-                                      "Don't have an account? Sign Up"),
-                                ),
-                                const SizedBox(height: 8),
-                                TextButton(
-                                  onPressed: () {
-                                    Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                            builder: (_) =>
-                                                const ForgotPasswordScreen()));
-                                  },
-                                  child: const Text('Forgot Password?'),
-                                ),
-                                if (isRootRoute) ...[
-                                  const SizedBox(height: 8),
-                                  TextButton(
-                                    onPressed: dismiss,
-                                    child: const Text('Continue as guest'),
-                                  ),
-                                ],
-                              ],
-                            ),
+            const SizedBox(height: 22),
+            const AuthDivider('or with email'),
+            const SizedBox(height: 22),
+          ],
+          Form(
+            key: _formKey,
+            // AutofillGroup pairs the email + password fields as one
+            // credential, so the platform autofill picker (iOS Passwords
+            // AutoFill / Android Google Password Manager / etc.) fills both
+            // at once when the user picks a saved login.
+            child: AutofillGroup(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextFormField(
+                    cursorOpacityAnimates: false,
+                    controller: _emailController,
+                    focusNode: _emailFocusNode,
+                    keyboardType: TextInputType.emailAddress,
+                    // username + email pair maximises coverage: iOS matches
+                    // saved logins by `username`, Android by `email`. The
+                    // Passwords / yellow-key bar above the keyboard appears
+                    // once the field focuses.
+                    autofillHints: const [
+                      AutofillHints.username,
+                      AutofillHints.email,
+                    ],
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      labelText: 'Email',
+                      prefixIcon: Icon(Icons.email_outlined),
+                    ),
+                    validator: (val) {
+                      if (val == null || val.isEmpty || !val.contains('@')) {
+                        return 'Please enter a valid email';
+                      }
+                      return null;
+                    },
+                  ),
+                  // Emails this device has used before.
+                  EmailSuggestions(
+                    visible: _emailFocusNode.hasFocus,
+                    query: _emailController.text,
+                    onSelected: (email) {
+                      _emailController.text = email;
+                      _emailFocusNode.unfocus();
+                    },
+                    onForget: (email) async {
+                      await EmailHistoryService.instance.forget(email);
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    cursorOpacityAnimates: false,
+                    controller: _passwordController,
+                    obscureText: !_isPasswordVisible,
+                    autofillHints: const [AutofillHints.password],
+                    textInputAction: TextInputAction.done,
+                    onFieldSubmitted: (_) {
+                      if (!_isLoading) _signIn();
+                    },
+                    decoration: InputDecoration(
+                      labelText: 'Password',
+                      prefixIcon: const Icon(Icons.lock_outline),
+                      suffixIcon: IconButton(
+                        tooltip: _isPasswordVisible
+                            ? 'Hide password'
+                            : 'Show password',
+                        icon: Icon(
+                          _isPasswordVisible
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                        ),
+                        onPressed: () => setState(
+                            () => _isPasswordVisible = !_isPasswordVisible),
+                      ),
+                    ),
+                    validator: (val) => val == null || val.isEmpty
+                        ? 'Please enter your password'
+                        : null,
+                  ),
+                  const SizedBox(height: 6),
+                  // Wraps onto two lines with large text sizes instead of
+                  // overflowing.
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => setState(() => _rememberMe = !_rememberMe),
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Checkbox(
+                                value: _rememberMe,
+                                visualDensity: VisualDensity.compact,
+                                onChanged: (val) =>
+                                    setState(() => _rememberMe = val ?? true),
+                              ),
+                              Text('Remember me',
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                      color: theme.colorScheme.onSurface)),
+                            ],
                           ),
                         ),
                       ),
-                    ),
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: dismiss,
-                        tooltip: isRootRoute ? 'Continue as guest' : 'Dismiss',
+                      TextButton(
+                        onPressed: _isLoading
+                            ? null
+                            : () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                    builder: (_) =>
+                                        const ForgotPasswordScreen())),
+                        child: const Text('Forgot password?'),
                       ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  AuthPrimaryButton(
+                    key: const Key('auth-submit'),
+                    label: 'Sign in',
+                    loading: _isLoading,
+                    onPressed: _signIn,
+                  ),
+                  if (_isLoading)
+                    AuthProgress(stage: _authStage, progress: _authProgress),
+                ],
               ),
             ),
           ),
+          if (isRootRoute) ...[
+            const SizedBox(height: 18),
+            Center(
+              child: TextButton(
+                onPressed: _isLoading ? null : dismiss,
+                child: Text(
+                  'Continue as guest',
+                  style: TextStyle(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -457,6 +395,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   @override
   void dispose() {
+    AnalyticsService.instance.leave('login');
     _emailFocusNode.removeListener(_onEmailUiChanged);
     _emailController.removeListener(_onEmailUiChanged);
     _emailFocusNode.dispose();

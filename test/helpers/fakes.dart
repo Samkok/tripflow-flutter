@@ -8,6 +8,7 @@
 // Older tests keep their own private fakes (they are recorders tuned to one
 // widget); new tests start from these.
 
+import 'package:voyza/providers/onboarding_checklist_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -192,6 +193,33 @@ class FakeSubscriptionNotifier extends StateNotifier<SubscriptionState>
 
   @override
   Future<bool> restorePurchases() async => false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// The getting-started checklist with a fixed state, without prefs.
+/// Records Hide in [skips].
+class FakeChecklistNotifier extends StateNotifier<ChecklistState>
+    implements ChecklistNotifier {
+  FakeChecklistNotifier(super.state);
+
+  var skips = 0;
+
+  @override
+  Future<void> skip() async {
+    skips++;
+    state = state.copyWith(skipped: true);
+  }
+
+  // The Trips tab reconciles on every trips / places emission; the state
+  // stays as given.
+  @override
+  Future<void> deriveFromTrips(List<Trip> trips) async {}
+
+  @override
+  Future<void> reportTripLocationCount(int count,
+      {bool silent = false}) async {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

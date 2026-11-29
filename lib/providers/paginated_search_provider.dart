@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../services/analytics_service.dart';
 import '../services/places_gateway.dart';
 import '../services/places_service.dart';
 
@@ -79,6 +80,10 @@ class PaginatedSearchNotifier extends StateNotifier<PaginatedSearchState> {
 
       // If we got fewer results than requested, we've reached the end
       final hasMore = newResults.length >= _pageSize;
+      // A first page with nothing on it: the search found no place.
+      if (_currentOffset == 0 && newResults.isEmpty) {
+        AnalyticsService.instance.searchNoResults('add_place');
+      }
 
       // Append new results to existing ones (for pagination)
       final allResults =

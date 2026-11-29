@@ -5,7 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// The native side's small device channel: `MainActivity.kt` answers
-/// `androidId`. iOS needs no bridge (device_info_plus has the vendor id).
+/// `androidId` and `isTestEnvironment`; `AppDelegate.swift` answers
+/// `isTestEnvironment` only (device_info_plus has the iOS vendor id).
 const MethodChannel deviceChannel = MethodChannel('voyza/device');
 
 /// The identifier the abuse checks record when a free trial starts and send

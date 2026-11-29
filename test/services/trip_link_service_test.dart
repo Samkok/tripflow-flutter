@@ -127,17 +127,6 @@ void main() {
     await h.close();
   });
 
-  test('remembers that a trip link arrived, and only a trip link', () async {
-    final h = _Harness()..start();
-    await h.tap('voyza://reset-password#access_token=abc');
-    expect(h.svc.linkSeen, isFalse);
-    await h.tap(web);
-    expect(h.svc.linkSeen, isTrue);
-    h.svc.homeScreenMounted();
-    expect(h.svc.linkSeen, isTrue, reason: 'still true once opened');
-    await h.close();
-  });
-
   test('links that are not trip links are ignored', () async {
     final h = _Harness()..start();
     h.svc.homeScreenMounted();

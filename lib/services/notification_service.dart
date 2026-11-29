@@ -137,6 +137,13 @@ class NotificationService {
       // SharedPreferences directly (not SharedPrefsCache) — this service
       // never imports main.dart, see the circular-dependency note below.
       final prefs = await SharedPreferences.getInstance();
+      // Switched off in VoyZa's Settings: no prompt, no token. (Before,
+      // every launch re-registered the token and quietly undid the switch.)
+      if (prefs.getBool(_kOptedOut) ?? false) {
+        debugPrint('NotificationService: switched off in Settings — '
+            'skipping token registration');
+        return;
+      }
       final alreadyPrompted = prefs.getBool(_kNotifPromptShown) ?? false;
 
       final NotificationSettings settings;
@@ -196,13 +203,25 @@ class NotificationService {
     }
   }
 
-  static const _prefKey = 'notifications_enabled';
+  /// Set only when the person switches notifications off in VoyZa's
+  /// Settings, cleared when they switch them on again.
+  ///
+  /// Replaces 'notifications_enabled', which is no longer read: Settings
+  /// also wrote that one as false whenever the phone had not granted
+  /// permission yet (Settings opened before the first prompt, as a guest
+  /// say), so the switch stayed off after the person tapped Allow.
+  static const _kOptedOut = 'notifications_opted_out_v2';
 
-  /// Returns the user-stored notification preference (defaults to true).
-  Future<bool> getPreference() async {
+  /// Whether the person switched notifications off in VoyZa's Settings.
+  static Future<bool> isOptedOut() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_prefKey) ?? true;
+    return prefs.getBool(_kOptedOut) ?? false;
   }
+
+  /// What the Settings switch shows: the phone allows VoyZa's
+  /// notifications, and the person has not switched them off in VoyZa.
+  static bool switchOn({required bool systemGranted, required bool optedOut}) =>
+      systemGranted && !optedOut;
 
   /// Returns whether the OS has granted notification permission.
   Future<bool> isSystemPermissionGranted() async {
@@ -216,6 +235,11 @@ class NotificationService {
   /// the FCM token. Returns true if permission was granted, false if denied.
   Future<bool> enableNotifications() async {
     if (!_initialized) await initialize();
+    // The person wants them on: clear the switch-off first (registerToken
+    // checks it), whatever the phone answers. If the phone blocks them,
+    // allowing them in the phone's settings later is then enough.
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kOptedOut, false);
     final settings = await FirebaseMessaging.instance.requestPermission(
       alert: true,
       badge: true,
@@ -231,19 +255,18 @@ class NotificationService {
       await registerToken();
     }
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_prefKey, granted);
     // The user has now seen the OS prompt (from Settings), so a later first
     // sign-in shouldn't try to raise it again.
     await prefs.setBool(_kNotifPromptShown, true);
     return granted;
   }
 
-  /// Disables notifications: deregisters the FCM token and stores preference.
+  /// Switched off in VoyZa's Settings: remembers it (so launches and
+  /// sign-ins stop re-registering) and deactivates this device's token.
   Future<void> disableNotifications() async {
-    await deregisterToken();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_prefKey, false);
+    await prefs.setBool(_kOptedOut, true);
+    await deregisterToken();
   }
 
   /// Marks the current user's device token as inactive on sign-out.

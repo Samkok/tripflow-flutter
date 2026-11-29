@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../services/analytics_service.dart';
+
 /// Severity buckets for [AppToast]. Each maps to one accent color used
 /// for the leading dot.
 enum ToastKind { success, error, warning, info }
@@ -40,9 +42,12 @@ class AppToast {
           actionLabel: actionLabel, onAction: onAction);
 
   static void error(BuildContext context, String message,
-          {Duration? duration, String? actionLabel, VoidCallback? onAction}) =>
-      _show(context, ToastKind.error, message, duration,
-          actionLabel: actionLabel, onAction: onAction);
+      {Duration? duration, String? actionLabel, VoidCallback? onAction}) {
+    // Frustration signal: which screen errors land on (never the text).
+    AnalyticsService.instance.errorShown();
+    _show(context, ToastKind.error, message, duration,
+        actionLabel: actionLabel, onAction: onAction);
+  }
 
   static void warning(BuildContext context, String message,
           {Duration? duration, String? actionLabel, VoidCallback? onAction}) =>
@@ -279,8 +284,8 @@ class _AppToastState extends State<_AppToast>
                             style: TextButton.styleFrom(
                               foregroundColor: theme.colorScheme.primary,
                               visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
                               minimumSize: const Size(0, 32),
                               textStyle: theme.textTheme.labelLarge
                                   ?.copyWith(fontWeight: FontWeight.w800),

@@ -38,12 +38,6 @@ class TripLinkService {
   /// The code waiting to be opened, if any.
   String? get pendingCode => _pendingCode;
 
-  /// Whether a trip link arrived during this run of the app. Someone who
-  /// came for a shared trip skips the first-run tour: their first screen is
-  /// the trip they were sent.
-  bool get linkSeen => _linkSeen;
-  bool _linkSeen = false;
-
   /// Starts listening. Safe to call again — the handler is replaced, the
   /// subscription is kept.
   void start({required TripCopyLinkHandler onCopyTrip}) {
@@ -61,7 +55,6 @@ class TripLinkService {
     final code = tripShareCodeFromUri(uri);
     if (code == null) return;
     debugPrint('TripLinkService: trip link for $code');
-    _linkSeen = true;
     _pendingCode = code;
     _deliver();
   }
@@ -97,6 +90,5 @@ class TripLinkService {
     _handler = null;
     _pendingCode = null;
     _homeScreens = 0;
-    _linkSeen = false;
   }
 }

@@ -9,9 +9,10 @@ import 'app_toast.dart';
 /// celebration is the big moment.
 
 /// Light congrats modal after the user's very first trip is created.
-/// Points them at the next step (adding places).
-Future<void> showFirstTripCelebration(BuildContext context) {
-  return showDialog<void>(
+/// Points them at the next step: true when "Add places" was tapped (the
+/// caller opens Add place), false when dismissed.
+Future<bool> showFirstTripCelebration(BuildContext context) async {
+  final add = await showDialog<bool>(
     context: context,
     builder: (ctx) {
       final theme = Theme.of(ctx);
@@ -32,8 +33,7 @@ Future<void> showFirstTripCelebration(BuildContext context) {
               ),
               const SizedBox(height: 8),
               Text(
-                'Now the fun part — add the places you want to visit. '
-                'Search below to add your first one.',
+                'Now the fun part: add the places you want to visit.',
                 style: theme.textTheme.bodyMedium
                     ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 textAlign: TextAlign.center,
@@ -42,7 +42,7 @@ Future<void> showFirstTripCelebration(BuildContext context) {
               SizedBox(
                 width: double.infinity,
                 child: FilledButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
+                  onPressed: () => Navigator.of(ctx).pop(true),
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
@@ -61,6 +61,7 @@ Future<void> showFirstTripCelebration(BuildContext context) {
       );
     },
   );
+  return add ?? false;
 }
 
 /// Post-trip prompt — shown once per trip in the T+1..T+3 window after it

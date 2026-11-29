@@ -12,12 +12,12 @@ import '../utils/store_links.dart';
 ///
 /// Design constraints it satisfies (owner-specified):
 ///   • an OVERLAY, not in-flow — its async arrival can never shift the page
-///     or the checklist spotlight targets below;
+///     below;
 ///   • positioned by the caller under the status bar / Dynamic Island inset;
 ///   • dismissible per release (the X hides THIS version's badge; the next
 ///     release brings it back);
-///   • suppressed while the onboarding checklist is still running, so it
-///     never competes with the tutorial.
+///   • suppressed while the getting-started checklist is still running, so
+///     it never competes with it.
 ///
 /// Tap → the platform's store listing. Copy is deliberately minimal
 /// ("Update available" — no version, no store name; owner call).
@@ -45,7 +45,7 @@ class AppUpdateBadge extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Tutorial first: while the checklist is neither finished nor skipped,
+    // Checklist first: while it is neither finished nor skipped,
     // the user is still inside the guided flow — stay out of it.
     final checklist = ref.watch(checklistProvider);
     if (!checklist.isComplete && !checklist.skipped) {

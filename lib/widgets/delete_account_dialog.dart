@@ -5,6 +5,14 @@ import '../providers/auth_provider.dart';
 class DeleteAccountDialog extends ConsumerStatefulWidget {
   const DeleteAccountDialog({super.key});
 
+  /// What the last step asks the person to type: their email address, or
+  /// DELETE for an Apple "Hide My Email" address (a random relay address
+  /// nobody knows by heart, and the one App Review tests with).
+  static String confirmationFor(String email) =>
+      email.toLowerCase().endsWith('@privaterelay.appleid.com')
+          ? 'DELETE'
+          : email;
+
   @override
   ConsumerState<DeleteAccountDialog> createState() =>
       _DeleteAccountDialogState();
@@ -155,13 +163,17 @@ class _DeleteAccountDialogState extends ConsumerState<DeleteAccountDialog> {
   Widget _buildStep2(ThemeData theme) {
     final user = ref.watch(currentUserProvider);
     final userEmail = user?.email ?? '';
+    final expected = DeleteAccountDialog.confirmationFor(userEmail);
+    final byWord = expected != userEmail;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'To confirm deletion, please type your email address:',
+          byWord
+              ? 'To confirm deletion, please type DELETE:'
+              : 'To confirm deletion, please type your email address:',
           style: theme.textTheme.bodyMedium,
         ),
         const SizedBox(height: 8),
@@ -172,7 +184,7 @@ class _DeleteAccountDialogState extends ConsumerState<DeleteAccountDialog> {
             borderRadius: BorderRadius.circular(8),
           ),
           child: Text(
-            userEmail,
+            expected,
             style: theme.textTheme.bodyMedium?.copyWith(
               fontWeight: FontWeight.bold,
               fontFamily: 'monospace',
@@ -184,13 +196,18 @@ class _DeleteAccountDialogState extends ConsumerState<DeleteAccountDialog> {
           cursorOpacityAnimates: false,
           controller: _emailController,
           decoration: InputDecoration(
-            labelText: 'Enter your email',
-            hintText: 'Type your email to confirm',
+            labelText: byWord ? 'Type DELETE' : 'Enter your email',
+            hintText: byWord
+                ? 'Type DELETE to confirm'
+                : 'Type your email to confirm',
             errorText: _emailError,
             border: const OutlineInputBorder(),
-            prefixIcon: const Icon(Icons.email),
+            prefixIcon: Icon(byWord ? Icons.delete_outline : Icons.email),
           ),
-          keyboardType: TextInputType.emailAddress,
+          keyboardType:
+              byWord ? TextInputType.text : TextInputType.emailAddress,
+          textCapitalization:
+              byWord ? TextCapitalization.characters : TextCapitalization.none,
           autocorrect: false,
           onChanged: (_) {
             setState(() {
@@ -252,10 +269,10 @@ class _DeleteAccountDialogState extends ConsumerState<DeleteAccountDialog> {
     } else {
       // Check if email matches
       final user = ref.read(currentUserProvider);
-      final userEmail = user?.email ?? '';
+      final expected = DeleteAccountDialog.confirmationFor(user?.email ?? '');
       final enteredEmail = _emailController.text.trim();
       final emailMatches = enteredEmail.isNotEmpty &&
-          enteredEmail.toLowerCase() == userEmail.toLowerCase();
+          enteredEmail.toLowerCase() == expected.toLowerCase();
 
       return [
         TextButton(
@@ -283,18 +300,20 @@ class _DeleteAccountDialogState extends ConsumerState<DeleteAccountDialog> {
   void _verifyAndDelete() {
     final user = ref.read(currentUserProvider);
     final userEmail = user?.email ?? '';
+    final expected = DeleteAccountDialog.confirmationFor(userEmail);
+    final byWord = expected != userEmail;
     final enteredEmail = _emailController.text.trim();
 
     if (enteredEmail.isEmpty) {
       setState(() {
-        _emailError = 'Please enter your email';
+        _emailError = byWord ? 'Please type DELETE' : 'Please enter your email';
       });
       return;
     }
 
-    if (enteredEmail.toLowerCase() != userEmail.toLowerCase()) {
+    if (enteredEmail.toLowerCase() != expected.toLowerCase()) {
       setState(() {
-        _emailError = 'Email does not match';
+        _emailError = byWord ? 'Type DELETE exactly' : 'Email does not match';
       });
       return;
     }

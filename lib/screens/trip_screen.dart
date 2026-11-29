@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,7 +7,6 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voyza/models/trip.dart';
 import 'package:voyza/models/saved_location.dart';
-import 'package:uuid/uuid.dart';
 import 'package:voyza/providers/user_trip_provider.dart';
 import 'package:voyza/providers/auth_provider.dart';
 import 'package:voyza/providers/location_provider.dart';
@@ -15,7 +16,6 @@ import 'package:voyza/providers/onboarding_provider.dart';
 import 'package:voyza/utils/open_trip_on_map.dart';
 import 'package:voyza/screens/trip_details_screen.dart';
 import 'package:voyza/services/analytics_service.dart';
-import 'package:voyza/services/anonymous_user_service.dart';
 import 'package:voyza/services/subscription_limit_service.dart';
 import 'package:voyza/services/time_saved_ledger_service.dart';
 import 'package:voyza/services/trip_dates_service.dart';
@@ -27,9 +27,9 @@ import 'package:voyza/widgets/country_flag_icon.dart';
 import 'package:voyza/utils/same_day_place_guard.dart';
 import 'package:voyza/utils/trip_dates.dart';
 import 'package:voyza/widgets/country_picker_sheet.dart';
-import 'package:voyza/widgets/static_glow.dart';
 import 'package:voyza/providers/onboarding_checklist_provider.dart';
-import 'package:voyza/widgets/onboarding_checklist.dart';
+import 'package:voyza/widgets/getting_started_card.dart';
+import 'package:voyza/widgets/add_trip_fab.dart';
 import 'package:voyza/widgets/app_update_badge.dart';
 import 'package:voyza/widgets/promo_days_card.dart';
 import 'package:voyza/widgets/save_trips_account_card.dart';
@@ -62,14 +62,10 @@ class TripScreen extends ConsumerStatefulWidget {
 }
 
 class _TripScreenState extends ConsumerState<TripScreen> {
-  bool _creatingSampleTrip = false;
-
   // Drives the scroll-to-top after activating a trip, so the Active Trip
   // section (pinned at the top) is immediately in view.
   final ScrollController _tripsScrollController = ScrollController();
 
-  // Checklist spotlight anchors. GlobalKeys must be unique, so the card
-  // key is attached to the first card in render order only.
   // Home trip search + start-date sort (toggle asc/desc; dateless trips
   // sink to the end either way).
   final _tripSearchController = TextEditingController();
@@ -79,9 +75,6 @@ class _TripScreenState extends ConsumerState<TripScreen> {
   /// by default. "Gone" = the trip's last day is already past.
   _TripFilter _tripFilter = _TripFilter.all;
   bool _tripSortAsc = false;
-
-  final _newTripBtnKey = GlobalKey();
-  final _cardOpenOnMapKey = GlobalKey();
 
   // Multi-select state
   bool _selectionMode = false;
@@ -98,7 +91,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
   void initState() {
     super.initState();
     // Post-trip recap: check once per launch, after the first frame + a
-    // settle delay so it never races onboarding or the map tutorial.
+    // settle delay so it never races the startup prompts.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future.delayed(const Duration(seconds: 3), _maybeShowTripRecap);
       // Checklist reconciliation for data that resolved BEFORE this
@@ -277,122 +270,58 @@ class _TripScreenState extends ConsumerState<TripScreen> {
     );
   }
 
-  /// Checklist tap → set the guide bus and put the right screen on stage.
-  /// This screen fulfils createTrip / activateTrip itself; trip
-  /// details fulfils addLocations; the map fulfils optimizeRoute.
+  /// Checklist tap → go to the step. This screen does createTrip and
+  /// activateTrip itself; trip details opens Add place for addLocations,
+  /// the map opens Plan for optimizeRoute. Each step hands on to the next:
+  /// a trip created from the card opens with Add place up, two places in
+  /// offers the map, the map offers Optimize.
   void _onChecklistStep(ChecklistStep step) {
+    AnalyticsService.instance.checklistStepTapped(step.name);
     final guide = ref.read(checklistGuideRequestProvider.notifier);
     switch (step) {
       case ChecklistStep.createTrip:
-        guide.state = ChecklistGuide.createTrip;
+        _openCreateTrip(TripEntrySource.checklist);
       case ChecklistStep.addLocations:
-        final trips = ref.read(userTripsProvider).valueOrNull ?? [];
-        if (trips.isEmpty) return;
+        final trip = _checklistTrip();
+        if (trip == null) return;
         guide.state = ChecklistGuide.addLocations;
         Navigator.push(
           context,
-          MaterialPageRoute(
-              builder: (_) => TripDetailsScreen(trip: trips.first)),
+          MaterialPageRoute(builder: (_) => TripDetailsScreen(trip: trip)),
         );
       case ChecklistStep.activateTrip:
-        guide.state = ChecklistGuide.activateTrip;
+        // The trip being planned (the one the places went into).
+        final trip = _checklistTrip();
+        if (trip == null) return;
+        unawaited(_openTripOnMap(trip).then((_) {
+          final c = ref.read(checklistProvider);
+          if (c.isDone(ChecklistStep.addLocations) &&
+              !c.isDone(ChecklistStep.optimizeRoute)) {
+            guide.state = ChecklistGuide.suggestOptimize;
+          }
+        }));
       case ChecklistStep.optimizeRoute:
         guide.state = ChecklistGuide.optimizeRoute;
         ref.read(mainTabRequestProvider.notifier).state = 1; // Map tab
     }
   }
 
-  /// Bring the TARGET itself into view, wait for the scroll + layout to
-  /// settle, then run the coach mark. This used to blanket-scroll to the
-  /// top ("where every spotlight target lives") — no longer true: the page
-  /// grew (active-trip section, copy-trip button, search row), and on small
-  /// screens the first card's primary button sat below the fold at
-  /// scroll-top, so the ring drew clipped or skipped entirely.
-  void _coachAfterScroll(GlobalKey key, String title, String body,
-      {int settleMs = 400}) {
-    void reveal(BuildContext ctx, {int durationMs = 280}) {
-      Scrollable.ensureVisible(
-        ctx,
-        // Slightly above center — leaves room for the coach copy below.
-        alignment: 0.35,
-        duration: Duration(milliseconds: durationMs),
-        curve: Curves.easeOutCubic,
-      );
+  /// The trip the checklist works on (see [checklistTripFor]).
+  Trip? _checklistTrip() {
+    final trips = ref.read(userTripsProvider).valueOrNull ?? const <Trip>[];
+    final counts = <String, int>{};
+    for (final l in ref.read(savedLocationsProvider).valueOrNull ??
+        const <SavedLocation>[]) {
+      final id = l.tripId;
+      if (id != null) counts[id] = (counts[id] ?? 0) + 1;
     }
-
-    final ctx = key.currentContext;
-    if (ctx != null) {
-      reveal(ctx);
-    } else if (_tripsScrollController.hasClients &&
-        _tripsScrollController.offset > 0) {
-      // Target not even BUILT (lazy sliver, user scrolled deep) — head for
-      // the top region where all targets live so it materializes; the
-      // post-settle pass below fine-tunes onto it.
-      _tripsScrollController.animateTo(0,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOutCubic);
-    }
-    Future.delayed(Duration(milliseconds: settleMs), () {
-      if (!mounted) return;
-      final late = key.currentContext;
-      if (late != null && late.mounted && ctx == null) {
-        // Materialized during the scroll — one fine-tune, then measure.
-        reveal(late, durationMs: 220);
-        Future.delayed(const Duration(milliseconds: 240), () {
-          if (!mounted) return;
-          showChecklistCoach(context, targetKey: key, title: title, body: body);
-        });
-        return;
-      }
-      showChecklistCoach(context, targetKey: key, title: title, body: body);
-    });
+    return checklistTripFor(trips,
+        mapTripId: ref.read(localActiveTripIdProvider), placeCounts: counts);
   }
 
-  /// Full-width copy-a-trip entry under the New Trip button. Transparent,
-  /// labeled in the same text color as trip-card names, with a border that
-  /// renders ONLY at the rounded corners (owner-specified look) — see
-  /// [_CornerBorderPainter].
-  Widget _buildCopyTripButton(BuildContext context) {
-    final theme = Theme.of(context);
-    final labelColor =
-        theme.textTheme.titleMedium?.color ?? theme.colorScheme.onSurface;
-    return SizedBox(
-      width: double.infinity,
-      height: 52,
-      child: CustomPaint(
-        painter: _CornerBorderPainter(
-          color: labelColor.withValues(alpha: 0.55),
-          radius: 18,
-          strokeWidth: 1.6,
-          extension: 10,
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(18),
-            onTap: _openCopyTripWizard,
-            child: Center(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.content_paste_go_rounded,
-                      size: 18, color: labelColor),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Copy a trip with a code',
-                    style: theme.textTheme.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _openCopyTripWizard() {
+  /// [source]: which button (a TripEntrySource), for analytics.
+  void _openCopyTripWizard(String source) {
+    AnalyticsService.instance.copyTripTapped(source);
     if (ref.read(currentUserIdProvider) == null) {
       showSignUpRequiredSheet(
         context,
@@ -410,12 +339,14 @@ class _TripScreenState extends ConsumerState<TripScreen> {
     );
   }
 
-  void _openCreateTrip() {
+  /// [source]: which button (a TripEntrySource); trip_created repeats it.
+  void _openCreateTrip(String source) {
+    AnalyticsService.instance.createTripTapped(source);
     // Guests create trips too — stored on-device (TripRepository's local
     // branch) and offered for sync at sign-in.
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const CreateTripScreen()),
+      MaterialPageRoute(builder: (_) => CreateTripScreen(source: source)),
     );
   }
 
@@ -423,164 +354,6 @@ class _TripScreenState extends ConsumerState<TripScreen> {
   /// the map lands on the day that matters (today while the trip is
   /// underway, day one otherwise) and the Map tab comes forward.
   Future<void> _openTripOnMap(Trip trip) => openTripOnMap(ref, trip);
-
-  /// Activation lever: drops the user into a pre-built, editable sample trip
-  /// (Lisbon, 5 stops) so they can tap Optimize and reach the route "aha" in
-  /// one tap — without forcing demo data on everyone. Fully editable/deletable.
-  Future<void> _createSampleTrip() async {
-    // Re-entrancy guard: reachable from both the empty-state button and the
-    // onboarding trigger; a double-fire would create two demo trips.
-    if (_creatingSampleTrip) return;
-    _creatingSampleTrip = true;
-    try {
-      await _createSampleTripInner();
-    } finally {
-      _creatingSampleTrip = false;
-    }
-  }
-
-  Future<void> _createSampleTripInner() async {
-    final userId = ref.read(currentUserIdProvider);
-    if (userId == null) {
-      // Anonymous: no Supabase trip. Seed trip-less LOCAL places instead so the
-      // user reaches the optimize aha in one tap (see _seedAnonymousSampleTrip).
-      await _seedAnonymousSampleTrip();
-      return;
-    }
-    try {
-      final now = DateTime.now();
-      final day = DateTime(now.year, now.month, now.day);
-      final tripRepository = ref.read(tripRepositoryProvider);
-      final locationRepository = ref.read(locationRepositoryProvider);
-
-      final trip = await tripRepository.createTrip(
-        userId: userId,
-        name: 'Lisbon — sample trip ✨',
-        description: 'A demo trip so you can see route optimization in action. '
-            'Delete it anytime.',
-        countryCode: 'PT',
-        startDate: day,
-        endDate: day,
-      );
-
-      // Real Lisbon spots, intentionally out of geographic order so Optimize
-      // visibly reorders them. (name, lat, lng)
-      //
-      // Five stops — the sample writes straight to the repository, past the
-      // Pro gate on adding places, on purpose: it is the free demonstration
-      // of Optimize.
-      const places = <(String, double, double)>[
-        ('Time Out Market', 38.7067, -9.1459),
-        ('Belém Tower', 38.6916, -9.2160),
-        ('São Jorge Castle', 38.7139, -9.1335),
-        ('Jerónimos Monastery', 38.6979, -9.2065),
-        ('Praça do Comércio', 38.7077, -9.1366),
-      ];
-      const uuid = Uuid();
-      for (final p in places) {
-        await locationRepository.addLocation(SavedLocation(
-          id: uuid.v4(),
-          userId: '', // repository fills from auth state
-          name: p.$1,
-          lat: p.$2,
-          lng: p.$3,
-          createdAt: DateTime.now(),
-          fingerprint: '', // repository fills
-          tripId: trip.id,
-          scheduledDate: day,
-          stayDuration: 60,
-        ));
-      }
-
-      ref.invalidate(userTripsProvider);
-      AnalyticsService.instance.tripCreated();
-      AnalyticsService.instance
-          .sampleTripSeeded(anonymous: false, placeCount: places.length);
-      if (!mounted) return;
-      await setMapTrip(ref, trip);
-      if (!mounted) return;
-      Navigator.push(
-        context,
-        MaterialPageRoute(builder: (context) => TripDetailsScreen(trip: trip)),
-      );
-    } catch (e) {
-      debugPrint('Error creating sample trip: $e');
-      if (mounted) {
-        AppToast.error(
-          context,
-          'Could not create the sample trip. Please try again.',
-        );
-      }
-    }
-  }
-
-  /// Anonymous variant of [_createSampleTripInner]: seeds the same demo places
-  /// as trip-less LOCAL locations (no account, no Supabase, no network) so an
-  /// anonymous user reaches the optimize "aha" in one tap. The places render on
-  /// the Map tab; Optimize runs purely on the in-memory list. On signup they
-  /// sync to the new account like any other local place.
-  Future<void> _seedAnonymousSampleTrip() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final anonId = await AnonymousUserService.id;
-      final seededKey = 'sample_seeded_$anonId';
-      // Idempotency: the sample CTA is reachable from BOTH onboarding and the
-      // Trips empty state. Re-seeding would double the sample's places, so
-      // seed at most once per device.
-      if (prefs.getBool(seededKey) ?? false) {
-        ref.read(mainTabRequestProvider.notifier).state = 1; // Map tab
-        return;
-      }
-
-      final now = DateTime.now();
-      final day = DateTime(now.year, now.month, now.day);
-      final locationRepository = ref.read(locationRepositoryProvider);
-
-      // Same Lisbon spots as the authed sample, but 4 (not 5). Still > the
-      // aha threshold, so Optimize visibly reorders them. Like the authed
-      // sample, these rows go past the Pro gate on purpose.
-      const places = <(String, double, double)>[
-        ('Time Out Market', 38.7067, -9.1459),
-        ('Belém Tower', 38.6916, -9.2160),
-        ('São Jorge Castle', 38.7139, -9.1335),
-        ('Jerónimos Monastery', 38.6979, -9.2065),
-      ];
-      const uuid = Uuid();
-      for (final p in places) {
-        // tripId: null → trip-less. locationRepository.addLocation forks on auth
-        // state: for anon it writes to the local Hive box (source 'local',
-        // userId = AnonymousUserService.id) and skips Supabase entirely.
-        await locationRepository.addLocation(SavedLocation(
-          id: uuid.v4(),
-          userId: '', // repository fills from anon id
-          name: p.$1,
-          lat: p.$2,
-          lng: p.$3,
-          createdAt: DateTime.now(),
-          fingerprint: '', // repository fills
-          tripId: null,
-          scheduledDate: day,
-          stayDuration: 60,
-        ));
-      }
-
-      await prefs.setBool(seededKey, true);
-      AnalyticsService.instance
-          .sampleTripSeeded(anonymous: true, placeCount: places.length);
-      if (!mounted) return;
-      // Land on the Map tab; the seeded local places render there and the
-      // Optimize button lights up once the list is picked up.
-      ref.read(mainTabRequestProvider.notifier).state = 1;
-    } catch (e) {
-      debugPrint('Error seeding anonymous sample trip: $e');
-      if (mounted) {
-        AppToast.error(
-          context,
-          'Could not set up the sample trip. Please try again.',
-        );
-      }
-    }
-  }
 
   Future<void> _deleteTrip(Trip trip, {bool deleteLocations = false}) async {
     try {
@@ -595,6 +368,9 @@ class _TripScreenState extends ConsumerState<TripScreen> {
       }
 
       await tripRepository.deleteTrip(trip.id);
+      if (!deleteLocations) {
+        await locationRepository.detachLocationsFromTrip(trip.id);
+      }
       ref.invalidate(userTripsProvider);
 
       if (mounted) {
@@ -673,25 +449,6 @@ class _TripScreenState extends ConsumerState<TripScreen> {
     // Note: Collaborator realtime listener is now initialized at app root (main.dart)
     // No need to initialize it here anymore
 
-    // Onboarding hand-offs. TripScreen lives in MainScreen's IndexedStack, so
-    // it's alive and listening when the onboarding route pops.
-    ref.listen<String?>(tripFormPrefillProvider, (prev, code) {
-      if (code == null) return;
-      ref.read(tripFormPrefillProvider.notifier).state = null; // consume
-      // '' = "start without a country" (user skipped the question) — the
-      // form shows its country row either way so they can revise.
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => CreateTripScreen(initialCountryCode: code),
-        ),
-      );
-    });
-    ref.listen<int>(sampleTripRequestProvider, (prev, next) {
-      if (prev == next) return;
-      _createSampleTrip();
-    });
-
     final tripsAsync = ref.watch(userTripsProvider);
 
     // Keep the checklist truthful for work done outside the guided path,
@@ -702,25 +459,6 @@ class _TripScreenState extends ConsumerState<TripScreen> {
     ref.listen(userTripsProvider, (prev, next) => _deriveChecklist());
     ref.listen(savedLocationsProvider, (prev, next) => _deriveChecklist());
 
-    // Fulfil the guides this screen owns. Safe as ref.listen: these are
-    // only requested while the home tab is on stage.
-    ref.listen<ChecklistGuide?>(checklistGuideRequestProvider, (prev, next) {
-      if (next == null) return;
-      final guide = ref.read(checklistGuideRequestProvider.notifier);
-      switch (next) {
-        case ChecklistGuide.createTrip:
-          guide.state = null;
-          _coachAfterScroll(_newTripBtnKey, 'Create your first trip',
-              'Tap New Trip — a name is all it needs; country and dates are optional. About 10 seconds.');
-        case ChecklistGuide.activateTrip:
-          guide.state = null;
-          _coachAfterScroll(_cardOpenOnMapKey, 'Open your trip on the map',
-              'Tap Open on map — the map draws this trip day by day, and that is where the route planning lives.');
-        case ChecklistGuide.addLocations:
-        case ChecklistGuide.optimizeRoute:
-          break; // consumed by trip details / map screen
-      }
-    });
     final sharedTripsAsync = ref.watch(sharedTripsProvider);
 
     final ownedTrips = tripsAsync.asData?.value ?? [];
@@ -799,20 +537,23 @@ class _TripScreenState extends ConsumerState<TripScreen> {
             (tbdOwn.isNotEmpty || tbdShared.isNotEmpty);
     final showLists = filter == _TripFilter.all || filter == _TripFilter.gone;
 
-    // The open-on-map coach spotlights ONE "Open on map" button. Trips whose
-    // dates include today live in the On Going section ABOVE the list, so
-    // the first card in render order wins: On Going first, then the list.
-    // (Keying only `index == 0` of the list left the coach with no target
-    // whenever the user's only trip was ongoing — "Show me" did nothing.)
-    final String? spotlightTripId = showOngoingSection && ongoingOwn.isNotEmpty
-        ? ongoingOwn.first.id
-        : (showLists && listOwn.isNotEmpty ? listOwn.first.id : null);
-
     final hideYourTripsHeader = !showLists ||
         listOwn.isEmpty ||
         // A search that matches nothing here shouldn't leave a bare
         // "Your Trips" heading over empty space.
         (searching && ownedMatches.isEmpty);
+
+    // The getting-started card (concept B): the whole page whenever there
+    // are no trips of your own, then the top of the list until its four
+    // steps are done or hidden.
+    final cardIsThePage = tripsAsync.hasValue && ownedTrips.isEmpty;
+
+    // Always there, except while multi-selecting, while the keyboard is up
+    // for trip search, and while the getting-started card is the page (its
+    // own Create a trip button does the job).
+    final showAddTripFab = !_selectionMode &&
+        !cardIsThePage &&
+        MediaQuery.viewInsetsOf(context).bottom == 0;
 
     return Scaffold(
       bottomNavigationBar: _selectionMode && _selectedTripIds.isNotEmpty
@@ -974,80 +715,30 @@ class _TripScreenState extends ConsumerState<TripScreen> {
                         : null,
                   ),
 
-                // Create Trip Button or Form (hidden during multi-select)
+                // Getting started: the four steps as one card (hides itself
+                // once they're done or hidden). With no trips it is the
+                // page, under a "Trips" title.
                 if (!_selectionMode)
                   SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      // THE creation affordance — glowing, big, unmissable.
-                      child: Column(
-                        children: [
-                          StaticGlow(
-                            shape: BoxShape.rectangle,
-                            borderRadius: BorderRadius.circular(18),
-                            glowColor: Theme.of(context).colorScheme.primary,
-                            // Toned down from the defaults — the full glow read as
-                            // overwhelming on the home screen.
-                            minBlur: 6,
-                            maxBlur: 16,
-                            maxSpread: 2,
-                            minAlpha: 0.15,
-                            maxAlpha: 0.4,
-                            child: IntrinsicHeight(
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  if ((tripsAsync.valueOrNull?.isNotEmpty ??
-                                      false))
-                                    ChecklistHeaderChip(
-                                        onStepTap: _onChecklistStep),
-                                  Expanded(
-                                    child: FilledButton(
-                                      key: _newTripBtnKey,
-                                      onPressed: _openCreateTrip,
-                                      style: FilledButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(
-                                            vertical: 18),
-                                        shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(18)),
-                                        textStyle: Theme.of(context)
-                                            .textTheme
-                                            .titleMedium
-                                            ?.copyWith(
-                                              fontWeight: FontWeight.w800,
-                                              letterSpacing: 0.6,
-                                            ),
-                                      ),
-                                      child: const Text('New Trip'),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          _buildCopyTripButton(context),
-                        ],
-                      ),
+                    child: GettingStartedCard(
+                      noTrips: cardIsThePage,
+                      onAction: _onChecklistStep,
+                      onCopyTrip: () =>
+                          _openCopyTripWizard(TripEntrySource.checklist),
                     ),
                   ),
 
                 // Referral-promo status: dismissible "N free days" card,
                 // promotional entitlements only (store subs have their own
-                // trial banner). BELOW the New Trip cluster on purpose: it
+                // trial banner). Below the checklist chip on purpose: it
                 // resolves asynchronously (RevenueCat + prefs), and async
-                // content must never sit above the checklist spotlight
-                // targets (the ring would point at the wrong spot).
+                // content above it would shift the page under a thumb.
                 const SliverToBoxAdapter(child: PromoDaysCard()),
                 // Guests with a trip: the soft sign-up ask that replaced the
                 // Sign-up screen after onboarding. Same slot rule.
                 const SliverToBoxAdapter(child: SaveTripsAccountCard()),
 
-                // Breathing room so the big New Trip button and the
-                // search field can't be mis-tapped for each other.
-                const SliverPadding(
-                    padding: EdgeInsets.symmetric(vertical: 14)),
+                const SliverPadding(padding: EdgeInsets.symmetric(vertical: 4)),
 
                 // Trip search + start-date sort. Only once there's a list
                 // worth filtering — same pill language as the map search.
@@ -1215,8 +906,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
                             final Widget card;
                             if (index < ongoingOwn.length) {
                               final t = ongoingOwn[index];
-                              card = _buildTripCard(context, t,
-                                  spotlightOpenOnMap: t.id == spotlightTripId);
+                              card = _buildTripCard(context, t);
                             } else {
                               final data =
                                   ongoingShared[index - ongoingOwn.length];
@@ -1273,8 +963,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
                             final Widget card;
                             if (index < tbdOwn.length) {
                               final t = tbdOwn[index];
-                              card = _buildTripCard(context, t,
-                                  spotlightOpenOnMap: t.id == spotlightTripId);
+                              card = _buildTripCard(context, t);
                             } else {
                               final data = tbdShared[index - tbdOwn.length];
                               final tripData =
@@ -1347,19 +1036,8 @@ class _TripScreenState extends ConsumerState<TripScreen> {
                 tripsAsync.when(
                   data: (trips) {
                     if (trips.isEmpty) {
-                      // Getting-started checklist replaces the old sample-trip
-                      // pitch — unless it's already finished (e.g. every trip
-                      // deleted): then a completed list is noise, acknowledge
-                      // and point at New Trip instead.
-                      final checklist = ref.watch(checklistProvider);
-                      final checklistDone =
-                          checklist.isComplete || checklist.skipped;
-                      return SliverToBoxAdapter(
-                        child: checklistDone
-                            ? const ChecklistAllSetCard()
-                            : OnboardingChecklistCard(
-                                onStepTap: _onChecklistStep),
-                      );
+                      // The getting-started card above is the page.
+                      return const SliverToBoxAdapter(child: SizedBox.shrink());
                     }
 
                     // Hidden under the Active / On Going chips.
@@ -1412,9 +1090,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
                             final trip = listTrips[index];
                             return Padding(
                               padding: const EdgeInsets.only(bottom: 12),
-                              child: _buildTripCard(context, trip,
-                                  spotlightOpenOnMap:
-                                      trip.id == spotlightTripId),
+                              child: _buildTripCard(context, trip),
                             );
                           },
                           childCount: listTrips.length,
@@ -1512,9 +1188,35 @@ class _TripScreenState extends ConsumerState<TripScreen> {
             ),
           ),
 
+          // Add trip: New trip / Copy a trip with a code. Inside the body
+          // Stack rather than Scaffold.floatingActionButton: MainScreen's
+          // tab bar floats over this page (extendBody), and the body's
+          // bottom padding is exactly that bar's height, so the button sits
+          // 16 px above it.
+          Positioned(
+            right: 16,
+            bottom: MediaQuery.paddingOf(context).bottom + 16,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              transitionBuilder: (child, anim) => FadeTransition(
+                opacity: anim,
+                child: ScaleTransition(scale: anim, child: child),
+              ),
+              child: showAddTripFab
+                  ? AddTripFab(
+                      hasTrips: tripsAsync.valueOrNull?.isNotEmpty ?? false,
+                      onNewTrip: () =>
+                          _openCreateTrip(TripEntrySource.addTripMenu),
+                      onCopyTrip: () =>
+                          _openCopyTripWizard(TripEntrySource.addTripMenu),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ),
+
           // "Update available" pill — an overlay as the Stack's LAST child
-          // (paints above the scroll content; never shifts the page or the
-          // checklist spotlight targets), horizontally centred below the
+          // (paints above the scroll content; never shifts the page),
+          // horizontally centred below the
           // status bar / Dynamic Island inset. The widget hides itself
           // during the onboarding checklist and after a per-version
           // dismissal. The Center wrapper is hit-test transparent — taps
@@ -1571,8 +1273,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
     );
   }
 
-  Widget _buildTripCard(BuildContext context, Trip trip,
-      {bool spotlightOpenOnMap = false}) {
+  Widget _buildTripCard(BuildContext context, Trip trip) {
     // Narrow per-trip stats instead of the raw locations list: the raw
     // watch meant EVERY locations emission rebuilt EVERY card. select() on
     // this trip's own record (records compare structurally) rebuilds this
@@ -1597,7 +1298,6 @@ class _TripScreenState extends ConsumerState<TripScreen> {
       startDate,
       endDate,
       isSelected: isSelected,
-      spotlightOpenOnMap: spotlightOpenOnMap,
     );
 
     return GestureDetector(
@@ -1994,7 +1694,6 @@ class _TripScreenState extends ConsumerState<TripScreen> {
     DateTime? startDate,
     DateTime? endDate, {
     bool isSelected = false,
-    bool spotlightOpenOnMap = false,
   }) {
     final theme = Theme.of(context);
     final primary = theme.colorScheme.primary;
@@ -2294,8 +1993,6 @@ class _TripScreenState extends ConsumerState<TripScreen> {
                           child: SizedBox(
                             height: 42,
                             child: FilledButton.icon(
-                              key:
-                                  spotlightOpenOnMap ? _cardOpenOnMapKey : null,
                               onPressed: () => _openTripOnMap(trip),
                               icon: const Icon(Icons.map_rounded, size: 18),
                               label: const Text('Open on map'),
@@ -2695,8 +2392,8 @@ class _TripScreenState extends ConsumerState<TripScreen> {
   /// "Duplicate": a new trip in the same country with the same places (its
   /// days keep the original's layout). The user picks whether the copy
   /// starts on a date or stays undated for now. Copying the places is an
-  /// add like any other, so it needs VoyZa Pro; an empty trip duplicates
-  /// freely.
+  /// add like any other, so it counts against the free places; an empty
+  /// trip duplicates freely.
   Future<void> _duplicateTripFromCard(Trip trip) async {
     final all = ref.read(savedLocationsProvider).valueOrNull;
     if (all == null) {
@@ -3385,6 +3082,9 @@ class _TripScreenState extends ConsumerState<TripScreen> {
           await locationRepository.deleteLocationsByTripId(trip.id);
         }
         await tripRepository.deleteTrip(trip.id);
+        if (!deleteLocations) {
+          await locationRepository.detachLocationsFromTrip(trip.id);
+        }
       }
 
       ref.invalidate(userTripsProvider);
@@ -3679,66 +3379,4 @@ class _EditTripDialogState extends State<_EditTripDialog> {
       ),
     );
   }
-}
-
-/// Border that exists ONLY at the four rounded corners: each corner draws
-/// its 90° arc plus a short [extension] into the straight edges, leaving the
-/// edges themselves open. Round caps so the strokes end softly.
-class _CornerBorderPainter extends CustomPainter {
-  const _CornerBorderPainter({
-    required this.color,
-    required this.radius,
-    required this.strokeWidth,
-    required this.extension,
-  });
-
-  final Color color;
-  final double radius;
-  final double strokeWidth;
-  final double extension;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.round;
-    final r = radius;
-    final e = extension;
-    final w = size.width;
-    final h = size.height;
-    final rad = Radius.circular(r);
-
-    final path = Path()
-      // top-left
-      ..moveTo(0, r + e)
-      ..lineTo(0, r)
-      ..arcToPoint(Offset(r, 0), radius: rad)
-      ..lineTo(r + e, 0)
-      // top-right
-      ..moveTo(w - r - e, 0)
-      ..lineTo(w - r, 0)
-      ..arcToPoint(Offset(w, r), radius: rad)
-      ..lineTo(w, r + e)
-      // bottom-right
-      ..moveTo(w, h - r - e)
-      ..lineTo(w, h - r)
-      ..arcToPoint(Offset(w - r, h), radius: rad)
-      ..lineTo(w - r - e, h)
-      // bottom-left
-      ..moveTo(r + e, h)
-      ..lineTo(r, h)
-      ..arcToPoint(Offset(0, h - r), radius: rad)
-      ..lineTo(0, h - r - e);
-
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _CornerBorderPainter old) =>
-      color != old.color ||
-      radius != old.radius ||
-      strokeWidth != old.strokeWidth ||
-      extension != old.extension;
 }

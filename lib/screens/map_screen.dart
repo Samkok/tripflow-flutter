@@ -8,15 +8,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:ui';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
-import 'package:tutorial_coach_mark/tutorial_coach_mark.dart';
 import 'package:voyza/core/theme.dart';
 import '../widgets/add_place_sheet.dart';
 import 'package:voyza/widgets/static_glow.dart';
+import 'package:voyza/widgets/clear_route_button.dart';
 import 'package:voyza/widgets/route_leg_sheet.dart';
 import 'package:voyza/widgets/day_legend.dart';
 import 'package:voyza/widgets/tag_legend.dart';
 import 'package:voyza/providers/onboarding_checklist_provider.dart';
-import 'package:voyza/widgets/onboarding_checklist.dart';
 import 'package:voyza/widgets/review_sentiment_dialog.dart';
 import 'package:voyza/widgets/location_detail_sheet.dart';
 import '../models/location_model.dart';
@@ -48,17 +47,16 @@ import '../widgets/switch_trip_sheet.dart';
 import '../providers/onboarding_provider.dart';
 import '../providers/auth_provider.dart';
 import '../services/location_service.dart';
-import '../services/anonymous_user_service.dart';
-import '../services/onboarding_service.dart';
 import '../providers/arrival_radius_provider.dart';
 import '../providers/zoom_fit_settings_provider.dart';
 import '../utils/countries.dart';
 import '../widgets/app_toast.dart';
+import '../widgets/getting_started_card.dart';
 import '../services/analytics_service.dart';
 import '../services/first_run_coordinator.dart';
 import '../widgets/celebration_dialogs.dart';
-import '../widgets/map_tutorial.dart';
 import '../widgets/map_widget.dart';
+import '../widgets/plan_sheet.dart';
 import '../widgets/trip_bottom_sheet.dart';
 
 class MapScreen extends ConsumerStatefulWidget {
@@ -141,12 +139,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
   // OPTIMIZATION: Cache for lifecycle management
   AppLifecycleState? _lastLifecycleState;
 
-  // ── One-time map spotlight tour ────────────────────────────────────────
-  // Keys are State fields (created once) so the spotlight elements survive
-  // rebuilds; the search bar lives in a Consumer's cached child and the
-  // optimize button is passed down into TripBottomSheet.
-  final _searchBarKey = GlobalKey();
-  final _optimizeButtonKey = GlobalKey();
   // The whole top overlay (trip banner + pin filter bar + search bar):
   // measured, not guessed, when framing the map.
   final _topChromeKey = GlobalKey();
@@ -159,8 +151,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// Guards the manual refresh FAB against double-taps and drives its
   /// in-button spinner.
   bool _isManualRefreshing = false;
-  bool _tutorialCheckInFlight = false;
-  TutorialCoachMark? _activeTutorial;
 
   // Country of the device's current location, reverse-geocoded from the known
   // position (see [_resolveCurrentLocationCountry]). Used by "zoom to fit" to
@@ -206,10 +196,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // fired the OS location prompt on the very first frame, before the user
     // had seen a map. Deferred to _maybeInitLocationForVisibleMap(), which
     // runs when the Map tab is actually shown (see build + didChangeDeps).
-    // Session 2+: an anonymous user lands directly on the map tab with no
-    // provider event, so check once after the first frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _maybeStartMapTutorial();
       // Arrival polling runs for the life of this screen while the app is
       // foregrounded (lifecycle callbacks pause/resume it). Started here so
       // opening the app while already standing at a stop is noticed —
@@ -278,10 +265,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
     WidgetsBinding.instance.removeObserver(this);
     _pinClockTimer?.cancel();
 
-    // Defensive: never strand the tutorial's OverlayEntry on teardown.
-    _activeTutorial?.finish();
-    _activeTutorial = null;
-
     _sheetController?.removeListener(_syncCompassToSheetExtent);
     _sheetController?.dispose();
 
@@ -297,83 +280,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
     super.dispose();
   }
 
-  /// One-time map spotlight tour (search → long-press → optimize).
-  /// Gate chain, in order — every await is followed by a liveness re-check:
-  ///  visible tab → settle delay → route current → loading overlay gone →
-  ///  onboarding resolved → tour flag unset → show. Flag is marked on BOTH
-  ///  finish and skip; app-kill mid-tour leaves it unset (tour repeats —
-  ///  the correct failure direction).
-  Future<void> _maybeStartMapTutorial() async {
-    if (_tutorialCheckInFlight || _activeTutorial != null) return;
-    // A session that opened with onboarding or the consent prompt gets no
-    // tour on top of them: next launch.
-    if (FirstRunCoordinator.instance.anyPromptShown) return;
-    _tutorialCheckInFlight = true;
-    try {
-      if (ref.read(selectedTabIndexProvider) != 1) return;
-
-      // Let the landing settle (map paint, sheet snap, toasts).
-      await Future.delayed(const Duration(milliseconds: 600));
-      if (!mounted) return;
-      if (ref.read(selectedTabIndexProvider) != 1) return;
-      if (ModalRoute.of(context)?.isCurrent != true) return;
-
-      // Don't spotlight through the map loading overlay — same pair of
-      // conditions that dismisses it (see the Stack's loading branch).
-      if (!ref.read(initialSyncCompleteProvider)) return;
-      if (!ref.read(cachedMarkerBitmapsProvider).hasValue) return;
-
-      final effectiveId =
-          ref.read(currentUserIdProvider) ?? await AnonymousUserService.id;
-      if (!mounted) return;
-
-      // The tour opens with "Add your first place" — pointless (and factually
-      // wrong, fighting the places meter) when the board already has places,
-      // e.g. right after the one-tap sample-trip seed, where it would sit
-      // between the user and the glowing Optimize button. Empty boards only.
-      if (ref.read(tripProvider).pinnedLocations.isNotEmpty) return;
-
-      final service = OnboardingService.instance;
-      // Only after onboarding is resolved (completed/skipped/seeded) — the
-      // tour must never race the onboarding route.
-      if (await service.shouldShowOnboarding(effectiveId)) return;
-      if (await service.hasCelebrated(
-          effectiveId, OnboardingMilestone.mapTutorial)) {
-        return;
-      }
-
-      if (!mounted) return;
-      if (ModalRoute.of(context)?.isCurrent != true) return;
-      if (ref.read(selectedTabIndexProvider) != 1) return;
-
-      Future<void> markDone() async {
-        _activeTutorial = null;
-        await service.markCelebrated(
-            effectiveId, OnboardingMilestone.mapTutorial);
-      }
-
-      _activeTutorial = buildMapTutorial(
-        context,
-        searchBarKey: _searchBarKey,
-        optimizeKey: _optimizeButtonKey,
-        onFinish: () {
-          unawaited(markDone());
-          AnalyticsService.instance.mapTutorialCompleted();
-        },
-        onSkip: (lastStep) {
-          unawaited(markDone());
-          AnalyticsService.instance.mapTutorialSkipped(lastStep);
-          return true; // allow the dismissal
-        },
-      );
-      // rootOverlay: the scrim must cover the bottom nav so the user can't
-      // switch tabs out from under the tour.
-      _activeTutorial!.show(context: context, rootOverlay: true);
-    } finally {
-      _tutorialCheckInFlight = false;
-    }
-  }
-
   /// True once the Map tab has been visible at least once, so the location
   /// permission prompt fires in context (on the map) rather than at launch.
   bool _locationInitStarted = false;
@@ -385,10 +291,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// nothing is covering it" signal — see [_openLocationGate].
   ///
   /// A plain "is the Map tab selected + is my route on top?" test is NOT
-  /// enough: MainScreen switches anonymous users to the Map tab
-  /// synchronously at launch, but doesn't push onboarding until after a
-  /// multi-second sync await. In that gap the tab IS the map and nothing IS
-  /// on top yet — so the prompt fired seconds before onboarding appeared.
+  /// enough: a launch can land on the Map tab while MainScreen's startup
+  /// prompts still wait behind a multi-second sync. In that gap the tab IS
+  /// the map and nothing IS on top yet, so the OS prompt fired seconds
+  /// before the consent prompt appeared.
   bool _locationGateOpen = false;
 
   /// While the leg sheet is up, leg framing leaves it room (see
@@ -397,12 +303,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   /// Marks the map as the user's current, uncovered surface and takes the
   /// first location reading. Called from the two signals that genuinely mean
-  /// that: startup chrome (consent + onboarding + sign-up) having fully
-  /// resolved, and the user tapping over to the Map tab.
+  /// that: the startup prompts having resolved, and the user tapping over
+  /// to the Map tab.
   void _openLocationGate() {
-    // Same rule as the tour: no automatic location prompt in the session
-    // that showed onboarding or consent (My location still asks).
-    if (FirstRunCoordinator.instance.anyPromptShown) return;
+    // No automatic location prompt in the session that showed the consent
+    // prompt (My location still asks).
+    if (FirstRunCoordinator.instance.consentShown) return;
     _locationGateOpen = true;
     // From here on the OS dialog is allowed — the map is what the user is
     // looking at, so the request finally has context.
@@ -700,7 +606,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // while the app was closed is noticed immediately — which means it must
     // never be the thing that raises the permission dialog. Without this
     // gate, a user with an active trip got the OS location prompt on top of
-    // onboarding. Opportunistic feature: run only if already permitted.
+    // the startup prompts. Opportunistic feature: run only if already permitted.
     if (!await LocationService.hasLocationPermissionAlready()) return;
     if (!mounted) return;
     // Cheap pre-checks before spending a GPS fix.
@@ -1225,30 +1131,37 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // Note: Collaborator realtime listener is now initialized at app root (main.dart)
     // No need to initialize it here anymore
 
-    // Checklist "optimize" spotlight: requested on home, fulfilled here once
-    // the tab is on stage. Collapse the plan sheet first so the header
-    // optimize button is where the spotlight expects it.
+    // Checklist "optimize" step: requested on home, fulfilled here once the
+    // tab is on stage, by opening Plan the way the sheet's Plan button does.
+    // suggestOptimize (after "Open it on the map") offers it in a message
+    // instead, so the person sees their pins first.
     final guideReq = ref.watch(checklistGuideRequestProvider);
-    if (guideReq == ChecklistGuide.optimizeRoute &&
+    if ((guideReq == ChecklistGuide.optimizeRoute ||
+            guideReq == ChecklistGuide.suggestOptimize) &&
         _lastConsumedGuide != guideReq) {
       _lastConsumedGuide = guideReq;
+      final suggest = guideReq == ChecklistGuide.suggestOptimize;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         ref.read(checklistGuideRequestProvider.notifier).state = null;
-        _sheetController?.animateTo(
-          TripBottomSheet.collapsedSize,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeInOut,
-        );
-        Future.delayed(const Duration(milliseconds: 500), () {
+        Future.delayed(Duration(milliseconds: suggest ? 1200 : 350), () {
           if (!mounted) return;
-          showChecklistCoach(
+          if (!suggest) {
+            _openChecklistPlan();
+            return;
+          }
+          final c = ref.read(checklistProvider);
+          if (c.skipped || c.isDone(ChecklistStep.optimizeRoute)) return;
+          AppToast.success(
             context,
-            targetKey: _optimizeButtonKey,
-            title: 'Optimize your route',
-            body: 'One tap reorders your day into the smartest route — less '
-                'backtracking, more time at the places themselves.',
-            align: ContentAlign.top,
+            'Your places are on the map. Next: let VoyZa put them in order.',
+            duration: const Duration(seconds: 8),
+            actionLabel: 'Optimize',
+            onAction: () {
+              AnalyticsService.instance
+                  .checklistStepTapped(ChecklistStep.optimizeRoute.name);
+              _openChecklistPlan();
+            },
           );
         });
       });
@@ -1259,6 +1172,26 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // OPTIMIZATION: Move listeners to separate effect to prevent rebuilding entire widget tree
     // Use a dedicated build widget for listener side effects
     return _buildMapScreenContent(context);
+  }
+
+  /// Plan for the checklist's Optimize step, on a day that can be
+  /// optimized: the day on screen when it holds two places or more, else
+  /// the first day that does. Opening it on a day with fewer was a dead end
+  /// ("Add places to this day first").
+  void _openChecklistPlan() {
+    if (!mounted) return;
+    final allDays = ref.read(allDaysModeProvider);
+    final day = checklistPlanDay(
+      ref.read(tripProvider).pinnedLocations,
+      selected: allDays ? null : ref.read(selectedDateProvider),
+    );
+    if (day != null) {
+      ref.read(allDaysModeProvider.notifier).state = false;
+      ref.read(selectedDateProvider.notifier).state = day;
+      showPlanSheet(context, initial: PlanScope.day);
+      return;
+    }
+    showPlanSheet(context, initial: allDays ? PlanScope.trip : PlanScope.day);
   }
 
   Widget _buildMapScreenContent(BuildContext context) {
@@ -1339,13 +1272,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
       });
     });
 
-    // One-time map spotlight tour re-evaluation points: the tab becoming
-    // visible, and MainScreen's "onboarding resolved" bump (the anonymous
-    // flow is already ON the map tab when onboarding pops, so no tab event
-    // fires for them).
     ref.listen<int>(selectedTabIndexProvider, (prev, next) {
       if (next == 1 && prev != 1) {
-        _maybeStartMapTutorial();
         // User deliberately switched to the map — an unambiguous
         // "I'm looking at the map now" signal.
         _openLocationGate();
@@ -1427,13 +1355,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
       ).whenComplete(() => _legSheetOpen = false);
     });
 
-    ref.listen<int>(mapTutorialRecheckProvider, (prev, next) {
+    ref.listen<int>(startupPromptsResolvedProvider, (prev, next) {
       if (next != (prev ?? 0)) {
-        _maybeStartMapTutorial();
-        // MainScreen bumps this at the END of its startup chain — after the
-        // analytics-consent dialog, onboarding, and the sign-up screen have
-        // all resolved. For a launch that lands on the map, this is the
-        // first moment the map is genuinely uncovered.
+        // MainScreen bumps this at the END of its startup chain, once the
+        // consent and tracking prompts have resolved. For a launch that
+        // lands on the map, this is the first moment the map is genuinely
+        // uncovered.
         _openLocationGate();
       }
     });
@@ -1916,8 +1843,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                       day: ref.read(selectedDateProvider),
                                     ),
                                     child: Container(
-                                      key:
-                                          _searchBarKey, // spotlight-tour anchor
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: 16, vertical: 14),
                                       decoration: BoxDecoration(
@@ -2088,7 +2013,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
               final view = View.of(context);
               final screenH = view.physicalSize.height / view.devicePixelRatio;
               return Positioned(
-                bottom: screenH * 0.23 + 16,
+                // Anchored on the collapsed sheet's real top edge, plus a
+                // clear gap. (It was 0.23 + 16 px, left over from when the
+                // sheet rested at 0.23: once that became 0.25 the lowest
+                // button, now Clear route, sat ~1 px above the sheet.)
+                bottom: screenH * TripBottomSheet.collapsedSize + 28,
                 right: 16,
                 child: AnimatedBuilder(
                   // Fade the FAB column as the plan sheet expands over its
@@ -2132,6 +2061,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                         final hasRoute = hasSelectedDayRoute || allDaysActive;
                         final isGenerating =
                             ref.watch(isGeneratingRouteProvider);
+                        final isPreview = ref.watch(
+                            tripProvider.select((s) => s.isRoutePreview));
 
                         final fabs = <Widget>[
                           FloatingActionButton(
@@ -2174,6 +2105,22 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                     : const Icon(Icons.ios_share_rounded),
                               ),
                             ),
+                          // Take the drawn route off the map: the day's
+                          // optimized route, or a point-to-point one from a
+                          // place's sheet (from your location, or From /
+                          // To) — both live in the same route slots. Keyed
+                          // off the day route only: the All-days overlays
+                          // are not cleared by this.
+                          if (hasSelectedDayRoute && !isGenerating)
+                            ClearRouteButton(
+                              onPressed: () {
+                                AnalyticsService.instance
+                                    .routeCleared(preview: isPreview);
+                                ref
+                                    .read(tripProvider.notifier)
+                                    .clearOptimizedRoute();
+                              },
+                            ),
                         ];
 
                         // Always vertical now — the inline search bar
@@ -2187,9 +2134,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           children.add(fabs[i]);
                         }
 
+                        // Right-aligned: the round buttons share one
+                        // width, the labelled Clear route pill is wider.
                         return Column(
                           mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.end,
                           children: children,
                         );
                       },
@@ -2207,7 +2156,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
           TripBottomSheet(
             sheetController: _sheetController,
             onLocationTap: _zoomToLocation,
-            optimizeKey: _optimizeButtonKey, // spotlight-tour anchor
             // onGoToCurrentLocation is now handled by the FAB
             onShowMapSettings: () => showMapSettingsSheet(context),
             // onZoomToFitTrip is now handled by the FAB

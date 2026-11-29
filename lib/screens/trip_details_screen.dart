@@ -58,6 +58,7 @@ import 'package:voyza/services/trip_day_service.dart';
 import 'package:voyza/services/trip_rollover_service.dart';
 import 'package:voyza/widgets/static_glow.dart';
 import 'package:voyza/widgets/rotating_globe_background.dart';
+import '../services/analytics_service.dart';
 
 class TripDetailsScreen extends ConsumerStatefulWidget {
   final Trip trip;
@@ -183,8 +184,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
   // which would cause StreamBuilder to briefly flash ConnectionState.waiting.
   late final Stream<List<SavedLocation>> _locationsStream;
 
-  final _addLocationFabKey = GlobalKey();
-
   // ─── Multi-select state ────────────────────────────────────────────────
   /// Multi-select lives in the shared providers the card reads; captured
   /// notifiers reset them on dispose, so leaving the page never leaves
@@ -296,6 +295,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
   @override
   void initState() {
     super.initState();
+    AnalyticsService.instance.enter('trip');
     _selectionModeNotifier = ref.read(isSelectionModeProvider.notifier);
     _selectedNotifier = ref.read(selectedLocationsProvider.notifier);
     // Ongoing trip with "carry unvisited places forward" on: catch up now
@@ -304,26 +304,8 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       if (mounted) unawaited(TripRolloverService.runIfDue(ref));
     });
     _locationsStream = ref.read(locationRepositoryProvider).watchLocations();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      // Checklist: the add-locations guide is pre-armed by the wizard (or a
-      // checklist tap on home). Consume it once the FAB is laid out.
-      if (ref.read(checklistGuideRequestProvider) ==
-          ChecklistGuide.addLocations) {
-        ref.read(checklistGuideRequestProvider.notifier).state = null;
-        Future.delayed(const Duration(milliseconds: 450), () {
-          if (!mounted) return;
-          showChecklistCoach(
-            context,
-            targetKey: _addLocationFabKey,
-            title: 'Add 2 places',
-            body: 'Search for spots you want to visit — cafés, sights, your '
-                'hotel. Add 2 and step 2 is done; the badge up top keeps '
-                'count.',
-            align: ContentAlign.top,
-          );
-        });
-      }
-    });
+    // Getting started: the first-trip congrats, then Add place.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _startFirstSteps());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Invalidate permissions when screen is first created to ensure fresh data
       ref.invalidate(hasWriteAccessProvider(widget.trip.id));
@@ -344,13 +326,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         ref.read(locationRepositoryProvider).fetchRemoteLocations();
         unawaited(_loadSharedTripTimes());
       });
-
-      // One-time "first trip" congrats. Double-gated: the caller only sets
-      // the flag on a genuine first creation, and the per-user prefs flag
-      // makes it impossible to repeat (e.g. delete-and-recreate).
-      if (widget.celebrateFirstTrip) {
-        _maybeCelebrateFirstTrip();
-      }
 
       // Notification tap landing: open the added location's detail sheet
       // once its row is in (the remote refresh above may still be running).
@@ -401,21 +376,74 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     }
   }
 
-  Future<void> _maybeCelebrateFirstTrip() async {
-    final userId = ref.read(currentUserIdProvider);
-    if (userId == null) return;
-    final service = OnboardingService.instance;
-    if (await service.hasCelebrated(userId, OnboardingMilestone.firstTrip)) {
+  /// Getting started, step 2 → 3: two places are in, so offer the map
+  /// (where Optimize is offered next). After the "Added …" message, which
+  /// it replaces.
+  void _offerMapAfterPlaces() {
+    final c = ref.read(checklistProvider);
+    if (c.isDone(ChecklistStep.activateTrip) &&
+        c.isDone(ChecklistStep.optimizeRoute)) {
       return;
     }
-    await service.markCelebrated(userId, OnboardingMilestone.firstTrip);
-    if (mounted) {
-      await showFirstTripCelebration(context);
+    Future<void>.delayed(const Duration(milliseconds: 700), () {
+      if (!mounted) return;
+      AppToast.success(
+        context,
+        'Two places in. Next: see them on the map.',
+        duration: const Duration(seconds: 6),
+        actionLabel: 'Open map',
+        onAction: () {
+          if (!mounted) return;
+          // Set before leaving: the map offers Optimize once it's up.
+          ref.read(checklistGuideRequestProvider.notifier).state =
+              ChecklistGuide.suggestOptimize;
+          unawaited(_openOnMap());
+        },
+      );
+    });
+  }
+
+  /// Getting started, in order so nothing stacks: the one-time first-trip
+  /// congrats (signed in), then Add place when the getting-started card
+  /// asked for it (its "Add places" step, or a trip just created from it),
+  /// or when the congrats' own "Add places" was tapped.
+  Future<void> _startFirstSteps() async {
+    var addPlaces = false;
+    if (ref.read(checklistGuideRequestProvider) ==
+        ChecklistGuide.addLocations) {
+      ref.read(checklistGuideRequestProvider.notifier).state = null;
+      addPlaces = true;
     }
+    // One-time "first trip" congrats. Double-gated: the caller only sets
+    // the flag on a genuine first creation, and the per-user prefs flag
+    // makes it impossible to repeat (e.g. delete-and-recreate).
+    if (widget.celebrateFirstTrip) {
+      final answer = await _maybeCelebrateFirstTrip();
+      // Shown: its button decides (it used to only close the dialog).
+      if (answer != null) addPlaces = answer;
+    }
+    if (!addPlaces) return;
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    if (mounted) _showAddLocationDialog();
+  }
+
+  /// Null when the congrats was not shown; else whether "Add places" was
+  /// tapped.
+  Future<bool?> _maybeCelebrateFirstTrip() async {
+    final userId = ref.read(currentUserIdProvider);
+    if (userId == null) return null;
+    final service = OnboardingService.instance;
+    if (await service.hasCelebrated(userId, OnboardingMilestone.firstTrip)) {
+      return null;
+    }
+    await service.markCelebrated(userId, OnboardingMilestone.firstTrip);
+    if (!mounted) return null;
+    return await showFirstTripCelebration(context);
   }
 
   @override
   void dispose() {
+    AnalyticsService.instance.leave('trip');
     _stopDragAutoScroll();
     _listScrollController.dispose();
     _searchController.dispose();
@@ -609,6 +637,15 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
   Widget build(BuildContext context) {
     // Initialize collaborator realtime listener (handles permission updates and removal)
     ref.watch(collaboratorRealtimeInitProvider);
+
+    // Getting started, step 2 → 3: the second place just went in.
+    ref.listen<bool>(
+      checklistProvider
+          .select((c) => c.isDone(ChecklistStep.addLocations) && !c.skipped),
+      (prev, next) {
+        if (prev == false && next) _offerMapAfterPlaces();
+      },
+    );
 
     // Check if current user is the owner
     final isOwnerAsync = ref.watch(isTripOwnerProvider(widget.trip.id));
@@ -849,7 +886,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                           borderRadius: BorderRadius.circular(16),
                           glowColor: Theme.of(context).colorScheme.primary,
                           child: FloatingActionButton.extended(
-                            key: _addLocationFabKey,
                             heroTag: 'fab_add_location',
                             onPressed: () => _showAddLocationDialog(),
                             icon: const Icon(Icons.add_location_alt_outlined),

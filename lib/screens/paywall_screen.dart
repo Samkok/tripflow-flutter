@@ -27,12 +27,25 @@ enum PaywallTrigger {
   trialExpired,
   upgradePrompt,
 
-  /// Adding a place: a Pro feature (see [SubscriptionLimitService]). The
-  /// name is kept for analytics continuity.
+  /// Adding a place past the free plan's 5 (see [SubscriptionLimitService]).
   placeLimit,
 
   /// Applying an Auto-plan proposal (the preview is free; Apply is Pro).
   autoPlan,
+
+  /// Shown once, a moment after a free user's first Optimize: they have
+  /// just seen a planned day, so Pro is framed as planning the whole trip
+  /// that way. They can close it and keep going.
+  firstOptimize;
+
+  /// The name analytics uses for this trigger (matches paywall_viewed).
+  String get analyticsSource => switch (this) {
+        PaywallTrigger.trialExpired => 'trial_expired',
+        PaywallTrigger.upgradePrompt => 'upgrade',
+        PaywallTrigger.placeLimit => 'place_limit',
+        PaywallTrigger.autoPlan => 'auto_plan',
+        PaywallTrigger.firstOptimize => 'first_optimize',
+      };
 }
 
 /// True while a paywall route is on the Navigator stack. Lets app-level
@@ -60,6 +73,11 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   bool _isLoading = false;
   Package? _selectedPackage;
 
+  // Analytics: how this paywall ended.
+  final _openedAt = DateTime.now();
+  bool _bought = false;
+  String get _source => widget.trigger.analyticsSource;
+
   // ── Referral-at-paywall ──────────────────────────────────────────────
   // A code saved at sign-up that never got redeemed surfaces as a banner;
   // anyone else can open a small entry field. A successful redemption
@@ -76,11 +94,17 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   @override
   void initState() {
     super.initState();
+    AnalyticsService.instance.enter('paywall');
     _loadPendingReferralCode();
   }
 
   @override
   void dispose() {
+    if (!_bought) {
+      AnalyticsService.instance.paywallClosed(
+          _source, DateTime.now().difference(_openedAt).inSeconds);
+    }
+    AnalyticsService.instance.leave('paywall');
     _codeController.dispose();
     super.dispose();
   }
@@ -337,6 +361,7 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
     final isPlaceLimit = widget.trigger == PaywallTrigger.placeLimit;
 
     final isAutoPlan = widget.trigger == PaywallTrigger.autoPlan;
+    final isFirstOptimize = widget.trigger == PaywallTrigger.firstOptimize;
 
     final String headline;
     final String subheadline;
@@ -351,13 +376,23 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
           : 'Your plan is ready — apply it and every day falls into place.';
       heroIcon = Icons.auto_awesome_rounded;
     } else if (isPlaceLimit) {
-      // They tapped Add: frame Pro around building the trip they came for.
-      headline = 'Add places with VoyZa Pro';
+      // They tapped Add past the free places: frame Pro around finishing
+      // the trip they came for.
+      headline = 'Add more places with VoyZa Pro';
       subheadline = trialPhrase != null
-          ? 'Save every stop and let VoyZa route your days — free for '
-              '$trialPhrase on the $trialPlan plan.'
-          : 'Save every stop and let VoyZa route your days.';
+          ? 'The free plan holds 5 places. Pro saves every stop and routes '
+              'your days — free for $trialPhrase on the $trialPlan plan.'
+          : 'The free plan holds 5 places. Pro saves every stop and routes '
+              'your days.';
       heroIcon = Icons.add_location_alt_rounded;
+    } else if (isFirstOptimize) {
+      // They have just watched Optimize plan a day.
+      headline = 'Plan your whole trip like this';
+      subheadline = trialPhrase != null
+          ? 'Pro adds every stop and Auto-plan spreads them across your '
+              'days — free for $trialPhrase on the $trialPlan plan.'
+          : 'Pro adds every stop and Auto-plan spreads them across your days.';
+      heroIcon = Icons.route_rounded;
     } else if (isTrialExpired || hasUsedTrialBefore) {
       headline = 'Your free trial has ended';
       subheadline =
@@ -626,17 +661,17 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   Widget _buildFeaturesList(BuildContext context) {
     final theme = Theme.of(context);
 
-    // What Pro actually unlocks (2026-11-10): adding places, applying an
-    // Auto-plan proposal, and more than one copy of a shared trip.
+    // What Pro actually unlocks (2026-11-29): places past the free 5,
+    // applying an Auto-plan proposal, and more than one copy of a shared
+    // trip.
     // Optimization, multi-day itineraries, collaboration, sync and trip
     // creation are free for everyone, so they are not listed here (listing
     // them as Pro was misleading, and an App Store 2.3.1 risk).
     final features = [
       (
-        'Add places to your trips',
+        'Unlimited places',
         Icons.add_location_alt_rounded,
-        'Search, pick what is nearby or paste a Maps link — as many as '
-            'your trip needs',
+        'The free plan holds 5 — Pro adds as many as your trip needs',
       ),
       (
         'Auto-plan your days',
@@ -876,6 +911,10 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
 
     return GestureDetector(
       onTap: () {
+        if (_selectedPackage?.identifier != package.identifier) {
+          AnalyticsService.instance
+              .planSelected(_source, package.storeProduct.identifier);
+        }
         setState(() {
           _selectedPackage = package;
         });
@@ -1393,6 +1432,19 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
 
     setState(() => _isLoading = false);
 
+    if (success) {
+      _bought = true;
+    } else {
+      final code =
+          ref.read(subscriptionProvider.notifier).lastPurchaseErrorCode;
+      final product = pkg.storeProduct.identifier;
+      if (code == null) {
+        AnalyticsService.instance.purchaseCancelled(_source, product);
+      } else {
+        AnalyticsService.instance.purchaseFailed(_source, product, code);
+      }
+    }
+
     if (success && mounted) {
       // Funnel analytics: trial start vs paid purchase (feeds ad-platform
       // value events so campaigns can optimize for payers, not installs).
@@ -1484,6 +1536,7 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
 
     setState(() => _isLoading = false);
 
+    if (success) _bought = true;
     if (mounted) {
       if (success) {
         AppToast.success(context, 'Purchases restored successfully!');

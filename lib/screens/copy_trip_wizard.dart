@@ -73,6 +73,7 @@ class _CopyTripWizardState extends ConsumerState<CopyTripWizard> {
   @override
   void initState() {
     super.initState();
+    AnalyticsService.instance.enter('copy_trip');
     final code = normalizeTripShareCode(widget.initialCode);
     if (code != null) {
       _codeController.text = 'TRIP-$code';
@@ -84,6 +85,7 @@ class _CopyTripWizardState extends ConsumerState<CopyTripWizard> {
 
   @override
   void dispose() {
+    AnalyticsService.instance.leave('copy_trip');
     _pageController.dispose();
     _codeController.dispose();
     super.dispose();

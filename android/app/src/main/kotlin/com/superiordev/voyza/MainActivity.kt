@@ -31,11 +31,17 @@ class MainActivity: FlutterActivity() {
         // The abuse-check device identifier (free trials, referrals): the
         // Android ID, one value per device for this app's signing key. See
         // lib/services/abuse_check_device_id.dart.
+        // isTestEnvironment: Google Play's pre-launch reports run the app on
+        // Firebase Test Lab devices, which set this system value. Their
+        // analytics are marked as test traffic (lib/services/test_traffic_service.dart).
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "voyza/device")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "androidId" -> result.success(
                         Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+                    )
+                    "isTestEnvironment" -> result.success(
+                        Settings.System.getString(contentResolver, "firebase.test.lab") == "true"
                     )
                     else -> result.notImplemented()
                 }

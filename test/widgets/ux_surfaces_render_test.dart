@@ -42,10 +42,17 @@ import 'package:voyza/widgets/optimized_location_card.dart';
 import 'package:voyza/services/places_gateway.dart';
 import 'package:voyza/services/places_service.dart';
 import 'package:voyza/widgets/add_place_sheet.dart';
+import 'package:voyza/widgets/add_trip_fab.dart';
 import 'package:voyza/widgets/buddy_nudge_row.dart';
+import 'package:voyza/services/social_auth_service.dart';
+import 'package:voyza/widgets/getting_started_card.dart';
+import 'package:voyza/providers/onboarding_checklist_provider.dart';
+import 'package:voyza/screens/login_screen.dart';
+import 'package:voyza/screens/signup_screen.dart';
+import 'package:voyza/widgets/social_sign_in_buttons.dart';
+import 'package:voyza/widgets/clear_route_button.dart';
 import 'package:voyza/widgets/location_detail_sheet.dart';
 import 'package:voyza/widgets/map_settings_sheet.dart';
-import 'package:voyza/widgets/onboarding_checklist.dart';
 import 'package:voyza/widgets/plan_sheet.dart';
 import 'package:voyza/widgets/switch_trip_sheet.dart';
 
@@ -61,11 +68,154 @@ typedef Surface = ({
 
 /// Registered surfaces. Later phases add theirs here.
 final surfaces = <String, Surface>{
-  'checklist-all-set': (
-    build: (_) => const Padding(
-          padding: EdgeInsets.all(16),
-          child: ChecklistAllSetCard(),
+  // The floating Add trip button, closed and with its menu open, where the
+  // Trips tab puts it: 16 px above the floating tab bar (~117 px tall on a
+  // phone with a home indicator).
+  'add-trip-fab': (
+    build: (_) => Stack(
+          children: [
+            Positioned(
+              right: 16,
+              bottom: 133,
+              child: AddTripFab(onNewTrip: () {}, onCopyTrip: () {}),
+            ),
+          ],
         ),
+    overrides: const [],
+    scaffold: true,
+  ),
+  // Sign in / Sign up: Continue with Apple / Google above the email form
+  // (2026-11-29). Forced on: the real buttons wait for the client IDs.
+  // Getting started as one card (concept B, 2026-11-29): the empty Trips
+  // tab's whole page, then the top of the list mid-way.
+  // No trips of your own: the card is the page, for a first visit and
+  // after every trip was deleted ("next trip").
+  for (final returning in [false, true])
+    'getting-started-no-trips${returning ? '-returning' : ''}': (
+      build: (_) => SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 60),
+            child: GettingStartedCard(
+                noTrips: true, onAction: (_) {}, onCopyTrip: _noop),
+          ),
+      overrides: [
+        checklistProvider.overrideWith((ref) => FakeChecklistNotifier(
+            ChecklistState(
+                loaded: true,
+                done: returning ? ChecklistStep.values.toSet() : const {}))),
+      ],
+      scaffold: true,
+    ),
+  'getting-started-step-2': (
+    build: (_) => SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 60),
+          child: GettingStartedCard(onAction: (_) {}, onCopyTrip: _noop),
+        ),
+    overrides: [
+      checklistProvider.overrideWith((ref) => FakeChecklistNotifier(
+          const ChecklistState(
+              loaded: true, done: {ChecklistStep.createTrip}, locCount: 1))),
+    ],
+    scaffold: true,
+  ),
+  // Sign in / Create account, redesigned 2026-11-29 on one shared layout.
+  'auth-sign-in': (
+    build: (_) {
+      SocialAuthService.debugGoogleAvailable = true;
+      SocialAuthService.debugAppleAvailable = true;
+      addTearDown(() {
+        SocialAuthService.debugGoogleAvailable = null;
+        SocialAuthService.debugAppleAvailable = null;
+      });
+      return const LoginScreen();
+    },
+    overrides: const [],
+    scaffold: false,
+  ),
+  'auth-sign-up': (
+    build: (_) {
+      SocialAuthService.debugGoogleAvailable = true;
+      SocialAuthService.debugAppleAvailable = true;
+      addTearDown(() {
+        SocialAuthService.debugGoogleAvailable = null;
+        SocialAuthService.debugAppleAvailable = null;
+      });
+      return const SignupScreen();
+    },
+    overrides: const [],
+    scaffold: false,
+  ),
+  'social-sign-in': (
+    build: (_) {
+      SocialAuthService.debugGoogleAvailable = true;
+      SocialAuthService.debugAppleAvailable = true;
+      addTearDown(() {
+        SocialAuthService.debugGoogleAvailable = null;
+        SocialAuthService.debugAppleAvailable = null;
+      });
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(24, 80, 24, 0),
+        child: Column(
+          children: [
+            SocialSignInButtons(source: 'login', onSignedIn: (_) {}),
+            const SizedBox(height: 20),
+            const TextField(
+                decoration: InputDecoration(
+                    labelText: 'Email', border: OutlineInputBorder())),
+          ],
+        ),
+      );
+    },
+    overrides: const [],
+    scaffold: true,
+  ),
+  // The map's button column with a route drawn: Clear route under the
+  // round buttons, right-aligned (2026-11-29).
+  'map-clear-route': (
+    build: (_) => const ColoredBox(
+          color: Color(0xFF2B3A4F),
+          child: Align(
+            alignment: Alignment(0.9, 0.4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                FloatingActionButton(
+                  heroTag: null,
+                  mini: true,
+                  onPressed: null,
+                  child: Icon(Icons.my_location),
+                ),
+                SizedBox(height: 12),
+                FloatingActionButton(
+                  heroTag: null,
+                  mini: true,
+                  onPressed: null,
+                  child: Icon(Icons.zoom_out_map),
+                ),
+                SizedBox(height: 12),
+                ClearRouteButton(onPressed: _noop),
+              ],
+            ),
+          ),
+        ),
+    overrides: const [],
+    scaffold: true,
+  ),
+  'add-trip-menu': (
+    build: (context) {
+      final screen = MediaQuery.sizeOf(context);
+      const pill = Size(136, 56);
+      return Stack(
+        children: [
+          const Positioned.fill(child: ColoredBox(color: Color(0x73000000))),
+          AddTripMenu(
+            anchor: Rect.fromLTWH(screen.width - 16 - pill.width,
+                screen.height - 133 - pill.height, pill.width, pill.height),
+            animation: kAlwaysCompleteAnimation,
+          ),
+        ],
+      );
+    },
     overrides: const [],
     scaffold: true,
   ),
@@ -99,6 +249,17 @@ final surfaces = <String, Surface>{
           ]),
       localActiveTripIdProvider
           .overrideWith((ref) => FakeLocalActiveTripNotifier('a')),
+    ],
+    scaffold: true,
+  ),
+  // The same sheet before any trip exists (Create a trip is the way on).
+  'switch-trip-sheet-empty': (
+    build: (_) => const SwitchTripSheet(),
+    overrides: [
+      userTripsProvider.overrideWith((ref) async => const []),
+      sharedTripsProvider.overrideWith((ref) async => const []),
+      localActiveTripIdProvider
+          .overrideWith((ref) => FakeLocalActiveTripNotifier(null)),
     ],
     scaffold: true,
   ),
@@ -366,3 +527,5 @@ void main() {
     }
   }
 }
+
+void _noop() {}

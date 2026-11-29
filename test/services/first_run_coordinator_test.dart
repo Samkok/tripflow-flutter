@@ -2,48 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:voyza/services/first_run_coordinator.dart';
 
 void main() {
-  group('startupSteps', () {
-    test('a fresh guest gets onboarding and nothing else', () {
-      expect(
-          FirstRunCoordinator.startupSteps(
-              linkSeen: false,
-              needsOnboarding: true,
-              hasTrip: false,
-              adsMeasurement: true),
-          [StartupStep.onboarding]);
-    });
-
-    test('a trip link skips onboarding', () {
-      expect(
-          FirstRunCoordinator.startupSteps(
-              linkSeen: true,
-              needsOnboarding: true,
-              hasTrip: false,
-              adsMeasurement: true),
-          isEmpty);
-    });
-
-    test('a returning user with a trip: consent, then tracking', () {
-      expect(
-          FirstRunCoordinator.startupSteps(
-              linkSeen: false,
-              needsOnboarding: false,
-              hasTrip: true,
-              adsMeasurement: true),
-          [StartupStep.consent, StartupStep.tracking]);
-    });
-
-    test('a legacy build never asks about tracking', () {
-      expect(
-          FirstRunCoordinator.startupSteps(
-              linkSeen: false,
-              needsOnboarding: false,
-              hasTrip: true,
-              adsMeasurement: false),
-          [StartupStep.consent]);
-    });
-  });
-
   test('tracking waits a session when consent was just asked', () {
     expect(
         FirstRunCoordinator.shouldAskTracking(
@@ -82,14 +40,14 @@ void main() {
     expect(ask(alreadyAsked: true), isFalse);
   });
 
-  test('a session that showed a prompt suppresses the map tour', () {
-    final c = FirstRunCoordinator.instance..reset();
-    expect(c.anyPromptShown, isFalse);
-    c.consentShown = true;
-    expect(c.anyPromptShown, isTrue);
-    c.reset();
-    c.onboardingShown = true;
-    expect(c.anyPromptShown, isTrue);
-    c.reset();
+  test('reset clears the session facts', () {
+    final c = FirstRunCoordinator.instance
+      ..consentShown = true
+      ..consentArmedForFirstTrip = true
+      ..firstTripConsentAsked = true
+      ..reset();
+    expect(c.consentShown, isFalse);
+    expect(c.consentArmedForFirstTrip, isFalse);
+    expect(c.firstTripConsentAsked, isFalse);
   });
 }

@@ -9,8 +9,9 @@ class SupabaseService {
   static final Completer<void> _initCompleter = Completer<void>();
   static bool _isInitialized = false;
 
-  /// Sent with every request from builds that ask for VoyZa Pro before a
-  /// place is added (2026-11-10 onwards). The optional server rule in
+  /// Sent with every request from builds that run the place gate themselves
+  /// (2026-11-10 onwards: Pro for every add, then 5 free places from
+  /// 2026-11-29; see SubscriptionLimitService). The optional server rule in
   /// supabase/manual/locations_pro_gate_old_builds.sql skips any request
   /// that carries it, so that rule can only ever touch older builds.
   static const proGateHeader = 'x-voyza-pro-gate';

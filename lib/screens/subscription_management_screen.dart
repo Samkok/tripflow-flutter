@@ -10,6 +10,7 @@ import '../utils/pro_status_copy.dart';
 import '../widgets/app_toast.dart';
 import 'paywall_screen.dart';
 import 'package:voyza/widgets/rotating_globe_background.dart';
+import '../services/analytics_service.dart';
 
 /// Screen for managing subscription and accessing customer center
 class SubscriptionManagementScreen extends ConsumerStatefulWidget {
@@ -30,6 +31,7 @@ class _SubscriptionManagementScreenState
   @override
   void initState() {
     super.initState();
+    AnalyticsService.instance.enter('subscription');
     _ticker = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
     });
@@ -37,6 +39,7 @@ class _SubscriptionManagementScreenState
 
   @override
   void dispose() {
+    AnalyticsService.instance.leave('subscription');
     _ticker?.cancel();
     super.dispose();
   }

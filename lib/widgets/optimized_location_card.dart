@@ -936,7 +936,8 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
 
   void _showMoveCopyDialog(BuildContext context, WidgetRef ref,
       {required bool isCopy}) async {
-    // A copy creates a new place row: an add like any other, so it is Pro.
+    // A copy creates a new place row: an add like any other, so it counts
+    // against the free places.
     if (isCopy && !await SubscriptionLimitService(ref).canAddPlace(context)) {
       return;
     }

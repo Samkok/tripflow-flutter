@@ -27,11 +27,16 @@ class RevenueCatPurchaseResult {
   final CustomerInfo? customerInfo;
   final bool userCancelled;
 
+  /// The store's error name when the purchase failed (for analytics; no
+  /// personal data). 'unexpected' when the failure had no store code.
+  final String? errorCode;
+
   const RevenueCatPurchaseResult({
     required this.success,
     this.errorMessage,
     this.customerInfo,
     this.userCancelled = false,
+    this.errorCode,
   });
 
   factory RevenueCatPurchaseResult.success(CustomerInfo info) =>
@@ -40,10 +45,12 @@ class RevenueCatPurchaseResult {
         customerInfo: info,
       );
 
-  factory RevenueCatPurchaseResult.error(String message) =>
+  factory RevenueCatPurchaseResult.error(String message,
+          {String code = 'unexpected'}) =>
       RevenueCatPurchaseResult(
         success: false,
         errorMessage: message,
+        errorCode: code,
       );
 
   factory RevenueCatPurchaseResult.cancelled() =>
@@ -349,7 +356,8 @@ class RevenueCatService {
         return RevenueCatPurchaseResult.cancelled();
       }
       debugPrint('RevenueCatService: Purchase error - $errorCode');
-      return RevenueCatPurchaseResult.error(_getErrorMessage(errorCode));
+      return RevenueCatPurchaseResult.error(_getErrorMessage(errorCode),
+          code: errorCode.name);
     } catch (e) {
       debugPrint('RevenueCatService: Purchase failed - $e');
       return RevenueCatPurchaseResult.error(

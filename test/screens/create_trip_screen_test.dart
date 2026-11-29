@@ -6,6 +6,7 @@ import 'package:voyza/providers/auth_provider.dart';
 import 'package:voyza/providers/user_trip_provider.dart';
 import 'package:voyza/repositories/trip_repository.dart';
 import 'package:voyza/screens/create_trip_screen.dart';
+import 'package:voyza/providers/onboarding_checklist_provider.dart';
 import 'package:voyza/services/analytics_service.dart';
 import 'package:voyza/utils/trip_dates.dart';
 
@@ -69,6 +70,7 @@ Future<_H> _pump(
   String? initialCountryCode,
   PickDateRange? pickDateRange,
   List<Trip> existing = const [],
+  String? source,
 }) async {
   await useMockPrefs();
   final trips = _Trips();
@@ -78,6 +80,7 @@ Future<_H> _pump(
     CreateTripScreen(
       initialCountryCode: initialCountryCode,
       pickDateRange: pickDateRange,
+      source: source,
       onCreated: (trip, {required wasFirstTrip}) =>
           created.add((trip: trip, first: wasFirstTrip)),
     ),
@@ -112,7 +115,10 @@ void main() {
   final fired = <String>[];
   setUp(() {
     fired.clear();
-    AnalyticsService.debugOnFire = (name, params) => fired.add(name);
+    // Only the event under test: screens and errors report too.
+    AnalyticsService.debugOnFire = (name, params) {
+      if (name == 'trip_created') fired.add(name);
+    };
   });
   tearDown(() => AnalyticsService.debugOnFire = null);
 
@@ -132,6 +138,35 @@ void main() {
     expect(row.countryCode, isNull);
     expect(h.created.single.first, isTrue, reason: 'the first trip ever');
     expect(fired, ['trip_created']);
+  });
+
+  testWidgets('trip_created names the button that opened the form',
+      (tester) async {
+    final params = <Map<String, Object>?>[];
+    AnalyticsService.debugOnFire = (name, p) {
+      if (name == 'trip_created') params.add(p);
+    };
+    await _pump(tester, source: TripEntrySource.mapSheet);
+    await _typeAndCreate(tester);
+    expect(params, [
+      {'source': 'map_sheet'}
+    ]);
+  });
+
+  testWidgets(
+      'created from the getting-started card, the trip opens with Add place '
+      'up', (tester) async {
+    final h = await _pump(tester, source: TripEntrySource.checklist);
+    await _typeAndCreate(tester);
+    expect(h.container.read(checklistGuideRequestProvider),
+        ChecklistGuide.addLocations);
+  });
+
+  testWidgets('created from elsewhere, nothing is opened for the person',
+      (tester) async {
+    final h = await _pump(tester, source: TripEntrySource.addTripMenu);
+    await _typeAndCreate(tester);
+    expect(h.container.read(checklistGuideRequestProvider), isNull);
   });
 
   testWidgets('the stepper sets the number of days', (tester) async {

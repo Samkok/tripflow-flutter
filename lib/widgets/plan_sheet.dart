@@ -5,6 +5,7 @@ import '../providers/all_days_route_provider.dart';
 import '../providers/trip_provider.dart';
 import 'auto_plan_sheet.dart';
 import 'day_plan_panel.dart';
+import '../services/analytics_service.dart';
 
 /// The planning verb has two scopes.
 enum PlanScope { day, trip }
@@ -35,6 +36,18 @@ class PlanSheet extends ConsumerStatefulWidget {
 class _PlanSheetState extends ConsumerState<PlanSheet> {
   late PlanScope _scope = widget.initial;
   bool _tripBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    AnalyticsService.instance.enter('plan');
+  }
+
+  @override
+  void dispose() {
+    AnalyticsService.instance.leave('plan');
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
