@@ -73,3 +73,13 @@ verify_jwt = false
 # the function also checks that claim itself. Live setting is true.
 [functions.send-push-notification]
 verify_jwt = true
+
+# Sign in with Apple token revocation (App Review 5.1.1(v)). The app calls
+# apple-token-store with the person's session (the function resolves the
+# user with auth.getUser). The database calls apple-token-revoke with the
+# service-role key from Vault, and the function checks that claim itself.
+[functions.apple-token-store]
+verify_jwt = true
+
+[functions.apple-token-revoke]
+verify_jwt = true
