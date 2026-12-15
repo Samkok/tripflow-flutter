@@ -275,8 +275,10 @@ class MapsHandOffButtons extends ConsumerWidget {
               shape: shape,
             ),
             icon: const Icon(Icons.navigation_outlined, size: 18),
+            // Capitals like every Lines button (board App-10).
             label: Text(
-              others.isEmpty ? 'Directions in ${first.label}' : first.label,
+              (others.isEmpty ? 'Directions in ${first.label}' : first.label)
+                  .toUpperCase(),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -293,7 +295,7 @@ class MapsHandOffButtons extends ConsumerWidget {
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 shape: shape,
               ),
-              child: Text(other.label,
+              child: Text(other.label.toUpperCase(),
                   maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
           ),
