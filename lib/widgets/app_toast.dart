@@ -88,7 +88,10 @@ class AppToast {
     String? actionLabel,
     VoidCallback? onAction,
   }) {
-    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    // The root navigator's own context (kept to toast after a sheet has
+    // closed) has its overlay below it, not above: take the navigator's.
+    final overlay = Overlay.maybeOf(context, rootOverlay: true) ??
+        Navigator.maybeOf(context, rootNavigator: true)?.overlay;
     if (overlay == null) return;
 
     // If a toast is already on screen, snap it off so the new one can

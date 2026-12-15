@@ -25,6 +25,8 @@ import 'package:voyza/providers/trip_simulation_provider.dart';
 import 'package:voyza/repositories/day_plan_repository.dart';
 import 'package:voyza/repositories/location_repository.dart';
 import 'package:voyza/services/google_maps_service.dart';
+import 'package:voyza/services/day_distribution/distribution_models.dart';
+import 'package:voyza/services/day_distribution/model_bridge.dart';
 
 /// Build step 2 of the flow plan: a day's saved order is what the map
 /// shows, and it survives opening the app, Done and adding a place.
@@ -68,11 +70,16 @@ class _EchoRoutes implements HttpClientAdapter {
 class _NoopLocations extends Fake implements LocationRepository {
   @override
   Future<void> updateLocation(String id, Map<String, dynamic> updates) async {}
+
+  @override
+  Future<void> updateLocationsBatch(
+      Map<String, Map<String, dynamic>> updates) async {}
 }
 
 final _day = DateTime(2027, 4, 10);
 
-SavedLocation _row(String id, int addedHour, {bool done = false}) =>
+SavedLocation _row(String id, int addedHour,
+        {bool done = false, DateTime? on, bool unscheduled = false}) =>
     SavedLocation(
       id: id,
       userId: 'guest',
@@ -81,7 +88,7 @@ SavedLocation _row(String id, int addedHour, {bool done = false}) =>
       lng: 135.76,
       createdAt: DateTime(2027, 1, 1, addedHour),
       fingerprint: id,
-      scheduledDate: _day,
+      scheduledDate: unscheduled ? null : on ?? _day,
       tripId: 'kyoto',
       isDone: done,
     );
@@ -390,5 +397,122 @@ void main() {
     expect(plan?.previousRouted, isTrue, reason: 'Undo can bring it back');
     expect(h.state.optimizedRoute, isEmpty);
     expect(h.listed, ['c', 'a', 'b']);
+  });
+
+  group('Sort into days, then Optimize (flow plan, step 3)', () {
+    final day2 = DateTime(2027, 4, 11);
+
+    // Day 1 is a route a, b, c; d and e wait unscheduled. The sort moves
+    // c and d to day 2 and e to day 1.
+    Future<(_Harness, ApplyDistributionResult)> sorted() async {
+      final h = _Harness();
+      await h.repo.save(DayPlan(
+          tripId: 'kyoto',
+          day: _day,
+          stopOrder: const ['a', 'b', 'c'],
+          routed: true));
+      h.rows.add([
+        _row('a', 9),
+        _row('b', 10),
+        _row('c', 11),
+        _row('d', 12, unscheduled: true),
+        _row('e', 13, unscheduled: true),
+      ]);
+      await h.settle();
+      expect(h.drawn, ['a', 'b', 'c']);
+      final applied =
+          await h.container.read(tripProvider.notifier).applyDistribution(
+                DistributionPlan(
+                  gate: DistributionGate.ok,
+                  changes: [
+                    PlannedChange('c', _day, day2),
+                    PlannedChange('d', null, day2),
+                    PlannedChange('e', null, _day),
+                  ],
+                  inputFingerprint:
+                      distributionFingerprint(h.state.pinnedLocations),
+                ),
+              );
+      return (h, applied);
+    }
+
+    test('each changed day becomes a route; one Undo puts all back', () async {
+      final (h, applied) = await sorted();
+      expect(applied.status, ApplyDistributionStatus.applied);
+      expect(applied.changedDays, [_day, day2]);
+
+      final notifier = h.container.read(tripProvider.notifier);
+      final progress = <int>[];
+      final result = await notifier.optimizeSortedDays(applied.changedDays,
+          onProgress: (done, _) => progress.add(done));
+      expect(result.optimized, 2);
+      expect(result.failed, 0);
+      expect(progress, [1, 2]);
+
+      final one = (await h.repo.get('kyoto', _day))!;
+      expect(one.routed, isTrue);
+      expect(one.stopOrder.toSet(), {'a', 'b', 'e'},
+          reason: 'c left the day, e joined it and is fitted in');
+      expect(one.startRef, 'a', reason: 'the first place the day showed');
+      expect(one.previousOrder, ['a', 'b', 'c'], reason: 'its own Undo');
+      final two = (await h.repo.get('kyoto', day2))!;
+      expect(two.routed, isTrue);
+      expect(two.stopOrder.toSet(), {'c', 'd'});
+
+      // Day 2 was never drawn, yet its heading has its numbers.
+      final kept = await h.container
+          .read(dayRouteSummaryStoreProvider)
+          .watch('kyoto')
+          .first;
+      expect(kept['2027-04-11']?.key, dayRouteKey(two, two.stopOrder));
+
+      // The selected day is drawn along its new order.
+      await h.settle();
+      expect(h.drawn, one.stopOrder);
+      expect(h.state.optimizedRoute, isNotEmpty);
+
+      expect(await notifier.revertSortIntoDays(), isTrue);
+      await h.settle();
+      expect((await h.repo.get('kyoto', _day))!.stopOrder, ['a', 'b', 'c']);
+      expect((await h.repo.get('kyoto', day2))!.routed, isFalse);
+      final dayOf = {
+        for (final l in h.state.pinnedLocations) l.id: l.scheduledDate
+      };
+      expect(dayOf['c'], _day);
+      expect(dayOf['d'], isNull);
+      expect(dayOf['e'], isNull);
+      expect(h.drawn, ['a', 'b', 'c'], reason: 'the old route is back');
+    });
+
+    test('Undo leaves a day someone changed since', () async {
+      final (h, applied) = await sorted();
+      final notifier = h.container.read(tripProvider.notifier);
+      await notifier.optimizeSortedDays(applied.changedDays);
+      final mine = (await h.repo.get('kyoto', day2))!
+          .copyWith(stopOrder: const ['d', 'c']);
+      await h.repo.save(mine);
+
+      expect(await notifier.revertSortIntoDays(), isTrue);
+      expect((await h.repo.get('kyoto', day2))!.stopOrder, ['d', 'c']);
+      expect((await h.repo.get('kyoto', _day))!.stopOrder, ['a', 'b', 'c']);
+    });
+
+    test('a day left with one place to visit is not routed', () async {
+      final h = _Harness();
+      h.rows.add([_row('a', 9), _row('b', 10), _row('c', 11)]);
+      await h.settle();
+      final notifier = h.container.read(tripProvider.notifier);
+      final applied = await notifier.applyDistribution(DistributionPlan(
+        gate: DistributionGate.ok,
+        changes: [
+          PlannedChange('b', _day, day2),
+          PlannedChange('c', _day, day2)
+        ],
+        inputFingerprint: distributionFingerprint(h.state.pinnedLocations),
+      ));
+      final result = await notifier.optimizeSortedDays(applied.changedDays);
+      expect(result.optimized, 1, reason: 'day 2 only');
+      expect(await h.repo.get('kyoto', _day), isNull);
+    });
   });
 }

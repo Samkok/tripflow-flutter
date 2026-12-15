@@ -127,8 +127,13 @@ class AnalyticsService {
       });
 
   /// Auto-plan applied (Pro): [moved] date writes, [toBucket] parked.
-  void autoPlanApplied({required int moved, required int toBucket}) =>
-      _fire('auto_plan_applied', {'moved': moved, 'to_bucket': toBucket});
+  void autoPlanApplied(
+          {required int moved, required int toBucket, int optimizedDays = 0}) =>
+      _fire('auto_plan_applied', {
+        'moved': moved,
+        'to_bucket': toBucket,
+        'optimized_days': optimizedDays,
+      });
 
   void autoPlanUndone() => _fire('auto_plan_undone', {});
 
