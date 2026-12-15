@@ -16,6 +16,12 @@
 // The preview comes from preview_trip_invite (granted to anon), called with
 // the anon key: this function can read nothing a signed-out visitor
 // couldn't.
+//
+// GET ?t={token}&format=json → the same preview as JSON, for the website's
+// own /j/ page. Supabase serves HTML from functions as text/plain on its
+// supabase.co address (checked live 2026-12-16: the /t/ rewrite shows raw
+// code), so the browser page has to live on the website and read this.
+// CORS: the website only.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
@@ -130,6 +136,22 @@ ${opts.script ?? ""}
   });
 }
 
+const SITE_ORIGINS = new Set([
+  "https://voyza.xtremon.com",
+  "https://www.voyza.xtremon.com",
+]);
+
+function json(req: Request, body: unknown, status = 200): Response {
+  const origin = req.headers.get("origin") ?? "";
+  const headers: Record<string, string> = {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "public, max-age=60",
+    "vary": "origin",
+  };
+  if (SITE_ORIGINS.has(origin)) headers["access-control-allow-origin"] = origin;
+  return new Response(JSON.stringify(body), { status, headers });
+}
+
 function turnedOff(): Response {
   return page({
     title: "Invite link turned off · VoyZa",
@@ -148,18 +170,20 @@ serve(async (req) => {
   try {
     const url = new URL(req.url);
     const token = (url.searchParams.get("t") ?? "").trim().toLowerCase();
+    const asJson = url.searchParams.get("format") === "json";
+    const off = () => (asJson ? json(req, { ok: false }, 404) : turnedOff());
     // Shape gate before touching the database.
-    if (!/^[0-9a-f]{20}$/.test(token)) return turnedOff();
+    if (!/^[0-9a-f]{20}$/.test(token)) return off();
 
     const { data, error } = await supabase.rpc("preview_trip_invite", {
       p_token: token,
     });
     if (error) {
       console.error("trip-invite preview:", error.message);
-      return turnedOff();
+      return off();
     }
     const p = (Array.isArray(data) ? data[0] : data) as Preview | undefined;
-    if (!p || !p.trip_name) return turnedOff();
+    if (!p || !p.trip_name) return off();
 
     const trip = p.trip_name.trim();
     const owner = (p.owner_first_name ?? "").trim();
@@ -175,6 +199,22 @@ serve(async (req) => {
     const ogTitle = owner
       ? `Plan ${trip} with ${owner} on VoyZa`
       : `Plan ${trip} together on VoyZa`;
+    const buddies = others > 0
+      ? (others === 1 ? "1 buddy already in" : `${others} buddies already in`)
+      : "";
+
+    if (asJson) {
+      return json(req, {
+        ok: true,
+        headline,
+        facts: factLine,
+        buddies,
+        role,
+        can_edit: canEdit,
+        og_title: ogTitle,
+        open_url: `voyza://join/${token}`,
+      });
+    }
 
     const body = `
       <p class="kicker">Plan together</p>
