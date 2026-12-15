@@ -7,9 +7,8 @@ import '../providers/all_days_route_provider.dart';
 import '../utils/day_visibility.dart';
 
 /// Colour key for the Entire-trip map: one row per day that has stops, in
-/// the day's route colour — the counterpart of [TagLegend], which serves the
-/// single-day map (each hides in the other's mode, so they share the slot
-/// under the search column).
+/// the day's route colour, under the search column. The single-day map has
+/// no key: its rings are all the day's colour.
 ///
 /// Every row is a switch. Tap a day to hide or show its pins and route;
 /// hold a day to show only that day (hold again to bring the others back).

@@ -23,7 +23,6 @@ import 'package:voyza/widgets/area_card_sheet.dart';
 import 'package:voyza/widgets/clear_route_button.dart';
 import 'package:voyza/widgets/route_leg_sheet.dart';
 import 'package:voyza/widgets/day_legend.dart';
-import 'package:voyza/widgets/tag_legend.dart';
 import 'package:voyza/providers/onboarding_checklist_provider.dart';
 import 'package:voyza/widgets/review_sentiment_dialog.dart';
 import 'package:voyza/widgets/location_detail_sheet.dart';
@@ -1914,13 +1913,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                               // area) where it was.
                               SizedBox(height: 58, width: double.infinity),
                             ],
-                          ),
-                          // Colour key for tagged pins: just below the search
-                          // bar, on the left.
-                          Positioned(
-                            left: 0,
-                            top: 0,
-                            child: TagLegend(),
                           ),
                           // Entire-trip mode: the day colour key takes the
                           // same slot (each legend hides in the other's

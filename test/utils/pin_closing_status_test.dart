@@ -236,8 +236,19 @@ void main() {
           todayView: true);
       expect(s.kind, PinClosingKind.notOpenYet);
       expect(norm(s.line), 'Not open on arrival · Opens at 10:00 AM');
+      expect(norm(s.chip), 'Opens at 10:00 AM');
       expect(s.isRed, isFalse);
     });
+  });
+
+  test('the pin chip is short; the line keeps the detail', () {
+    final closed = pinClosingStatus(
+        loc: place(hours: dayHours), now: at(19), todayView: true);
+    expect(closed.kind, PinClosingKind.closed);
+    expect(closed.chip, 'Closed');
+    final closing = pinClosingStatus(
+        loc: place(hours: dayHours), now: at(17, 40), todayView: true);
+    expect(closing.chip, 'Closes in 20 min');
   });
 
   test('the planner and the pins read the same hours', () {

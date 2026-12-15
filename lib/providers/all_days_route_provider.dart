@@ -14,7 +14,6 @@ import 'unvisited_places_provider.dart';
 import '../services/google_maps_service.dart';
 import '../services/marker_cache_service.dart';
 import '../utils/day_visibility.dart';
-import '../utils/marker_utils.dart';
 import '../utils/polyline_simplify.dart';
 import '../utils/trip_dates.dart';
 import 'trip_day_labeler_provider.dart';
@@ -436,7 +435,7 @@ final allDaysMarkersProvider = FutureProvider<Set<Marker>>((ref) async {
       number: spec.number,
       showNumber: optimizedDay != null && spec.day == optimizedDay,
       name: spec.loc.name,
-      backgroundColor: mightBeClosed ? MarkerUtils.warningAmber : spec.color,
+      backgroundColor: spec.color,
       textColor: Colors.white,
       isDarkMode: isDarkMode,
       isSkipped: false,
@@ -444,8 +443,7 @@ final allDaysMarkersProvider = FutureProvider<Set<Marker>>((ref) async {
       // Day colour wins over status here: a done stop keeps its day's tint
       // (with the check glyph) instead of turning green.
       statusColors: false,
-      warningLine:
-          mightBeClosed ? 'Might be closed on this date — please check' : null,
+      warningLine: mightBeClosed ? 'Might be closed this day' : null,
     );
   }));
 

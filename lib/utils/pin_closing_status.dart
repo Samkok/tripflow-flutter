@@ -42,6 +42,16 @@ class PinClosingStatus {
 
   bool get isNone => kind == PinClosingKind.none;
 
+  /// The short text for the pin's chip (board App-19: "CLOSES 16:30"):
+  /// "Not open on arrival · Opens at 10:00 AM" → "Opens at 10:00 AM",
+  /// "Already closed at 6:00 PM · Opens at 10:00 AM" → "Closed". The place
+  /// sheet keeps the whole story.
+  String get chip => switch (kind) {
+        PinClosingKind.closed => 'Closed',
+        PinClosingKind.notOpenYet => line.split(' · ').last,
+        _ => line,
+      };
+
   bool get isRed =>
       kind == PinClosingKind.closed || kind == PinClosingKind.closedOnArrival;
 

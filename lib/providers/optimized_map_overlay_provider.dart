@@ -15,18 +15,18 @@ import '../providers/debounced_settings_provider.dart';
 import '../services/analytics_service.dart';
 import '../services/marker_cache_service.dart';
 import '../utils/zone_utils.dart';
-import '../utils/place_tags.dart';
 import '../utils/marker_ids.dart';
 import '../utils/marker_utils.dart';
 import '../utils/transit_line_style.dart'; // Needed for MarkerBitmapResult type
 import '../utils/polyline_simplify.dart';
 import '../utils/external_app_links.dart';
-import '../core/theme.dart';
 import 'day_plan_provider.dart';
 import 'trip_day_labeler_provider.dart';
 import 'pin_clock_provider.dart';
 import 'trip_simulation_provider.dart';
 import 'unvisited_places_provider.dart';
+import 'all_days_route_provider.dart';
+import '../core/lines.dart';
 import '../utils/pin_closing_status.dart';
 import '../utils/station_gates.dart';
 
@@ -154,6 +154,11 @@ final cachedMarkerBitmapsProvider =
 
   // Stops held in place (flow plan, step 4) say so under their name.
   final holds = holdsOf(ref.watch(selectedDayPlanProvider));
+  // The day's colour (board App-19): every ring on the map is the day's,
+  // as the sheet's line and the trip page's square are.
+  final dayColor = ref.watch(tripDayColorsProvider)[
+          DateTime(selectedDate.year, selectedDate.month, selectedDate.day)] ??
+      (isDarkMode ? LinesPalette.dark : LinesPalette.light).day(0);
   String pinClock(int minute) => DateFormat.jm()
       .format(DateTime(2000, 1, 1).add(Duration(minutes: minute)));
 
@@ -181,26 +186,21 @@ final cachedMarkerBitmapsProvider =
       // day is optimized. Before that, pins carry a plain dot. An unvisited
       // leftover is off the day: never numbered.
       showNumber: routeActive && !unvisited,
-      // The start pin says so in words — the flag alone read as "just
-      // another marker" and its numbering confused the map↔list mapping.
-      name: spec.isStart ? '${spec.loc.name} (Start here)' : spec.loc.name,
-      // Status first (amber caution; done/skipped inside the builder),
-      // then the stop's tag colour, then the coral default.
-      backgroundColor: mightBeClosed
-          ? MarkerUtils.warningAmber
-          : (placeTagColor(spec.loc.tag) ?? AppTheme.accentColor),
+      // The start carries the flag, as in the sheet's strip and list.
+      name: spec.loc.name,
+      // The day's colour; status shows in the ring's fill and its chip.
+      backgroundColor: dayColor,
       textColor: Colors.white,
       isDarkMode: isDarkMode,
       isSkipped: spec.loc.isSkipped,
       isDone: spec.loc.isDone,
-      warningLine:
-          mightBeClosed ? 'Might be closed on this date — please check' : null,
-      // The hours status outranks the weekday hint: red/yellow name and
-      // its line replace the amber caution.
+      warningLine: mightBeClosed ? 'Might be closed this day' : null,
+      // The hours status outranks the weekday hint: its chip replaces the
+      // caution's.
       // A previewed leftover keeps the plain pin: the banner on the map
       // says what these are, the pin itself does not need to.
       nameColor: status.isNone ? null : status.color,
-      statusLine: status.isNone ? null : status.line,
+      statusLine: status.isNone ? null : status.chip,
       statusColor: status.isNone ? null : status.color,
       holdLine: spec.loc.isDone || spec.loc.isSkipped
           ? null
@@ -616,6 +616,17 @@ final styledPolylinesProvider = Provider<Set<Polyline>>((ref) {
   final optimizedForDate = ref
       .watch(tripProvider.select((s) => s.optimizedLocationsForSelectedDate));
   final tappedPolylineId = ref.watch(tappedPolylineIdProvider);
+  // Board App-19: the day's walking and driving legs are drawn in the
+  // day's colour, over a casing in the map's surface colour; rides keep
+  // their line's own colour (the line is the information).
+  final selectedDay = ref.watch(selectedDateProvider);
+  final linesPalette = ref.watch(themeProvider) == ThemeMode.dark
+      ? LinesPalette.dark
+      : LinesPalette.light;
+  final dayColor = ref.watch(tripDayColorsProvider)[
+          DateTime(selectedDay.year, selectedDay.month, selectedDay.day)] ??
+      linesPalette.day(0);
+  final casingColor = linesPalette.surface.withValues(alpha: 0.9);
 
   // DEBUG: Uncomment to track polyline styling
   // debugPrint('🎨 Styling ${legPolylinesState.length} polylines, highlighted: $tappedPolylineId');
@@ -719,8 +730,8 @@ final styledPolylinesProvider = Provider<Set<Polyline>>((ref) {
           final isGate = run['gate'] != null;
           final runColor = isRide
               ? transitLineFill(run)
-              : Colors.white
-                  .withValues(alpha: isGate ? 0.3 : (emphasized ? 0.95 : 0.55));
+              : dayColor.withValues(
+                  alpha: isGate ? 0.35 : (emphasized ? 1.0 : 0.8));
           if (isRide) {
             polylines.add(
               Polyline(
@@ -794,9 +805,10 @@ final styledPolylinesProvider = Provider<Set<Polyline>>((ref) {
           Polyline(
             polylineId: PolylineId('${polylineId}_shadow'),
             points: legPoints,
-            color: Colors.black.withValues(
-                alpha: isHighlighted ? 0.2 : (isWalk ? 0.22 : 0.12)),
-            width: isHighlighted ? 10 : (isWalk ? 7 : 8),
+            color: mode == 'transit'
+                ? Colors.black.withValues(alpha: isHighlighted ? 0.2 : 0.12)
+                : casingColor,
+            width: isHighlighted ? 11 : (isWalk ? 8 : 9),
             consumeTapEvents: false,
             startCap: Cap.roundCap,
             endCap: Cap.roundCap,
@@ -813,23 +825,13 @@ final styledPolylinesProvider = Provider<Set<Polyline>>((ref) {
         Polyline(
           polylineId: PolylineId(polylineId),
           points: legPoints,
-          // Tapped vs untapped must be unmistakable: an untapped leg is
-          // neutral grey, the tapped one is the brand color (plus extra
-          // width and the white inner border added below). Transit keeps
-          // its line's official color in BOTH states — the line identity
-          // is the information — and selection shows via width + border.
+          // The day's colour (board App-19); a tapped leg is wider with
+          // the white inner border added below. Transit keeps its line's
+          // official colour in both states — the line identity is the
+          // information.
           color: transitColor ??
-              (mode == 'direct'
-                  ? const Color(0x66B9C1CC)
-                  : isHighlighted
-                      ? AppTheme.primaryColor
-                      : isWalk
-                          // Footpath core: thin, light, translucent — the
-                          // pedestrian line next to the car's solid grey.
-                          ? Colors.white.withValues(alpha: 0.72)
-                          : const Color(0xFFB9C1CC)),
-          // Professional width: thicker when highlighted
-          width: isHighlighted ? 8 : (mode == 'transit' ? 7 : (isWalk ? 4 : 6)),
+              (mode == 'direct' ? const Color(0x66B9C1CC) : dayColor),
+          width: isHighlighted ? 8 : (mode == 'transit' ? 7 : (isWalk ? 5 : 6)),
           patterns: patterns,
           // Ensure tap events are captured for interaction
           consumeTapEvents: true,
