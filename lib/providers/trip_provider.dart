@@ -10,6 +10,8 @@ import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:geolocator/geolocator.dart';
 import '../models/location_model.dart';
 import '../models/day_plan.dart';
+import '../models/day_route_summary.dart';
+import '../repositories/day_route_summary_store.dart';
 import 'day_plan_provider.dart';
 import '../utils/routing_place_id.dart';
 import '../models/trip_model.dart';
@@ -447,6 +449,7 @@ class TripNotifier extends StateNotifier<TripState> {
         finalLocationId: plan.endRef ?? '',
       );
       _drawnRouteFor = dayId;
+      unawaited(_rememberDayRoute(day, plan, remaining, legDetails));
     } catch (e) {
       log('Saved route for $dayId failed: $e');
       if (_savedRouteInputKey == key) _savedRouteInputKey = null;
@@ -464,6 +467,7 @@ class TripNotifier extends StateNotifier<TripState> {
     required String profile,
     required int maxWalk,
     required Map<String, String> legModes,
+    required List<Map<String, dynamic>> legs,
   }) async {
     final repo = _ref.read(dayPlanRepositoryProvider);
     final old = await repo.get(tripId, day);
@@ -501,9 +505,27 @@ class TripNotifier extends StateNotifier<TripState> {
         .copyWith(stopOrder: order, routed: true);
     // The route on the map already shows this plan: its arrival must not
     // draw it again.
-    _savedRouteInputKey = _savedRouteKey(plan, _remainingInOrder(day, plan));
+    final remaining = _remainingInOrder(day, plan);
+    _savedRouteInputKey = _savedRouteKey(plan, remaining);
     _drawnRouteFor = '$tripId|${plan.key}';
     await repo.save(plan);
+    await _rememberDayRoute(day, plan, remaining, legs);
+  }
+
+  /// Keeps a drawn day's travel numbers on this phone, so the trip page can
+  /// head the day with its travel time and end (flow plan, step 3).
+  Future<void> _rememberDayRoute(DateTime day, DayPlan plan,
+      List<LocationModel> remaining, List<Map<String, dynamic>> legs) async {
+    if (legs.isEmpty) return;
+    try {
+      await _ref.read(dayRouteSummaryStoreProvider).save(
+          plan.tripId,
+          day,
+          DayRouteSummary.fromLegs(
+              dayRouteKey(plan, remaining.map((l) => l.id)), legs));
+    } catch (e) {
+      log('Numbers of ${plan.key} not kept: $e');
+    }
   }
 
   /// The "Clear route" button. A point-to-point preview just goes (the
@@ -2456,6 +2478,7 @@ class TripNotifier extends StateNotifier<TripState> {
                   '${leg['fromId']}>${leg['toId']}':
                       legOverrides['${leg['fromId']}>${leg['toId']}']!,
             },
+            legs: legDetails,
           ));
         } else {
           // View-only: this route stays on this phone; the shared order is

@@ -13,6 +13,9 @@ import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:voyza/providers/trip_day_labeler_provider.dart';
 import 'package:voyza/widgets/trip_day_picker.dart';
 import '../models/day_plan.dart';
+import '../models/day_route_summary.dart';
+import '../providers/pin_clock_provider.dart';
+import '../utils/trip_times.dart';
 import '../providers/day_plan_provider.dart';
 import '../providers/trip_collaborator_provider.dart';
 import '../services/day_order_actions.dart';
@@ -496,6 +499,27 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                                 summaryNow.month, summaryNow.day);
                             final hideEta =
                                 summarySelectedDate.isBefore(summaryToday);
+                            // A day's route: pure travel, and when the day
+                            // ends, as the trip page says it. A preview
+                            // keeps travel-and-stays and "ETA".
+                            final times = _dayTimes(ref);
+                            final shownTravel =
+                                times?.travel ?? totalTravelTime;
+                            final endLabel = times == null
+                                ? (
+                                    word: 'ETA',
+                                    time: DateFormat('h:mm a').format(
+                                        DateTime.now().add(totalTravelTime)),
+                                  )
+                                : (
+                                    word: 'Ends',
+                                    time: formatMinuteOfDay(
+                                        context,
+                                        dayEndMinute(
+                                            travel: times.travel,
+                                            stays: times.stays,
+                                            startMinute: times.startMinute)),
+                                  );
                             // Cross-fade between the full and compact route
                             // summary. Goes compact when EITHER the list is
                             // scrolled past the top (_summaryCompact, flipped by
@@ -529,18 +553,20 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                                       : CrossFadeState.showFirst,
                                   firstChild: _buildTripSummary(
                                       context,
-                                      totalTravelTime,
+                                      shownTravel,
                                       totalDistance,
                                       locationsForDate.length,
                                       hasRoute: hasRoute,
-                                      hideEta: hideEta),
+                                      hideEta: hideEta,
+                                      endLabel: endLabel),
                                   secondChild: _buildCompactTripSummary(
                                       context,
-                                      totalTravelTime,
+                                      shownTravel,
                                       totalDistance,
                                       locationsForDate.length,
                                       hasRoute: hasRoute,
-                                      hideEta: hideEta),
+                                      hideEta: hideEta,
+                                      endLabel: endLabel),
                                 );
                               },
                             );
@@ -704,10 +730,27 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     final distanceKm =
         ref.watch(tripProvider.select((s) => s.totalDistance)) / 1000.0;
     final travelTime = ref.watch(tripProvider.select((s) => s.totalTravelTime));
+    final times = _dayTimes(ref);
     final String statLine;
     if (allDaysStats) {
       statLine = '$axisDays ${axisDays == 1 ? 'day' : 'days'} · '
           '$placesAll ${placesAll == 1 ? 'place' : 'places'}';
+    } else if (hasOptimizedRoute && times != null) {
+      // The same line the trip page heads this day with (flow plan, step 3).
+      final day = ref.watch(selectedDateProvider);
+      final now = DateTime.now();
+      // Wraps between its parts only: "5 stops · 1h 1m travel ·" then
+      // "ends 2:24 PM", never inside "2:24 PM".
+      statLine = [
+        '$dayStops ${dayStops == 1 ? 'stop' : 'stops'}',
+        ...dayRouteParts(
+          travel: times.travel,
+          stays: times.stays,
+          startMinute: times.startMinute,
+          showEnd: !day.isBefore(DateTime(now.year, now.month, now.day)),
+          clock: (m) => formatMinuteOfDay(context, m),
+        ),
+      ].map((part) => part.replaceAll(' ', '\u00A0')).join(' · ');
     } else if (hasOptimizedRoute) {
       statLine = '$dayStops ${dayStops == 1 ? 'stop' : 'stops'}'
           ' · ${distanceKm.toStringAsFixed(1)} km'
@@ -742,7 +785,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
               const SizedBox(height: 2),
               Text(
                 statLine,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant),
@@ -1122,10 +1165,9 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     int totalStopsForDate, {
     required bool hasRoute,
     required bool hideEta,
+    required ({String word, String time}) endLabel,
   }) {
     final theme = Theme.of(context);
-    final estimatedArrival = DateTime.now().add(totalTravelTime);
-    final etaLabel = DateFormat('h:mm a').format(estimatedArrival);
     // What the day's rides cost, when Google prices them ("HK$24"; a
     // trailing "+" when some ride is unpriced).
     final fareLabel = ref.watch(
@@ -1183,7 +1225,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                         style: TextStyle(color: theme.dividerColor),
                       ),
                       TextSpan(
-                        text: 'ETA $etaLabel',
+                        text: '${endLabel.word} ${endLabel.time}',
                         style: TextStyle(
                           color: theme.colorScheme.primary,
                           fontWeight: FontWeight.w700,
@@ -1204,8 +1246,10 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
 
   Widget _buildTripSummary(BuildContext context, Duration totalTravelTime,
       double totalDistance, int totalStopsForDate,
-      {required bool hasRoute, required bool hideEta}) {
-    final estimatedArrival = DateTime.now().add(totalTravelTime);
+      {required bool hasRoute,
+      required bool hideEta,
+      // "Ends 4:30 PM" for a day's route, "ETA 1:56 PM" for a preview.
+      required ({String word, String time}) endLabel}) {
     // What the day's rides cost, when Google prices them ("HK$24"; a
     // trailing "+" when some ride is unpriced).
     final fareLabel = ref.watch(
@@ -1380,11 +1424,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               if (hasRoute && !hideEta)
-                _summaryItem(
-                  context,
-                  'ETA',
-                  DateFormat('h:mm a').format(estimatedArrival),
-                ),
+                _summaryItem(context, endLabel.word, endLabel.time),
               if (hasRoute && fareLabel != null)
                 _summaryItem(context, 'Fares', fareLabel),
               // The story kernel: travel time saved vs the user's original
@@ -2163,6 +2203,42 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  /// The map day's times (flow plan, step 3), the same the trip page
+  /// heads the day with: the travel between the stops, the stay at each
+  /// place still to visit, and the start. Null for a point-to-point preview
+  /// and before a route is drawn.
+  ({Duration travel, Duration stays, int startMinute})? _dayTimes(
+      WidgetRef ref) {
+    final preview = ref.watch(tripProvider.select((s) => s.isRoutePreview));
+    final legs = ref.watch(tripProvider.select((s) => s.legDetails));
+    final drawn = ref
+        .watch(tripProvider.select((s) => s.optimizedLocationsForSelectedDate));
+    if (preview || legs.isEmpty) return null;
+    var travel = Duration.zero;
+    for (final leg in legs) {
+      final d = leg['duration'];
+      if (d is Duration) travel += d;
+    }
+    final stays = drawn
+        .where((l) => !l.isDone && !l.isSkipped && !l.isAccommodation)
+        .fold<Duration>(Duration.zero, (sum, l) => sum + l.stayDuration);
+    final plan = ref.watch(selectedDayPlanProvider);
+    final session = ref.watch(tripStartTimeOverrideProvider);
+    // Rebuilt by the pins' minute clock; the time itself is read fresh, the
+    // same the trip page reads.
+    ref.watch(pinClockProvider);
+    return (
+      travel: travel,
+      stays: stays,
+      startMinute: dayStartMinute(
+        planStart: plan?.startMinute,
+        sessionStart:
+            session == null ? null : session.hour * 60 + session.minute,
+        now: DateTime.now(),
       ),
     );
   }

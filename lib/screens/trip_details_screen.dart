@@ -59,6 +59,9 @@ import 'package:voyza/services/trip_rollover_service.dart';
 import 'package:voyza/widgets/static_glow.dart';
 import 'package:voyza/widgets/rotating_globe_background.dart';
 import '../models/day_plan.dart';
+import '../models/day_route_summary.dart';
+import '../providers/trip_simulation_provider.dart';
+import '../repositories/day_route_summary_store.dart';
 import '../providers/day_plan_provider.dart';
 import '../services/day_order_actions.dart';
 import '../widgets/stop_reorder_target.dart';
@@ -2561,6 +2564,8 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
               if (!l.isDone && !l.isSkipped) l.id,
           ], plan.startRef)
         : null;
+    final routeLine =
+        _dayRouteLine(day, displayLocations, plan, isPast: isPast);
 
     return Padding(
       padding: const EdgeInsets.only(top: 16, left: 16, right: 16),
@@ -2726,6 +2731,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                     ),
                   ],
                 ),
+                if (routeLine != null) _buildDayRouteLine(routeLine),
                 ..._buildDayTimeLines(day),
                 if (folded)
                   _buildFoldedDaySummary(day, locations, isPast: isPast)
@@ -2782,6 +2788,73 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  /// "1h 12m travel · ends 4:30 PM" under a routed day's heading, the same
+  /// line the map shows for it (flow plan, step 3). Null until this phone
+  /// has drawn the day's route as it is now: a day nobody here has opened
+  /// on the map, or one changed since, shows its place count only.
+  String? _dayRouteLine(
+    DateTime day,
+    List<SavedLocation> stops,
+    DayPlan? plan, {
+    required bool isPast,
+  }) {
+    if (plan == null || !plan.routed) return null;
+    final remaining = [
+      for (final l in stops)
+        if (!l.isDone && !l.isSkipped) l,
+    ];
+    if (remaining.isEmpty) return null;
+    final summary =
+        (ref.watch(dayRouteSummariesProvider(widget.trip.id)).valueOrNull ??
+            const <String, DayRouteSummary>{})[dayPlanKey(day)];
+    if (summary == null ||
+        summary.key != dayRouteKey(plan, remaining.map((l) => l.id))) {
+      return null;
+    }
+    final session = ref.watch(tripStartTimeOverrideProvider);
+    return dayRouteLine(
+      travel: summary.travel,
+      stays: Duration(
+          seconds: remaining
+              .where((l) => !l.isAccommodation)
+              .fold<int>(0, (sum, l) => sum + l.stayDuration)),
+      startMinute: dayStartMinute(
+        planStart: plan.startMinute,
+        sessionStart:
+            session == null ? null : session.hour * 60 + session.minute,
+        now: DateTime.now(),
+      ),
+      showEnd: !isPast,
+      clock: (m) => formatMinuteOfDay(context, m),
+    );
+  }
+
+  Widget _buildDayRouteLine(String line) {
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
+      child: Row(
+        children: [
+          Icon(Icons.route_rounded, size: 14, color: primary),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              line,
+              key: const Key('day-route-line'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

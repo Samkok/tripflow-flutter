@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voyza/models/day_plan.dart';
+import 'package:voyza/models/day_route_summary.dart';
+import 'package:voyza/repositories/day_route_summary_store.dart';
 import 'package:voyza/services/day_order_actions.dart';
 import 'package:voyza/models/saved_location.dart';
 import 'package:voyza/providers/day_plan_provider.dart';
@@ -223,6 +225,36 @@ void main() {
     await undoDayOrder(h.repo, tripId: 'kyoto', day: _day, source: 'test');
     await h.settle();
     expect(h.drawn, ['a', 'b', 'c']);
+  });
+
+  test('a drawn day keeps its travel numbers for the trip page', () async {
+    final h = _Harness();
+    final plan = DayPlan(
+        tripId: 'kyoto',
+        day: _day,
+        stopOrder: const ['c', 'a', 'b'],
+        routed: true);
+    await h.repo.save(plan);
+    h.rows.add([_row('a', 9), _row('b', 10), _row('c', 11)]);
+    await h.settle();
+    expect(h.drawn, ['c', 'a', 'b']);
+
+    Future<DayRouteSummary?> kept() async => (await h.container
+        .read(dayRouteSummaryStoreProvider)
+        .watch('kyoto')
+        .first)['2027-04-10'];
+    var s = await kept();
+    expect(s?.key, dayRouteKey(plan, const ['c', 'a', 'b']));
+    expect(s?.travel, const Duration(minutes: 20),
+        reason: 'two 10-minute legs');
+    expect(s?.distanceMeters, 1000);
+
+    // A done stop: the route is drawn again and its numbers follow.
+    h.rows.add([_row('a', 9, done: true), _row('b', 10), _row('c', 11)]);
+    await h.settle();
+    s = await kept();
+    expect(s?.key, dayRouteKey(plan, const ['c', 'b']));
+    expect(s?.travel, const Duration(minutes: 10));
   });
 
   test('a place added to a routed day joins at the end', () async {
