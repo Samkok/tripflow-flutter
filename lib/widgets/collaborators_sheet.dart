@@ -402,7 +402,8 @@ class _CollaboratorsSheetState extends ConsumerState<CollaboratorsSheet> {
                               style: ElevatedButton.styleFrom(
                                 backgroundColor:
                                     Theme.of(context).colorScheme.primary,
-                                foregroundColor: Colors.black,
+                                foregroundColor:
+                                    Theme.of(context).colorScheme.onPrimary,
                                 padding:
                                     const EdgeInsets.symmetric(vertical: 14),
                                 shape: RoundedRectangleBorder(

@@ -400,7 +400,8 @@ class _TimingWarningsSheetState extends ConsumerState<TimingWarningsSheet> {
                               _allResolved && !_applying ? _confirm : null,
                           style: FilledButton.styleFrom(
                             backgroundColor: theme.colorScheme.primary,
-                            foregroundColor: Colors.black,
+                            foregroundColor:
+                                Theme.of(context).colorScheme.onPrimary,
                             padding: const EdgeInsets.symmetric(vertical: 14),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
@@ -640,7 +641,7 @@ class _ChoiceButton extends StatelessWidget {
         onPressed: onTap,
         style: FilledButton.styleFrom(
           backgroundColor: primary,
-          foregroundColor: Colors.black,
+          foregroundColor: Theme.of(context).colorScheme.onPrimary,
           visualDensity: VisualDensity.compact,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         ),

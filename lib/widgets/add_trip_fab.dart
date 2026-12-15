@@ -85,7 +85,7 @@ Widget _pill(
     icon: icon,
     label: Text(label),
     backgroundColor: Theme.of(context).colorScheme.primary,
-    foregroundColor: Colors.black,
+    foregroundColor: Theme.of(context).colorScheme.onPrimary,
     shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AddTripFab.radius)),
   );

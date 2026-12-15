@@ -7,7 +7,6 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart' as ph;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:voyza/core/theme.dart';
-import 'package:voyza/providers/theme_provider.dart';
 import 'package:voyza/providers/onboarding_provider.dart';
 import 'package:voyza/screens/terms_screen.dart';
 import 'package:voyza/services/review_prompt_service.dart';
@@ -46,8 +45,6 @@ class SettingsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final themeMode = ref.watch(themeProvider);
-
     return Stack(
       children: [
         // Ambient rotating globe behind the whole page (the translucent
@@ -108,8 +105,6 @@ class SettingsScreen extends ConsumerWidget {
 
               // Preferences Section
               _buildSectionHeader(context, 'Preferences'),
-              _buildThemeTile(context, ref, themeMode),
-              const SizedBox(height: 12),
               const _NotificationTile(),
               const SizedBox(height: 12),
               const _LocationTile(),
@@ -371,45 +366,6 @@ class SettingsScreen extends ConsumerWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildThemeTile(
-      BuildContext context, WidgetRef ref, ThemeMode themeMode) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: SwitchListTile(
-        title: const Text('Dark Mode'),
-        subtitle: const Text('Toggle app appearance'),
-        secondary: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(
-            themeMode == ThemeMode.dark ? Icons.dark_mode : Icons.light_mode,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        ),
-        value: themeMode == ThemeMode.dark,
-        onChanged: (value) {
-          ref.read(themeProvider.notifier).toggleTheme();
-        },
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
         ),
       ),
     );

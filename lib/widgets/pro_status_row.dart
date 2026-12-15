@@ -118,11 +118,11 @@ class _UpgradeCard extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.2),
+                    color: theme.colorScheme.onPrimary.withValues(alpha: 0.2),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(Icons.workspace_premium_rounded,
-                      color: Colors.white, size: 28),
+                  child: Icon(Icons.workspace_premium_rounded,
+                      color: theme.colorScheme.onPrimary, size: 28),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -133,7 +133,7 @@ class _UpgradeCard extends StatelessWidget {
                       Text(
                         title,
                         style: theme.textTheme.titleMedium?.copyWith(
-                          color: Colors.white,
+                          color: theme.colorScheme.onPrimary,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -141,7 +141,8 @@ class _UpgradeCard extends StatelessWidget {
                       Text(
                         subtitle,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: Colors.white.withValues(alpha: 0.9),
+                          color: theme.colorScheme.onPrimary
+                              .withValues(alpha: 0.9),
                         ),
                       ),
                     ],
@@ -152,7 +153,7 @@ class _UpgradeCard extends StatelessWidget {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: theme.colorScheme.onPrimary,
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(

@@ -695,8 +695,10 @@ class _StepIndicator extends StatelessWidget {
           backgroundColor: Theme.of(context).colorScheme.primary,
           child: Text(
             '$step',
-            style: const TextStyle(
-                color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+            style: TextStyle(
+                color: Theme.of(context).colorScheme.onPrimary,
+                fontSize: 13,
+                fontWeight: FontWeight.bold),
           ),
         ),
         const SizedBox(width: 10),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
+import '../core/lines.dart';
 
 import '../models/location_model.dart';
 import '../utils/routing_place_id.dart';
@@ -26,23 +27,21 @@ final allDaysModeProvider = StateProvider<bool>((ref) => false);
 
 DateTime _dayKey(DateTime d) => DateTime(d.year, d.month, d.day);
 
-/// Palette used for per-day route colors. Hand-picked for mutual contrast and
-/// legibility over both light and dark map tiles. 12 entries → trips up to 12
-/// days get strictly unique colors; longer trips cycle (day 13 shares day 1's
-/// color, which is the least-confusable reuse since they're far apart).
+/// One colour per day, from the Lines look (lib/core/lines.dart): the light
+/// set, as on paper and the PDF. On screen [tripDayColorsProvider] picks the
+/// dark set when the phone is dark. Ten colours; longer trips repeat from
+/// day 1, the least confusable reuse since the two days are far apart.
 const kDayRouteColors = <Color>[
-  Color(0xFF2E5BD0), // blue
-  Color(0xFFE53935), // red
-  Color(0xFF1EA672), // green
-  Color(0xFFF5793B), // orange
-  Color(0xFF7C4DFF), // purple
-  Color(0xFF00ACC1), // cyan
-  Color(0xFFE0568A), // pink
-  Color(0xFF6D4C41), // brown
-  Color(0xFF3949AB), // indigo
-  Color(0xFF15BFB6), // teal
-  Color(0xFFAFB42B), // olive
-  Color(0xFFFF8F00), // amber
+  Color(0xFFD7263D), // red
+  Color(0xFF0057B8), // blue
+  Color(0xFF007A53), // green
+  Color(0xFFF2A900), // amber
+  Color(0xFF6B3FA0), // purple
+  Color(0xFF00788A), // teal
+  Color(0xFFC2410C), // orange
+  Color(0xFFB0246E), // magenta
+  Color(0xFF5C6B12), // olive
+  Color(0xFF8A5A00), // brown
 ];
 
 /// The active trip's day axis — the same gap-free day list every other
@@ -73,9 +72,11 @@ final activeTripDayAxisProvider = Provider<List<DateTime>>((ref) {
 /// any such change; there is no stale stored color to fix up.
 final tripDayColorsProvider = Provider<Map<DateTime, Color>>((ref) {
   final axis = ref.watch(activeTripDayAxisProvider);
+  final palette = ref.watch(themeProvider) == ThemeMode.dark
+      ? LinesPalette.dark
+      : LinesPalette.light;
   return {
-    for (var i = 0; i < axis.length; i++)
-      axis[i]: kDayRouteColors[i % kDayRouteColors.length],
+    for (var i = 0; i < axis.length; i++) axis[i]: palette.day(i),
   };
 });
 

@@ -896,7 +896,8 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                             label: const Text('Add Location'),
                             backgroundColor:
                                 Theme.of(context).colorScheme.primary,
-                            foregroundColor: Colors.black,
+                            foregroundColor:
+                                Theme.of(context).colorScheme.onPrimary,
                           ),
                         )
                       : null,

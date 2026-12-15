@@ -137,7 +137,9 @@ class _SubscriptionManagementScreenState
           Icon(
             state.isPro ? Icons.star_rounded : Icons.star_outline_rounded,
             size: 56,
-            color: state.isPro ? Colors.white : theme.colorScheme.primary,
+            color: state.isPro
+                ? Theme.of(context).colorScheme.onPrimary
+                : theme.colorScheme.primary,
           ),
           const SizedBox(height: 16),
           Text(
@@ -148,7 +150,8 @@ class _SubscriptionManagementScreenState
                     : 'Free Plan',
             style: theme.textTheme.headlineSmall?.copyWith(
               fontWeight: FontWeight.bold,
-              color: state.isPro ? Colors.white : null,
+              color:
+                  state.isPro ? Theme.of(context).colorScheme.onPrimary : null,
             ),
           ),
           const SizedBox(height: 8),
@@ -160,7 +163,10 @@ class _SubscriptionManagementScreenState
                     : 'Upgrade to unlock all features',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: state.isPro
-                  ? Colors.white.withValues(alpha: 0.9)
+                  ? Theme.of(context)
+                      .colorScheme
+                      .onPrimary
+                      .withValues(alpha: 0.9)
                   : theme.colorScheme.onSurfaceVariant,
             ),
             textAlign: TextAlign.center,
@@ -173,8 +179,12 @@ class _SubscriptionManagementScreenState
                 child: LinearProgressIndicator(
                   value: progress,
                   minHeight: 6,
-                  backgroundColor: Colors.white.withValues(alpha: 0.25),
-                  valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
+                  backgroundColor: Theme.of(context)
+                      .colorScheme
+                      .onPrimary
+                      .withValues(alpha: 0.25),
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                      Theme.of(context).colorScheme.onPrimary),
                 ),
               ),
             const SizedBox(height: 12),
@@ -186,7 +196,10 @@ class _SubscriptionManagementScreenState
               ),
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall?.copyWith(
-                color: Colors.white.withValues(alpha: 0.9),
+                color: Theme.of(context)
+                    .colorScheme
+                    .onPrimary
+                    .withValues(alpha: 0.9),
               ),
             ),
           ] else if (state.isPro) ...[
@@ -203,7 +216,10 @@ class _SubscriptionManagementScreenState
                     return Text(
                       'Lifetime access — pay once, yours forever',
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: Colors.white.withValues(alpha: 0.8),
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onPrimary
+                            .withValues(alpha: 0.8),
                       ),
                     );
                   }
@@ -217,7 +233,10 @@ class _SubscriptionManagementScreenState
                         ? 'Renews on $formattedDate'
                         : 'Expires on $formattedDate',
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: Colors.white.withValues(alpha: 0.8),
+                      color: Theme.of(context)
+                          .colorScheme
+                          .onPrimary
+                          .withValues(alpha: 0.8),
                     ),
                   ),
                   loading: () => const SizedBox.shrink(),

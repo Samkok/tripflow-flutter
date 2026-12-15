@@ -1680,8 +1680,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                       ),
                                       borderRadius: BorderRadius.circular(16),
                                       border: Border.all(
-                                        color:
-                                            Colors.white.withValues(alpha: 0.3),
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onPrimary
+                                            .withValues(alpha: 0.3),
                                         width: 1.5,
                                       ),
                                       boxShadow: [
@@ -1706,14 +1708,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                         Container(
                                           padding: const EdgeInsets.all(8),
                                           decoration: BoxDecoration(
-                                            color: Colors.white
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .onPrimary
                                                 .withValues(alpha: 0.2),
                                             borderRadius:
                                                 BorderRadius.circular(10),
                                           ),
-                                          child: const Icon(
+                                          child: Icon(
                                             Icons.navigation_rounded,
-                                            color: Colors.white,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .onPrimary,
                                             size: 22,
                                           ),
                                         ),
@@ -1729,7 +1735,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                                   Text(
                                                     'On the map',
                                                     style: TextStyle(
-                                                      color: Colors.white
+                                                      color: Theme.of(context)
+                                                          .colorScheme
+                                                          .onPrimary
                                                           .withValues(
                                                               alpha: 0.9),
                                                       fontSize: 11,
@@ -1742,7 +1750,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                                   Icon(
                                                     Icons.swap_horiz_rounded,
                                                     size: 13,
-                                                    color: Colors.white
+                                                    color: Theme.of(context)
+                                                        .colorScheme
+                                                        .onPrimary
                                                         .withValues(alpha: 0.9),
                                                   ),
                                                 ],
@@ -1750,8 +1760,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                               const SizedBox(height: 2),
                                               Text(
                                                 activeTrip.name,
-                                                style: const TextStyle(
-                                                  color: Colors.white,
+                                                style: TextStyle(
+                                                  color: Theme.of(context)
+                                                      .colorScheme
+                                                      .onPrimary,
                                                   fontSize: 17,
                                                   fontWeight: FontWeight.bold,
                                                   letterSpacing: 0.3,
@@ -1799,7 +1811,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                                     child: Text(
                                                       '$dateText  ·  $dayCount day${dayCount == 1 ? '' : 's'}',
                                                       style: TextStyle(
-                                                        color: Colors.white
+                                                        color: Theme.of(context)
+                                                            .colorScheme
+                                                            .onPrimary
                                                             .withValues(
                                                                 alpha: 0.85),
                                                         fontSize: 11,
@@ -2125,12 +2139,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                     : _shareRouteMapImage,
                                 tooltip: 'Share route',
                                 child: _preparingShare
-                                    ? const SizedBox(
+                                    ? SizedBox(
                                         width: 18,
                                         height: 18,
                                         child: CircularProgressIndicator(
                                             strokeWidth: 2,
-                                            color: Colors.white),
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .onPrimary),
                                       )
                                     : const Icon(Icons.ios_share_rounded),
                               ),
@@ -3351,18 +3367,20 @@ class _PickTripPill extends StatelessWidget {
             color: primary.withValues(alpha: 0.92),
             child: InkWell(
               onTap: () => showSwitchTripSheet(context),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(Icons.swap_horiz_rounded,
-                        color: Colors.white, size: 18),
-                    SizedBox(width: 8),
+                        color: Theme.of(context).colorScheme.onPrimary,
+                        size: 18),
+                    const SizedBox(width: 8),
                     Text(
                       'No trip on the map',
                       style: TextStyle(
-                        color: Colors.white,
+                        color: Theme.of(context).colorScheme.onPrimary,
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                       ),
@@ -3436,10 +3454,14 @@ class _DayPill extends ConsumerWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.18),
+            color:
+                Theme.of(context).colorScheme.onPrimary.withValues(alpha: 0.18),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: Colors.white.withValues(alpha: 0.45),
+              color: Theme.of(context)
+                  .colorScheme
+                  .onPrimary
+                  .withValues(alpha: 0.45),
               width: 1.2,
             ),
           ),
@@ -3454,8 +3476,9 @@ class _DayPill extends ConsumerWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (allDays) ...[
-                        const Icon(Icons.layers_rounded,
-                            size: 12, color: Colors.white),
+                        Icon(Icons.layers_rounded,
+                            size: 12,
+                            color: Theme.of(context).colorScheme.onPrimary),
                         const SizedBox(width: 4),
                       ] else if (routeColor != null) ...[
                         Container(
@@ -3465,7 +3488,10 @@ class _DayPill extends ConsumerWidget {
                             color: routeColor,
                             shape: BoxShape.circle,
                             border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.7),
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onPrimary
+                                    .withValues(alpha: 0.7),
                                 width: 1),
                           ),
                         ),
@@ -3473,8 +3499,8 @@ class _DayPill extends ConsumerWidget {
                       ],
                       Text(
                         topLine,
-                        style: const TextStyle(
-                          color: Colors.white,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onPrimary,
                           fontSize: 13,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 0.2,
@@ -3487,7 +3513,10 @@ class _DayPill extends ConsumerWidget {
                     Text(
                       bottomLine,
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.88),
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onPrimary
+                            .withValues(alpha: 0.88),
                         fontSize: 10.5,
                         fontWeight: FontWeight.w600,
                         letterSpacing: 0.3,
@@ -3500,7 +3529,10 @@ class _DayPill extends ConsumerWidget {
               Icon(
                 Icons.keyboard_arrow_down_rounded,
                 size: 18,
-                color: Colors.white.withValues(alpha: 0.95),
+                color: Theme.of(context)
+                    .colorScheme
+                    .onPrimary
+                    .withValues(alpha: 0.95),
               ),
             ],
           ),

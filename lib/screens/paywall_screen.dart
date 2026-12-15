@@ -429,7 +429,7 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
           child: Icon(
             heroIcon,
             size: 56,
-            color: Colors.white,
+            color: Theme.of(context).colorScheme.onPrimary,
           ),
         ),
         const SizedBox(height: 24),

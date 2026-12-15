@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:voyza/core/theme.dart';
+import 'package:voyza/core/lines.dart';
 import 'package:voyza/providers/auth_provider.dart';
 import 'package:voyza/providers/location_provider.dart';
 import 'package:voyza/providers/onboarding_provider.dart';
@@ -11,7 +11,6 @@ import 'package:voyza/services/trip_link_service.dart';
 import 'package:voyza/services/trip_rollover_service.dart';
 import 'package:voyza/services/traveller_milestones.dart';
 import 'package:voyza/widgets/app_toast.dart';
-import 'dart:ui';
 import 'package:voyza/screens/trip_screen.dart';
 import 'package:voyza/screens/map_screen.dart';
 import 'package:voyza/screens/settings_screen.dart';
@@ -339,205 +338,80 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     );
   }
 
-  // --- Floating-orb bottom nav ---------------------------------------------
-  // Frosted glass pill pinned above the home indicator. The ACTIVE tab is
-  // marked by a solid cyan orb that carries the tab's icon and physically
-  // slides between slots with a springy overshoot; it rides slightly above
-  // the pill's top edge so it reads as floating. Inactive tabs are plain
-  // 60%-opacity icons with no label; only the active tab shows its label,
-  // tucked under the orb.
+  // --- Lines tab bar -------------------------------------------------------
+  // A full-width black bar (a shade darker than the screens in dark mode):
+  // icon over a capital label in each slot, the active one white with a white
+  // bar along its top edge, the others grey (docs/redesign/looks, Lines).
 
-  static const double _pillHeight = 70;
-  static const double _orbSize = 52;
-  // Headroom above the pill so the orb can break its top edge without being
-  // clipped by the Scaffold's bottom-bar slot.
-  static const double _orbLift = 8;
+  static const double _barHeight = 58;
 
-  static const List<({IconData icon, IconData activeIcon, String label})>
-      _tabs = [
-    (
-      icon: Icons.route_outlined,
-      activeIcon: Icons.route_rounded,
-      label: 'Trips'
-    ),
-    (icon: Icons.map_outlined, activeIcon: Icons.map_rounded, label: 'Map'),
-    (
-      icon: Icons.settings_outlined,
-      activeIcon: Icons.settings_rounded,
-      label: 'Settings'
-    ),
+  static const List<({IconData icon, String label})> _tabs = [
+    (icon: Icons.work_outline, label: 'Trips'),
+    (icon: Icons.map_outlined, label: 'Map'),
+    (icon: Icons.settings_outlined, label: 'Settings'),
   ];
 
   Widget _buildCustomBottomNavBar() {
+    final p = LinesPalette.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     // Add system navigation bar height so the tab bar sits above it on all
     // Android versions (gesture nav on Android 10+, 3-button nav on older).
     final bottomInset = MediaQuery.of(context).padding.bottom;
 
     return Container(
-      margin: EdgeInsets.only(left: 20, right: 20, bottom: 5 + bottomInset),
-      height: _pillHeight + _orbLift,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final slotWidth = constraints.maxWidth / _tabs.length;
-          final orbLeft =
-              slotWidth * _selectedIndex + (slotWidth - _orbSize) / 2;
-
-          return Stack(
-            children: [
-              // Glass pill (identical treatment to the previous bar).
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: _pillHeight,
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(35),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black
-                            .withValues(alpha: isDark ? 0.35 : 0.12),
-                        blurRadius: 24,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(35),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: Colors.white
-                              .withValues(alpha: isDark ? 0.07 : 0.25),
-                          borderRadius: BorderRadius.circular(35),
-                          border: Border.all(
-                            color: Colors.white
-                                .withValues(alpha: isDark ? 0.1 : 0.5),
-                            width: 0.8,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              // Tap slots: inactive icon + (active-only) label.
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: _pillHeight,
-                child: Row(
-                  children: [
-                    for (var i = 0; i < _tabs.length; i++)
-                      Expanded(child: _buildNavSlot(i)),
-                  ],
-                ),
-              ),
-              // The orb. Drawn last so it glides OVER inactive icons while in
-              // flight; IgnorePointer keeps the slots tappable beneath it.
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 480),
-                curve: Curves.easeOutBack,
-                left: orbLeft,
-                top: 0,
-                width: _orbSize,
-                height: _orbSize,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: AppTheme.primaryColor,
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppTheme.primaryColor
-                              .withValues(alpha: isDark ? 0.45 : 0.35),
-                          blurRadius: 18,
-                          offset: const Offset(0, 6),
-                          spreadRadius: 1,
-                        ),
-                      ],
-                    ),
-                    child: Center(
-                      // Crossfade the icon mid-flight when the orb changes tab.
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 220),
-                        switchInCurve: Curves.easeOutBack,
-                        switchOutCurve: Curves.easeIn,
-                        transitionBuilder: (child, animation) =>
-                            ScaleTransition(
-                          scale: animation,
-                          child:
-                              FadeTransition(opacity: animation, child: child),
-                        ),
-                        child: Icon(
-                          _tabs[_selectedIndex].activeIcon,
-                          key: ValueKey(_selectedIndex),
-                          color: AppTheme.darkBackgroundColor,
-                          size: 26,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
+      height: _barHeight + bottomInset,
+      padding: EdgeInsets.only(left: 20, right: 20, bottom: bottomInset),
+      decoration: BoxDecoration(
+        color: p.tabBar,
+        border: isDark ? Border(top: BorderSide(color: p.paleStrong)) : null,
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < _tabs.length; i++)
+            Expanded(child: _buildNavSlot(i)),
+        ],
       ),
     );
   }
 
   Widget _buildNavSlot(int index) {
     final isSelected = _selectedIndex == index;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final tab = _tabs[index];
+    // On the black bar in both modes: white when active, grey otherwise
+    // (#B5B5AF on #111111 is 9.4 to 1).
+    final color = isSelected ? Colors.white : const Color(0xFFB5B5AF);
 
-    return GestureDetector(
-      onTap: () => _onItemTapped(index),
-      behavior: HitTestBehavior.opaque,
-      // Tight height: without it the Row centers a shrink-wrapped Stack and
-      // the bottom-anchored label ends up hidden behind the orb.
-      child: SizedBox(
-        height: _pillHeight,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            // Inactive icon — fades out when the orb takes this slot.
-            AnimatedOpacity(
-              opacity: isSelected ? 0.0 : 1.0,
-              duration: const Duration(milliseconds: 200),
-              child: Icon(
-                tab.icon,
-                size: 24,
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.6)
-                    : Colors.black.withValues(alpha: 0.6),
+    return Semantics(
+      selected: isSelected,
+      button: true,
+      label: tab.label,
+      child: GestureDetector(
+        onTap: () => _onItemTapped(index),
+        behavior: HitTestBehavior.opaque,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(
+                color: isSelected ? Colors.white : Colors.transparent,
+                width: 4,
               ),
             ),
-            // Label — active tab only, tucked under the orb.
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 7,
-              child: AnimatedOpacity(
-                opacity: isSelected ? 1.0 : 0.0,
-                duration: const Duration(milliseconds: 250),
-                child: Text(
-                  tab.label,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: AppTheme.primaryColor,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 11,
-                    letterSpacing: 0.2,
-                  ),
+          ),
+          child: ExcludeSemantics(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(tab.icon, size: 22, color: color),
+                const SizedBox(height: 2),
+                Text(
+                  tab.label.toUpperCase(),
+                  style: LinesType.eyebrow(color, size: 15)
+                      .copyWith(letterSpacing: 0.9),
                 ),
-              ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

@@ -12,8 +12,9 @@ import 'package:voyza/main.dart' show SharedPrefsCache;
 
 Future<void>? _fonts;
 
-/// Loads the app's Roboto for every family the themes may name, so an
-/// exported picture shows letterforms instead of the test font's boxes.
+/// Loads the app's Roboto for every family the themes may name, and the
+/// Barlow families of the Lines look, so an exported picture shows
+/// letterforms instead of the test font's boxes.
 /// Memoised; cheap to call from every test that might export.
 Future<void> loadAppFonts() => _fonts ??= () async {
       final weights = <String, Uint8List>{
@@ -29,6 +30,22 @@ Future<void> loadAppFonts() => _fonts ??= () async {
         final loader = FontLoader(family);
         for (final bytes in weights.values) {
           loader.addFont(Future.value(ByteData.sublistView(bytes)));
+        }
+        await loader.load();
+      }
+      // The Lines look's own families, with their real files: under the
+      // test font their glyphs are squares and rows overflow.
+      for (final (family, files) in [
+        ('Barlow', ['Barlow-Regular', 'Barlow-Medium', 'Barlow-SemiBold']),
+        (
+          'Barlow Condensed',
+          ['BarlowCondensed-SemiBold', 'BarlowCondensed-Bold']
+        ),
+      ]) {
+        final loader = FontLoader(family);
+        for (final f in files) {
+          loader.addFont(Future.value(ByteData.sublistView(
+              File('assets/fonts/barlow/$f.ttf').readAsBytesSync())));
         }
         await loader.load();
       }

@@ -260,14 +260,17 @@ class MapWidget extends ConsumerWidget {
   static Future<String> getMapStyle(
       ThemeMode themeMode, bool showLabels) async {
     String stylePath;
+    // The Lines map (docs/redesign/looks): grey or near-black ground, white
+    // or dark grey streets, Google's place icons kept in grey so they can be
+    // tapped. Google's logo stays legible on both.
     if (themeMode == ThemeMode.dark) {
       stylePath = showLabels
-          ? 'assets/map_styles/dark_map_style.json'
-          : 'assets/map_styles/dark_map_style_no_labels.json';
+          ? 'assets/map_styles/lines_dark.json'
+          : 'assets/map_styles/lines_dark_no_labels.json';
     } else {
       stylePath = showLabels
-          ? 'assets/map_styles/light_map_style.json'
-          : 'assets/map_styles/light_map_style_no_labels.json';
+          ? 'assets/map_styles/lines_light.json'
+          : 'assets/map_styles/lines_light_no_labels.json';
     }
     return await rootBundle.loadString(stylePath);
   }

@@ -95,7 +95,7 @@ class OptimizeDayButton extends ConsumerWidget {
                   const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
           style: FilledButton.styleFrom(
             backgroundColor: primary,
-            foregroundColor: Colors.black,
+            foregroundColor: Theme.of(context).colorScheme.onPrimary,
             padding: const EdgeInsets.symmetric(vertical: 14),
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

@@ -2201,17 +2201,18 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                   .addPostFrameCallback((_) => resetScroll());
             }
           },
-          child: const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.visibility_outlined, color: Colors.white, size: 20),
-                SizedBox(width: 8),
+                Icon(Icons.visibility_outlined,
+                    color: Theme.of(context).colorScheme.onPrimary, size: 20),
+                const SizedBox(width: 8),
                 Text(
                   'View Route',
                   style: TextStyle(
-                    color: Colors.white,
+                    color: Theme.of(context).colorScheme.onPrimary,
                     fontWeight: FontWeight.bold,
                     fontSize: 14,
                   ),
