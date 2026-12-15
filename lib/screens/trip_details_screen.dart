@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:voyza/core/lines.dart';
 import 'package:voyza/core/haptics.dart';
@@ -23,13 +22,11 @@ import 'package:voyza/providers/onboarding_checklist_provider.dart';
 import 'package:voyza/widgets/onboarding_checklist.dart';
 import 'package:voyza/models/location_model.dart';
 import 'package:voyza/widgets/location_detail_sheet.dart';
-import 'package:voyza/providers/day_distribution_provider.dart';
 import 'package:voyza/widgets/buddy_nudge_row.dart';
 import 'package:voyza/widgets/plan_sheet.dart';
 import 'package:voyza/providers/user_trip_provider.dart';
 import 'package:voyza/utils/date_picker_utils.dart';
 import 'package:voyza/widgets/location_photo_gallery.dart';
-import 'package:voyza/providers/local_active_trip_provider.dart';
 import 'package:voyza/providers/trip_provider.dart';
 import 'package:voyza/widgets/accommodation_prompts.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -62,8 +59,11 @@ import 'package:voyza/services/trip_dates_service.dart';
 import 'package:voyza/services/itinerary_pdf_service.dart';
 import 'package:voyza/services/trip_day_service.dart';
 import 'package:voyza/services/trip_rollover_service.dart';
-import 'package:voyza/widgets/static_glow.dart';
-import 'package:voyza/widgets/rotating_globe_background.dart';
+import 'package:voyza/widgets/lines_action_sheet.dart';
+import 'package:voyza/widgets/trip_page_parts.dart';
+import 'package:voyza/utils/trip_page_lines.dart';
+import 'package:voyza/utils/trip_progress.dart';
+import 'package:voyza/utils/trips_overview.dart';
 import '../utils/next_stop.dart';
 import '../models/day_plan.dart';
 import '../models/stop_hold.dart';
@@ -83,14 +83,20 @@ class TripDetailsScreen extends ConsumerStatefulWidget {
   /// location's detail sheet as soon as its data has loaded.
   final String? initialLocationId;
 
-  /// When set (a morning reminder or a trip-day nudge was tapped), the page
-  /// opens on that day: unfolded, scrolled to, like today on an ongoing
-  /// trip.
+  /// When set (a morning reminder or a trip-day nudge was tapped), that
+  /// day's page opens over the trip page.
   final DateTime? initialDay;
 
   /// When true (the trip-ready moment's Export), the page opens with the
   /// Export sheet up.
   final bool openExport;
+
+  /// A day's own page (Lines App-06 / App-09) instead of the whole trip:
+  /// that day's stops on its line, Optimize under them.
+  final DateTime? day;
+
+  /// The page of the trip's places that are on no day yet ("To sort").
+  final bool toSort;
 
   const TripDetailsScreen({
     super.key,
@@ -98,6 +104,8 @@ class TripDetailsScreen extends ConsumerStatefulWidget {
     this.initialLocationId,
     this.initialDay,
     this.openExport = false,
+    this.day,
+    this.toSort = false,
   });
 
   @override
@@ -230,26 +238,21 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     return true;
   }
 
-  // Per-location COLLAPSE state for the photo dropdown. Tracks the
-  // ids of cards the user has explicitly collapsed; everything else is
-  // expanded by default. (Previously this tracked expanded ids, so the
-  // default was collapsed — flipping the polarity here is the whole
-  // change needed to show photos out of the box.)
+  /// Every place of the trip, unfiltered: the trip menu works out the
+  /// trip's days from it.
+  List<SavedLocation> _allTripLocations = const [];
 
-  /// Per-day fold state the user set by tapping a header (true = folded).
-  /// Days without an entry use the default: folded when the day is already
-  /// behind the traveller on an ONGOING trip, open otherwise (see
-  /// [_buildDateSection]). Lives for this screen's lifetime only.
-  final Map<DateTime, bool> _dayFoldOverrides = {};
+  /// "Find a place" (the trip menu): the page lists the matches, day by
+  /// day, with their full cards.
+  bool _searchOpen = false;
 
-  /// Ongoing-trip landing: the day list opens scrolled to today, once per
-  /// screen life. The sliver builds lazily, so the scroll pages down until
-  /// today's section exists, then aligns it just under the header.
-  final GlobalKey _todayDayKey = GlobalKey();
-  bool _didAutoScrollToToday = false;
+  /// The trip page itself (Lines App-03), not a day's page or To sort.
+  bool get _isOverview => widget.day == null && !widget.toSort;
 
-  /// Collapse state of the Unscheduled-bucket section (session-scoped).
-  bool _unscheduledCollapsed = false;
+  /// The analytics name of the page shown.
+  String get _screenName => widget.day != null
+      ? 'trip_day'
+      : (widget.toSort ? 'trip_to_sort' : 'trip');
 
   void _exitSelectionMode() {
     _selectionModeNotifier.state = false;
@@ -304,15 +307,24 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
   @override
   void initState() {
     super.initState();
-    AnalyticsService.instance.enter('trip');
+    AnalyticsService.instance.enter(_screenName);
     _selectionModeNotifier = ref.read(isSelectionModeProvider.notifier);
     _selectedNotifier = ref.read(selectedLocationsProvider.notifier);
+    _locationsStream = ref.read(locationRepositoryProvider).watchLocations();
+    if (!_isOverview) {
+      // A day's page or To sort, opened from the trip page: the trip page
+      // has done the rest already. The arrival and departure times are
+      // read again for someone else's trip (see _loadSharedTripTimes).
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_loadSharedTripTimes());
+      });
+      return;
+    }
     // Ongoing trip with "carry unvisited places forward" on: catch up now
     // (once per trip per day) so the page shows today's real plan.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(TripRolloverService.runIfDue(ref));
     });
-    _locationsStream = ref.read(locationRepositoryProvider).watchLocations();
     // Getting started: the first-trip congrats, then Add place.
     WidgetsBinding.instance.addPostFrameCallback((_) => _startFirstSteps());
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -336,6 +348,10 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         unawaited(_loadSharedTripTimes());
       });
 
+      // A reminder about one day: that day's page, over the trip page.
+      final asked = widget.initialDay;
+      if (asked != null) _openDay(asked);
+
       // Notification tap landing: open the added location's detail sheet
       // once its row is in (the remote refresh above may still be running).
       if (widget.initialLocationId != null) {
@@ -347,6 +363,39 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         });
       }
     });
+  }
+
+  /// A day's own page (Lines App-06): its stops on the day's line.
+  void _openDay(DateTime day) {
+    AppHaptics.tick();
+    Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => TripDetailsScreen(trip: _trip, day: _dayKey(day))));
+  }
+
+  /// The trip's places on no day yet, on a page of their own.
+  void _openToSort() {
+    AppHaptics.tick();
+    Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => TripDetailsScreen(trip: _trip, toSort: true)));
+  }
+
+  /// "All days on the map": the trip on the Map tab, every day at once.
+  Future<void> _openAllDaysOnMap() async {
+    if (_openingMap) return;
+    setState(() => _openingMap = true);
+    try {
+      await openTripOnMap(ref, _trip);
+      if (!mounted) return;
+      ref.read(allDaysModeProvider.notifier).state = true;
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    } catch (e) {
+      debugPrint('_openAllDaysOnMap: $e');
+      if (mounted) {
+        AppToast.error(context, 'Could not open the map. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _openingMap = false);
+    }
   }
 
   /// Waits (bounded) for [TripDetailsScreen.initialLocationId] to appear in
@@ -407,7 +456,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
 
   @override
   void dispose() {
-    AnalyticsService.instance.leave('trip');
+    AnalyticsService.instance.leave(_screenName);
     _stopDragAutoScroll();
     _listScrollController.dispose();
     _searchController.dispose();
@@ -606,19 +655,12 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
 
     final hasWriteAccessAsync =
         ref.watch(hasWriteAccessProvider(widget.trip.id));
+    final p = LinesPalette.of(context);
 
     return Stack(
       children: [
-        // Ambient rotating globe behind the page (see-through cards + a
-        // transparent app bar let it show, matching the home screen).
-        Positioned.fill(
-          child: ColoredBox(
-            color: Theme.of(context).scaffoldBackgroundColor,
-            child: const RotatingGlobeBackground(),
-          ),
-        ),
         Scaffold(
-          backgroundColor: Colors.transparent,
+          backgroundColor: p.surface,
           appBar: _selectionMode
               ? AppBar(
                   elevation: 0,
@@ -676,72 +718,14 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                       }),
                   ],
                 )
-              : AppBar(
-                  elevation: 0,
-                  backgroundColor: Colors.transparent,
-                  leading: IconButton(
-                    icon: const Icon(Icons.arrow_back_rounded),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                  title: Text(
-                    widget.trip.name,
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  actions: [
-                    // Auto-plan: cluster → order cities → spread across
-                    // days, for any trip with 2+ places (the planner works
-                    // on the map trip's state, so opening it makes this the
-                    // map trip first). Badge dot when the trip clearly
-                    // needs it (bucket rows, or an overloaded day) — known
-                    // only for the trip on the map.
-                    Consumer(builder: (context, ref, _) {
-                      final placeCount = ref.watch(tripCardStatsProvider
-                          .select((m) => m[widget.trip.id]?.count ?? 0));
-                      if (placeCount < 2) return const SizedBox.shrink();
-                      final isMapTrip = ref.watch(localActiveTripIdProvider) ==
-                          widget.trip.id;
-                      final needsAttention = isMapTrip &&
-                          ref.watch(tripNeedsPlanAttentionProvider);
-                      return IconButton(
-                        tooltip: 'Sort into days',
-                        onPressed: _openAutoPlan,
-                        icon: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            const Icon(Icons.auto_awesome_rounded),
-                            if (needsAttention)
-                              Positioned(
-                                right: -2,
-                                top: -2,
-                                child: Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: const BoxDecoration(
-                                    color: Color(0xFFFFB300),
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      );
-                    }),
-                    _buildShareControl(),
-                    const SizedBox(width: 12),
-                  ],
-                ),
+              : null,
           bottomNavigationBar: _selectionMode
               ? SafeArea(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 16, vertical: 10),
                     child: FilledButton.icon(
-                      style:
-                          FilledButton.styleFrom(backgroundColor: Colors.red),
+                      style: FilledButton.styleFrom(backgroundColor: p.error),
                       onPressed: _selectedIds.isEmpty ? null : _deleteSelected,
                       icon: const Icon(Icons.delete_outline),
                       label: Text(
@@ -750,61 +734,33 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                   ),
                 )
               : null,
-          body: RefreshIndicator(
-            onRefresh: _refreshPermissions,
-            child: Column(
-              children: [
-                // Search bar
-                _buildSearchBar(),
-                // Locations list. Pass write-access down so drag-to-move handles
-                // and drop targets are only enabled for users who can edit.
-                Expanded(
-                  child: _buildLocationStreamBody(
-                    hasWriteAccess:
-                        hasWriteAccessAsync.whenOrNull(data: (v) => v) ?? false,
-                  ),
-                ),
-              ],
+          body: SafeArea(
+            bottom: false,
+            top: !_selectionMode,
+            child: RefreshIndicator(
+              onRefresh: _refreshPermissions,
+              // Write access goes down so drag handles and drop targets
+              // only show for people who can edit.
+              child: _buildLocationStreamBody(
+                hasWriteAccess:
+                    hasWriteAccessAsync.whenOrNull(data: (v) => v) ?? false,
+              ),
             ),
           ),
-          floatingActionButton: _selectionMode
-              ? null
-              : hasWriteAccessAsync.when(
-                  data: (hasWriteAccess) => hasWriteAccess
-                      // Single glowing Add Location FAB — the old secondary
-                      // "Add Existing" entry confused more than it helped.
-                      ? StaticGlow(
-                          shape: BoxShape.rectangle,
-                          borderRadius: BorderRadius.circular(16),
-                          glowColor: Theme.of(context).colorScheme.primary,
-                          child: FloatingActionButton.extended(
-                            heroTag: 'fab_add_location',
-                            onPressed: () => _showAddLocationDialog(),
-                            icon: const Icon(Icons.add_location_alt_outlined),
-                            label: const Text('Add a place'),
-                            backgroundColor:
-                                Theme.of(context).colorScheme.primary,
-                            foregroundColor:
-                                Theme.of(context).colorScheme.onPrimary,
-                          ),
-                        )
-                      : null,
-                  loading: () => null,
-                  error: (_, __) => null,
-                ),
         ),
         // Floating step-2 progress badge (checklist): visible only while
         // "add places" is the active goal — the checklist lives on home,
         // so this is the on-screen definition of done.
-        Positioned(
-          top: MediaQuery.of(context).padding.top + kToolbarHeight + 6,
-          left: 0,
-          right: 0,
-          child: Center(
-            child: AddLocationsProgressBadge(
-                count: ref.watch(checklistProvider).locCount),
+        if (_isOverview)
+          Positioned(
+            top: MediaQuery.of(context).padding.top + kToolbarHeight + 6,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: AddLocationsProgressBadge(
+                  count: ref.watch(checklistProvider).locCount),
+            ),
           ),
-        ),
       ],
     );
   }
@@ -854,7 +810,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : const Icon(Icons.ios_share_rounded, size: 18),
-          label: const Text('Share'),
+          label: Text('SHARE', style: LinesType.button(p.ink, size: 16)),
         ),
       ],
     );
@@ -954,159 +910,15 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     }
   }
 
-  /// The fixed row above the list: search, then the way to the map. Fixed,
-  /// not in the scrolling card, so the map stays in reach however far down
-  /// the plan the page is (an ongoing trip opens scrolled to today). The
-  /// ways to hand the trip to someone else are all behind Share, at the
-  /// top (build step 7).
-  Widget _buildSearchBar() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Row(
-        children: [
-          Expanded(child: _buildSearchField()),
-          const SizedBox(width: 8),
-          _buildPageAction(
-            icon: Icons.map_rounded,
-            tooltip: 'Open on map',
-            emphasized: true,
-            busy: _openingMap,
-            onPressed: () => _openOnMap(),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// One square button of the search row, as tall as the search field.
-  /// [emphasized] tints it with the primary colour (the map is the page's
-  /// main way onward).
-  Widget _buildPageAction({
-    Key? key,
-    required IconData icon,
-    required String tooltip,
-    required VoidCallback onPressed,
-    bool emphasized = false,
-    bool busy = false,
-  }) {
-    final theme = Theme.of(context);
-    final primary = theme.colorScheme.primary;
-    final radius = BorderRadius.circular(12);
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        key: key,
-        color: emphasized ? primary.withValues(alpha: 0.16) : theme.cardColor,
-        shape: RoundedRectangleBorder(
-          borderRadius: radius,
-          side: BorderSide(
-            color: emphasized
-                ? primary.withValues(alpha: 0.5)
-                : theme.dividerColor.withValues(alpha: 0.3),
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: busy ? null : onPressed,
-          child: Semantics(
-            button: true,
-            label: tooltip,
-            child: SizedBox(
-              width: 48,
-              height: 48,
-              child: Center(
-                child: busy
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2.2),
-                      )
-                    : Icon(
-                        icon,
-                        size: 22,
-                        color:
-                            emphasized ? primary : theme.colorScheme.onSurface,
-                      ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSearchField() {
-    return LayoutBuilder(
-      builder: (context, constraints) => _buildSearchInput(
-        // Beside three buttons a narrow phone leaves room for one word.
-        hint: constraints.maxWidth < 230 ? 'Search' : 'Search locations...',
-      ),
-    );
-  }
-
-  Widget _buildSearchInput({required String hint}) {
-    return TextField(
-      cursorOpacityAnimates: false,
-      controller: _searchController,
-      decoration: InputDecoration(
-        hintText: hint,
-        prefixIcon: const Icon(Icons.search),
-        suffixIcon: _searchQuery.isNotEmpty
-            ? IconButton(
-                icon: const Icon(Icons.clear),
-                onPressed: () {
-                  _searchController.clear();
-                  setState(() => _searchQuery = '');
-                },
-              )
-            : null,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(
-            color: Theme.of(context).dividerColor,
-          ),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(
-            color: Theme.of(context).dividerColor.withValues(alpha: 0.3),
-          ),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(
-            color: Theme.of(context).colorScheme.primary,
-            width: 2,
-          ),
-        ),
-        filled: true,
-        fillColor: Theme.of(context).cardColor,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 12,
-        ),
-      ),
-      onChanged: (value) {
-        setState(() => _searchQuery = value.toLowerCase());
-      },
-    );
-  }
-
   Widget _buildLocationStreamBody({required bool hasWriteAccess}) {
     return StreamBuilder<List<SavedLocation>>(
       stream: _locationsStream,
       initialData: const [],
       builder: (context, snapshot) {
-        debugPrint(
-            'Trip details - Stream state: ${snapshot.connectionState}, hasData: ${snapshot.hasData}, data length: ${snapshot.data?.length ?? 0}');
-
-        // Handle connection states
         if (snapshot.connectionState == ConnectionState.waiting &&
             snapshot.data == null) {
           return const Center(child: CircularProgressIndicator());
         }
-
-        // Handle errors
         if (snapshot.hasError) {
           debugPrint('Stream error: ${snapshot.error}');
           return Center(
@@ -1117,18 +929,17 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
           );
         }
 
-        // Get data safely
-        final allLocations = snapshot.data ?? const [];
-
-        // Filter by trip ID
-        var tripLocations =
-            allLocations.where((loc) => loc.tripId == widget.trip.id).toList();
+        final tripLocations = [
+          for (final loc in snapshot.data ?? const <SavedLocation>[])
+            if (loc.tripId == widget.trip.id) loc,
+        ];
+        _allTripLocations = tripLocations;
 
         // Checklist step 2 progress: report this trip's live count (marks
         // the step at 3). Post-frame — never mutate providers during build —
         // and only when the count actually changed.
         final checklistCount = tripLocations.length;
-        if (checklistCount != _lastReportedChecklistCount) {
+        if (_isOverview && checklistCount != _lastReportedChecklistCount) {
           _lastReportedChecklistCount = checklistCount;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
@@ -1139,41 +950,41 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
           });
         }
 
-        // Apply search filter if query is not empty
-        if (_searchQuery.isNotEmpty) {
-          tripLocations = tripLocations
-              .where((loc) => matchesSearchQuery(loc.name, _searchQuery))
-              .toList();
-          // A search with no hits keeps the plain empty state — day slots
-          // full of empty groups would read as "no results" badly.
-          if (tripLocations.isEmpty) return _buildEmptyState(false);
-        }
-
-        debugPrint('Trip details - Trip ID: ${widget.trip.id}');
-        debugPrint(
-            'Trip details - Filtered locations: ${tripLocations.length}');
-
-        // NO empty-list early return here: a trip with a date range but no
-        // locations yet must still render its per-day slots (with the
-        // per-date add affordances). _buildLocationsList falls back to the
-        // empty state itself when the trip has no dates either.
+        final shown = _searchOpen && _searchQuery.isNotEmpty
+            ? [
+                for (final loc in tripLocations)
+                  if (matchesSearchQuery(loc.name, _searchQuery)) loc,
+              ]
+            : tripLocations;
 
         // Keep a reference so the selection-mode AppBar can select all.
-        // Compare by CONTENT: `tripLocations` is a fresh list every build,
-        // so the old identity check was always true and its post-frame
-        // setState re-ran this build on every frame — the whole screen
-        // rendered at ~48 fps / 62 % CPU while idle (measured). The field
-        // is updated in place for the body; the post-frame setState exists
-        // only to refresh the AppBar's select-all state on a real change.
-        if (!_sameLocationIds(_currentTripLocations, tripLocations)) {
-          _currentTripLocations = tripLocations;
+        // Compare by CONTENT: `shown` is a fresh list every build, so an
+        // identity check was always true and its post-frame setState
+        // re-ran this build on every frame (the whole screen rendered at
+        // ~48 fps / 62 % CPU while idle, measured). The post-frame
+        // setState exists only to refresh the AppBar's select-all state on
+        // a real change.
+        if (!_sameLocationIds(_currentTripLocations, shown)) {
+          _currentTripLocations = shown;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) setState(() {});
           });
         }
 
-        return _buildLocationsList(tripLocations,
-            hasWriteAccess: hasWriteAccess);
+        if (widget.day != null) {
+          // A finished day keeps every place it had, visited or not.
+          return _buildDayPage(_groupTrip(tripLocations, splitUnvisited: false),
+              hasWriteAccess: hasWriteAccess);
+        }
+        final group = _groupTrip(tripLocations);
+        if (widget.toSort) {
+          return _buildToSortPage(group, hasWriteAccess: hasWriteAccess);
+        }
+        if (_searchOpen) {
+          return _buildSearchResults(_groupTrip(shown),
+              hasWriteAccess: hasWriteAccess);
+        }
+        return _buildOverview(group, hasWriteAccess: hasWriteAccess);
       },
     );
   }
@@ -1318,22 +1129,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     );
   }
 
-  /// The trip's arrival and departure times in the header card. The owner
-  /// sets them from here (or from the first / last day below); everyone
-  /// else on the trip sees them once they are set. A trip that is over
-  /// keeps what it has.
-  Widget _buildTripTimesRow() {
-    return Consumer(builder: (context, ref, _) {
-      final isOwner =
-          ref.watch(isTripOwnerProvider(widget.trip.id)).valueOrNull ?? false;
-      return TripTimesHeaderRow(
-        trip: _trip,
-        canEdit: isOwner && !_tripEnded,
-        onEdit: _openTripTimes,
-      );
-    });
-  }
-
   /// Under the trip's first day: when the traveller arrives. Under its
   /// last: when they leave. See [TripDayTimeLines].
   List<Widget> _buildDayTimeLines(DateTime day) {
@@ -1396,73 +1191,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     }
   }
 
-  /// Ongoing trip: open on today. Runs once per screen life, after the
-  /// first frame that laid the day list out.
-  void _scheduleAutoScrollToToday() {
-    if (_didAutoScrollToToday) return;
-    _didAutoScrollToToday = true;
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _autoScrollToToday(attempt: 0));
-  }
-
-  /// The day list is a lazy sliver: today's section doesn't exist until it
-  /// is near the viewport, so `ensureVisible` alone can't reach it. Page
-  /// the list down until the keyed section is built, then align it just
-  /// under the header. Bounded so a missing key can never loop forever.
-  void _autoScrollToToday({required int attempt}) {
-    if (!mounted || !_listScrollController.hasClients) return;
-    final ctx = _todayDayKey.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(
-        ctx,
-        alignment: 0.02,
-        duration: const Duration(milliseconds: 350),
-        curve: Curves.easeOutCubic,
-      );
-      _settleOnDay(pass: 0);
-      return;
-    }
-    final pos = _listScrollController.position;
-    if (attempt >= 40 || pos.pixels >= pos.maxScrollExtent - 1) return;
-    _listScrollController.jumpTo(math.min(
-        pos.pixels + pos.viewportDimension * 0.9, pos.maxScrollExtent));
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _autoScrollToToday(attempt: attempt + 1));
-  }
-
-  /// The days above can still be growing when the scroll lands (photos,
-  /// leg rows, a day's plan arriving), which pushes the day back down: it
-  /// opened with 18 Dec at the bottom of the screen. Look again after the
-  /// scroll and line it up once more, a few times at most, unless the
-  /// person has scrolled by then.
-  void _settleOnDay({required int pass}) {
-    if (pass >= 3) return;
-    Future<void>.delayed(const Duration(milliseconds: 450), () {
-      if (!mounted || _listTouched || !_listScrollController.hasClients) {
-        return;
-      }
-      final pos = _listScrollController.position;
-      final box = _todayDayKey.currentContext?.findRenderObject() as RenderBox?;
-      final viewport =
-          _listViewportKey.currentContext?.findRenderObject() as RenderBox?;
-      if (box == null || viewport == null || !box.attached) return;
-      final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
-      final atEnd = pos.pixels >= pos.maxScrollExtent - 1;
-      if (top <= pos.viewportDimension * 0.2 || atEnd) return;
-      Scrollable.ensureVisible(
-        _todayDayKey.currentContext!,
-        alignment: 0.02,
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOutCubic,
-      );
-      _settleOnDay(pass: pass + 1);
-    });
-  }
-
-  /// Set at the first touch on the day list: from then on the list stays
-  /// where the person puts it.
-  bool _listTouched = false;
-
   /// Builds the full, gap-free list of dates to display: the contiguous span
   /// from the earliest to the latest date the trip touches — the trip's
   /// declared start..end range unioned with every scheduled location — with
@@ -1484,54 +1212,45 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     ]);
   }
 
-  Widget _buildLocationsList(
-    List<SavedLocation> locations, {
-    required bool hasWriteAccess,
-  }) {
-    // Group locations by every day they cover. Multi-day stays show up on
-    // each day in their `[scheduledDate..scheduledEndDate]` range — same
-    // SavedLocation instance reused across day groups so edits/drag still
-    // work via id.
-    // An ended trip's leftovers (never done, never skipped) leave their
-    // days for the "Not visited" panel above the list.
-    final unvisited = _tripEnded
+  /// The trip's places, the way the pages show them: each day's in its
+  /// saved order (the map's order) or the order they were added, oldest
+  /// first; "To sort" newest first. Multi-day stays show on every day they
+  /// cover (the same SavedLocation reused, so edits and drags still work by
+  /// id). With [splitUnvisited], an ended trip's leftovers (never done,
+  /// never skipped) leave their days for "Not visited".
+  _TripGroups _groupTrip(List<SavedLocation> locations,
+      {bool splitUnvisited = true}) {
+    final unvisited = splitUnvisited && _tripEnded
         ? unvisitedPlaces([for (final l in locations) l.toLocationModel()])
         : const <LocationModel>[];
     final unvisitedIds = {for (final p in unvisited) p.id};
     final unvisitedRows =
         locations.where((l) => unvisitedIds.contains(l.id)).toList();
 
-    final groupedByDay = <DateTime, List<SavedLocation>>{};
+    final byDay = <DateTime, List<SavedLocation>>{};
     final unscheduled = <SavedLocation>[];
     for (final location in locations) {
       if (unvisitedIds.contains(location.id)) continue;
       final startRaw = location.scheduledDate;
       if (startRaw == null) {
-        // No date = the trip's Unscheduled bucket, rendered as its own
-        // section above the day list.
         unscheduled.add(location);
         continue;
       }
       final start = _dayKey(startRaw);
-      final endRaw = location.scheduledEndDate ?? startRaw;
-      final end = _dayKey(endRaw);
+      final end = _dayKey(location.scheduledEndDate ?? startRaw);
       // Step by calendar day (not Duration(days:1)) so keys stay on local
       // midnight across DST transitions and match _buildAllDates' slots.
       for (var d = start;
           !d.isAfter(end);
           d = DateTime(d.year, d.month, d.day + 1)) {
-        groupedByDay.putIfAbsent(d, () => []).add(location);
+        byDay.putIfAbsent(d, () => []).add(location);
       }
     }
 
-    // "To sort" shows the newest added first: what was just added is the
-    // first card. Each day shows its saved order (flow plan, step 2), the
-    // same one the map uses, or the order its places were added, oldest
-    // first.
     unscheduled.sort(newestAddedFirst);
     final dayPlans =
         ref.watch(dayPlansProvider(widget.trip.id)).valueOrNull ?? const {};
-    for (final entry in groupedByDay.entries) {
+    for (final entry in byDay.entries) {
       final ordered = orderByPlan(entry.value,
           id: (l) => l.id,
           addedAt: (l) => l.createdAt,
@@ -1541,138 +1260,598 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         ..addAll(ordered);
     }
 
-    final allDates = _buildAllDates(locations);
+    return _TripGroups(
+      allDates: _buildAllDates(locations),
+      byDay: byDay,
+      unscheduled: unscheduled,
+      unvisited: unvisited,
+      unvisitedRows: unvisitedRows,
+    );
+  }
 
-    // Ongoing trip = today is one of its days, the first included (flow
-    // plan, "On the trip": the page opens on today; it used to wait for
-    // day 2). Only then does every day except today fold up (the page
-    // opens on "now", with the rest a tap away); on a finished trip EVERY
-    // day is past, and folding them all would hide the whole memory of
-    // the trip.
-    final today = _dayKey(DateTime.now());
-    final tripOngoing = tripUnderWay(allDates, today);
-    // The day the page opens on: the one a reminder talks about, else
-    // today on an ongoing trip.
-    final asked =
-        widget.initialDay == null ? null : _dayKey(widget.initialDay!);
-    final focusDay = asked != null && allDates.contains(asked)
-        ? asked
-        : (tripOngoing ? today : null);
-    if (focusDay != null && _searchQuery.isEmpty) _scheduleAutoScrollToToday();
+  /// Day N of the trip (Day 1 = its first day).
+  int _dayNumber(DateTime day) {
+    final start = _trip.startDate;
+    if (start == null) return 1;
+    return daySpanDays(_dayKey(start), _dayKey(day)) + 1;
+  }
 
-    // If the trip has no date range AND no locations anywhere (days or the
-    // Unscheduled bucket), fall back to the standard empty state below the
-    // trip info card.
-    if (allDates.isEmpty && unscheduled.isEmpty) {
-      return Column(
-        children: [
-          _buildTripInfoSection(),
-          Expanded(child: _buildEmptyState(false)),
-        ],
+  /// A day as the trip page names it: "SUN 14 APR", or "Day 3" while the
+  /// trip has no dates.
+  String _dayName(DateTime day) =>
+      _labeler.tbd ? _labeler(day) : DateFormat('EEE d MMM').format(day);
+
+  EdgeInsets get _bottomGap =>
+      EdgeInsets.only(bottom: 40 + MediaQuery.paddingOf(context).bottom);
+
+  /// The trip page (Lines board App-03): the trip's name, dates and how
+  /// many days are in order; "To sort"; one short row per day with its
+  /// little line of stops; then every day on the map.
+  Widget _buildOverview(_TripGroups g, {required bool hasWriteAccess}) {
+    final p = LinesPalette.of(context);
+    final plans = ref.watch(dayPlansProvider(widget.trip.id)).valueOrNull ??
+        const <String, DayPlan>{};
+    final now = DateTime.now();
+    final progress = tripProgressOf(_trip, _allTripLocations, plans, now);
+    return CustomScrollView(
+      key: _listViewportKey,
+      controller: _listScrollController,
+      slivers: [
+        SliverToBoxAdapter(child: _buildPageHeader()),
+        SliverToBoxAdapter(child: _buildTripTitle(progress, now)),
+        // Endorsement: how many people copied this trip, for the owner
+        // only and only once it's non-zero.
+        SliverToBoxAdapter(child: _buildCopyEndorsement()),
+        SliverToBoxAdapter(
+          child: BuddyNudgeRow(
+            tripId: widget.trip.id,
+            ownerId: widget.trip.userId,
+            onInvite: _openPlanTogether,
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          sliver: SliverList.list(children: [
+            if (g.unvisited.isNotEmpty) ...[
+              NotVisitedRow(
+                count: g.unvisited.length,
+                canEdit: hasWriteAccess,
+                onReview: () => showUnvisitedPlacesSheet(context,
+                    trip: _trip, places: g.unvisited),
+              ),
+              const SizedBox(height: 8),
+            ],
+            ToSortRow(
+              count: g.unscheduled.length,
+              onOpen: _openToSort,
+              onAdd: hasWriteAccess ? _showAddLocationDialog : null,
+            ),
+            const SizedBox(height: 4),
+            for (final day in g.allDates)
+              _buildDayRow(day, g.byDay[day] ?? const <SavedLocation>[], plans,
+                  hasWriteAccess: hasWriteAccess),
+            if (_allTripLocations.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              SizedBox(
+                height: 52,
+                child: OutlinedButton.icon(
+                  key: const ValueKey('all-days-on-map'),
+                  onPressed: _openingMap ? null : _openAllDaysOnMap,
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: p.ink, width: 2),
+                  ),
+                  icon: Icon(Icons.map_outlined, size: 20, color: p.ink),
+                  label: Text('ALL DAYS ON THE MAP',
+                      style: LinesType.button(p.ink, size: 16)),
+                ),
+              ),
+            ],
+          ]),
+        ),
+        SliverPadding(padding: _bottomGap),
+      ],
+    );
+  }
+
+  /// The trip page's top row: back; who plans it and Share; the trip's
+  /// menu. While finding a place, the search field instead.
+  Widget _buildPageHeader() {
+    final p = LinesPalette.of(context);
+    if (_searchOpen) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('trip-search-field'),
+                controller: _searchController,
+                autofocus: true,
+                cursorOpacityAnimates: false,
+                textInputAction: TextInputAction.search,
+                decoration: const InputDecoration(
+                  hintText: 'Find a place on this trip',
+                  prefixIcon: Icon(Icons.search_rounded),
+                  isDense: true,
+                ),
+                onChanged: (v) =>
+                    setState(() => _searchQuery = v.trim().toLowerCase()),
+              ),
+            ),
+            TextButton(
+              key: const ValueKey('trip-search-done'),
+              onPressed: _closeSearch,
+              child: Text('DONE', style: LinesType.button(p.ink, size: 15)),
+            ),
+          ],
+        ),
       );
     }
-
-    return Listener(
-      onPointerDown: (_) => _listTouched = true,
-      child: CustomScrollView(
-        key: _listViewportKey,
-        controller: _listScrollController,
-        slivers: [
-          // Endorsement: how many people copied this trip — social proof for
-          // the OWNER only, and only once it's non-zero (a "0 travelers"
-          // badge would read as the opposite of an endorsement). Guests'
-          // local trips can never be copied, so the count gate covers them.
-          SliverToBoxAdapter(child: _buildCopyEndorsement()),
-          SliverToBoxAdapter(
-            child: _buildTripInfoSection(),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+      child: Row(
+        children: [
+          IconButton(
+            key: const ValueKey('trip-page-back'),
+            onPressed: () => Navigator.pop(context),
+            icon: Icon(Icons.arrow_back_rounded, color: p.ink),
+            tooltip: 'Back',
           ),
-          if (unvisited.isNotEmpty)
-            SliverToBoxAdapter(
-              child: _buildUnvisitedSection(
-                unvisited,
-                rows: unvisitedRows,
-                hasWriteAccess: hasWriteAccess,
-              ),
-            ),
-          // Places that belong to the trip but sit on NO day. Rendered above
-          // the day list so leftovers are impossible to miss; each card can
-          // be dragged onto any day below (or scheduled via its own sheet).
-          if (unscheduled.isNotEmpty)
-            SliverToBoxAdapter(
-              child: _buildUnscheduledSection(
-                unscheduled,
-                hasWriteAccess: hasWriteAccess,
-              ),
-            ),
-          SliverList(
-            delegate: SliverChildBuilderDelegate(
-              (context, index) {
-                if (index == allDates.length) {
-                  return _buildAddDayTile(allDates);
-                }
-                final day = allDates[index];
-                final dateGroup = groupedByDay[day] ?? const <SavedLocation>[];
-                final section = _buildDateSection(
-                  day,
-                  dateGroup,
-                  hasWriteAccess: hasWriteAccess,
-                  tripOngoing: tripOngoing,
-                  openDay: focusDay,
-                );
-                // Keyed so the landing (today, or a reminder's day) can
-                // scroll to it.
-                return day == focusDay
-                    ? KeyedSubtree(key: _todayDayKey, child: section)
-                    : section;
-              },
-              childCount: allDates.length +
-                  ((hasWriteAccess && _searchQuery.isEmpty && !_tripEnded)
-                      ? 1
-                      : 0),
-            ),
+          const Spacer(),
+          _buildShareControl(),
+          IconButton(
+            key: const ValueKey('trip-menu'),
+            onPressed: _openTripMenu,
+            icon: Icon(Icons.more_horiz_rounded, color: p.ink),
+            tooltip: 'Trip options',
           ),
-          // Bottom padding sized to clear the two stacked extended FABs
-          // (~56pt each + 12pt gap + 16pt scaffold margin + SafeArea bottom).
-          // Without this the last expanded photo card disappears behind the
-          // floating buttons.
-          const SliverPadding(padding: EdgeInsets.only(bottom: 200)),
         ],
       ),
     );
   }
 
-  Widget _buildEmptyState(bool isLoading) {
-    return Center(
+  void _closeSearch() {
+    _searchController.clear();
+    setState(() {
+      _searchOpen = false;
+      _searchQuery = '';
+    });
+  }
+
+  /// The trip's name, big; its dates and places; how many days are in
+  /// order; its description.
+  Widget _buildTripTitle(TripProgress progress, DateTime now) {
+    final p = LinesPalette.of(context);
+    final chip = daysInOrderLabel(progress);
+    final description = _trip.description?.trim() ?? '';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (!isLoading)
-            Icon(
-              Icons.location_off_rounded,
-              size: 64,
-              color: Theme.of(context).colorScheme.primary.withOpacity(0.3),
+          Semantics(
+            header: true,
+            child: Text(
+              _trip.name.toUpperCase(),
+              key: const ValueKey('trip-page-name'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: LinesType.title(p.ink, size: 46).copyWith(height: 1.0),
             ),
-          const SizedBox(height: 16),
-          Text(
-            'No locations added yet',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
           ),
           const SizedBox(height: 8),
-          Text(
-            'Start adding locations to this trip',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context)
-                      .textTheme
-                      .bodyMedium
-                      ?.color
-                      ?.withOpacity(0.6),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${tripDatesLabel(_trip, _dayKey(now))} · '
+                  '${progress.places == 0 ? 'no places yet' : '${progress.places} place${progress.places == 1 ? '' : 's'}'}',
+                  key: const ValueKey('trip-page-facts'),
+                  style: LinesType.body(p.quiet, size: 15),
                 ),
+              ),
+              if (chip != null) ...[
+                const SizedBox(width: 8),
+                LinesOutlineChip(chip,
+                    key: const ValueKey('trip-page-in-order')),
+              ],
+            ],
           ),
+          if (description.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(description, style: LinesType.body(p.quiet, size: 14)),
+          ],
         ],
       ),
     );
+  }
+
+  /// One day on the trip page; see [DayRow]. Optimize sits at its end
+  /// while its places are not in order, + while it has none.
+  Widget _buildDayRow(
+    DateTime day,
+    List<SavedLocation> locations,
+    Map<String, DayPlan> plans, {
+    required bool hasWriteAccess,
+  }) {
+    final plan = plans[dayPlanKey(day)];
+    final isPast = _isPastDay(day);
+    final remaining = [
+      for (final l in locations)
+        if (!l.isDone && !l.isSkipped) l,
+    ];
+    final routed = plan != null &&
+        plan.routed &&
+        joinedSinceRouted(plan, [for (final l in remaining) l.id]).isEmpty;
+    final routeLine =
+        routed ? _dayRouteLine(day, locations, plan, isPast: isPast) : null;
+    final toOrder = remaining.where((l) => !l.isAccommodation).length;
+    final DayRowEnd end;
+    if (locations.isEmpty) {
+      end = hasWriteAccess ? DayRowEnd.add : DayRowEnd.open;
+    } else if (hasWriteAccess && !isPast && !routed && toOrder >= 2) {
+      end = DayRowEnd.optimize;
+    } else {
+      end = DayRowEnd.open;
+    }
+    return DayRow(
+      number: _dayNumber(day),
+      color: _dayColor(day),
+      title: _dayName(day),
+      isToday: _labeler.isToday(day),
+      line: dayRowLine(
+        places: locations.length,
+        done: locations.where((l) => l.isDone).length,
+        routed: routed,
+        routeLine: routeLine,
+        isPast: isPast,
+      ),
+      done: [for (final l in locations) l.isDone],
+      routed: routed,
+      end: end,
+      onTap: () => _openDay(day),
+      onOptimize: () => _optimizeDay(day),
+      onAdd: () => _showAddLocationForDate(day),
+    );
+  }
+
+  /// The top row of a day's page and of To sort: back, the trip's name,
+  /// and [action].
+  Widget _buildSubPageHeader({Widget? action}) {
+    final p = LinesPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 8, 16, 4),
+      child: Row(
+        children: [
+          IconButton(
+            key: const ValueKey('trip-page-back'),
+            onPressed: () => Navigator.pop(context),
+            icon: Icon(Icons.arrow_back_rounded, color: p.ink),
+            tooltip: 'Back',
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              _trip.name.toUpperCase(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: LinesType.heading(p.ink, size: 20),
+            ),
+          ),
+          if (action != null) action,
+        ],
+      ),
+    );
+  }
+
+  /// A square outlined button, as the map button on a day's page.
+  Widget _squareButton({
+    required Key key,
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback? onPressed,
+    bool busy = false,
+  }) {
+    final p = LinesPalette.of(context);
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(4),
+      side: BorderSide(color: p.ink, width: 2),
+    );
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        key: key,
+        color: p.surface,
+        shape: shape,
+        child: InkWell(
+          onTap: onPressed,
+          customBorder: shape,
+          child: Semantics(
+            button: true,
+            label: tooltip,
+            excludeSemantics: true,
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: Center(
+                child: busy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(icon, color: p.ink, size: 22),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// A day's own page (Lines App-06 / App-09).
+  Widget _buildDayPage(_TripGroups g, {required bool hasWriteAccess}) {
+    final day = _dayKey(widget.day!);
+    return CustomScrollView(
+      key: _listViewportKey,
+      controller: _listScrollController,
+      slivers: [
+        if (!_selectionMode)
+          SliverToBoxAdapter(
+            child: _buildSubPageHeader(
+              action: _squareButton(
+                key: const ValueKey('day-page-map'),
+                icon: Icons.map_outlined,
+                tooltip: 'See this day on the map',
+                busy: _openingMap,
+                onPressed: _openingMap ? null : () => _openOnMap(day: day),
+              ),
+            ),
+          ),
+        SliverToBoxAdapter(
+          child: _buildDateSection(day, g.byDay[day] ?? const <SavedLocation>[],
+              hasWriteAccess: hasWriteAccess, page: true),
+        ),
+        SliverPadding(padding: _bottomGap),
+      ],
+    );
+  }
+
+  /// The trip's places on no day yet, with the two ways to put them on
+  /// days: Sort into days (spread by where they are) or all on one day.
+  Widget _buildToSortPage(_TripGroups g, {required bool hasWriteAccess}) {
+    final p = LinesPalette.of(context);
+    final rows = g.unscheduled;
+    final n = rows.length;
+    return CustomScrollView(
+      key: _listViewportKey,
+      controller: _listScrollController,
+      slivers: [
+        if (!_selectionMode) SliverToBoxAdapter(child: _buildSubPageHeader()),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          sliver: SliverList.list(children: [
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('TO SORT',
+                      key: const ValueKey('to-sort-title'),
+                      style: LinesType.title(p.ink, size: 30)
+                          .copyWith(height: 1.05)),
+                  const SizedBox(height: 3),
+                  Text(
+                    n == 0
+                        ? 'Nothing waiting'
+                        : '$n place${n == 1 ? '' : 's'} on no day yet',
+                    style: LinesType.body(p.quiet, size: 14),
+                  ),
+                ],
+              ),
+            ),
+            if (hasWriteAccess && n > 0) ...[
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 48,
+                      child: FilledButton.icon(
+                        key: const ValueKey('to-sort-sort-into-days'),
+                        onPressed: _openAutoPlan,
+                        icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                        label: const Text('SORT INTO DAYS'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    height: 48,
+                    child: OutlinedButton(
+                      key: const ValueKey('to-sort-one-day'),
+                      onPressed: () => _scheduleAllUnscheduled(rows),
+                      child: const Text('ALL ON ONE DAY'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Text(
+                  'Sort into days spreads them over the trip by where they '
+                  'are. Open a place to put it on a day yourself.',
+                  style: LinesType.body(p.quiet, size: 13),
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            for (var i = 0; i < n; i++) ...[
+              if (i > 0) const SizedBox(height: 8),
+              _buildLocationCard(rows[i], i, rows,
+                  hasWriteAccess: hasWriteAccess),
+            ],
+            if (hasWriteAccess)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const ValueKey('to-sort-add-place'),
+                  onPressed: _showAddLocationDialog,
+                  icon: Icon(Icons.add_rounded, color: p.ink),
+                  label: Text('ADD A PLACE',
+                      style: LinesType.button(p.ink, size: 15)),
+                ),
+              ),
+          ]),
+        ),
+        SliverPadding(padding: _bottomGap),
+      ],
+    );
+  }
+
+  /// "Find a place": the matches with their full cards, under their days.
+  Widget _buildSearchResults(_TripGroups g, {required bool hasWriteAccess}) {
+    final p = LinesPalette.of(context);
+    final days = [
+      for (final d in g.allDates)
+        if ((g.byDay[d] ?? const <SavedLocation>[]).isNotEmpty) d,
+    ];
+    final nothing =
+        days.isEmpty && g.unscheduled.isEmpty && g.unvisitedRows.isEmpty;
+    Widget loose(String title, List<SavedLocation> rows) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: LinesType.eyebrow(p.quiet)),
+              const SizedBox(height: 8),
+              for (var i = 0; i < rows.length; i++) ...[
+                if (i > 0) const SizedBox(height: 8),
+                _buildLocationCard(rows[i], i, rows,
+                    hasWriteAccess: hasWriteAccess),
+              ],
+            ],
+          ),
+        );
+    return CustomScrollView(
+      key: _listViewportKey,
+      controller: _listScrollController,
+      slivers: [
+        if (!_selectionMode) SliverToBoxAdapter(child: _buildPageHeader()),
+        if (_searchQuery.isEmpty || nothing)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
+              child: Text(
+                _searchQuery.isEmpty
+                    ? "Type a place's name."
+                    : 'No place on this trip matches '
+                        '"${_searchController.text.trim()}".',
+                key: const ValueKey('trip-search-empty'),
+                style: LinesType.body(p.quiet, size: 15),
+              ),
+            ),
+          )
+        else ...[
+          if (g.unscheduled.isNotEmpty)
+            SliverToBoxAdapter(child: loose('TO SORT', g.unscheduled)),
+          if (g.unvisitedRows.isNotEmpty)
+            SliverToBoxAdapter(child: loose('NOT VISITED', g.unvisitedRows)),
+          for (final d in days)
+            SliverToBoxAdapter(
+              child: _buildDateSection(d, g.byDay[d]!,
+                  hasWriteAccess: hasWriteAccess),
+            ),
+        ],
+        SliverPadding(padding: _bottomGap),
+      ],
+    );
+  }
+
+  /// The trip's menu (⋯): finding a place, sorting into days, and the
+  /// trip's settings (dates, arrival and departure, carrying places
+  /// forward, adding or removing a day).
+  Future<void> _openTripMenu() async {
+    final id = widget.trip.id;
+    final isOwner = ref.read(isTripOwnerProvider(id)).valueOrNull ?? false;
+    final canEdit = ref.read(hasWriteAccessProvider(id)).valueOrNull ?? false;
+    final allDates = _buildAllDates(_allTripLocations);
+    final trip = _trip;
+    final dated = trip.startDate != null && trip.endDate != null;
+    final undated = trip.isUndated;
+    final ended = _tripEnded;
+    final carryOn = trip.autoRollUnvisited;
+    final next = allDates.isEmpty
+        ? null
+        : DateTime(
+            allDates.last.year, allDates.last.month, allDates.last.day + 1);
+    final choice = await showLinesActions<String>(
+      context,
+      eyebrow: 'TRIP',
+      title: trip.name,
+      actions: [
+        const LinesAction('find',
+            icon: Icons.search_rounded, label: 'Find a place'),
+        if (canEdit && _allTripLocations.length >= 2)
+          const LinesAction('sort',
+              icon: Icons.auto_awesome_rounded,
+              label: 'Sort into days',
+              subtitle: 'Spread the places over the days by where they are'),
+        if (isOwner && dated && undated)
+          const LinesAction('dates',
+              icon: Icons.event_available_rounded,
+              label: 'Set dates',
+              subtitle: 'Day 1 lands on the day you pick'),
+        if (isOwner && dated && !undated && !ended)
+          const LinesAction('nodates',
+              icon: Icons.event_busy_rounded,
+              label: 'Switch to no dates',
+              subtitle: 'The days stay as Day 1, Day 2 and so on'),
+        if (isOwner && dated && !ended)
+          const LinesAction('times',
+              icon: Icons.schedule_rounded,
+              label: 'Arrival and departure times',
+              subtitle: 'When you land on the first day and leave on the last'),
+        if (isOwner && dated && !undated)
+          LinesAction('carry',
+              icon: Icons.update_rounded,
+              label: carryOn
+                  ? 'Stop carrying places forward'
+                  : 'Carry unvisited places forward',
+              subtitle: carryOn
+                  ? "On: places you didn't visit move to today"
+                  : "Each new day, places you didn't visit move to today"),
+        if (canEdit && !ended && next != null)
+          LinesAction('addday',
+              icon: Icons.add_rounded,
+              label: _labeler.tbd
+                  ? 'Add ${_labeler(next)}'
+                  : 'Add a day (${DateFormat('d MMM').format(next)})'),
+        if (canEdit && !ended && allDates.length > 1)
+          const LinesAction('removeday',
+              icon: Icons.remove_rounded, label: 'Remove the last day'),
+      ],
+    );
+    if (choice == null || !mounted) return;
+    switch (choice) {
+      case 'find':
+        setState(() => _searchOpen = true);
+      case 'sort':
+        await _openAutoPlan();
+      case 'dates':
+        await _setTripDates();
+      case 'nodates':
+        await _clearTripDates();
+      case 'times':
+        _openTripTimes();
+      case 'carry':
+        await _setAutoRoll(!carryOn);
+      case 'addday':
+        await _addTripDayAtEnd(allDates);
+      case 'removeday':
+        await _removeLastTripDay(allDates);
+    }
   }
 
   Widget _buildCopyEndorsement() {
@@ -1793,275 +1972,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     }
   }
 
-  /// The info card, then (signed-in owner, nobody invited yet) the
-  /// travel-buddy nudge — the wizard's buddies step lives here now.
-  Widget _buildTripInfoSection() {
-    return Column(
-      children: [
-        _buildTripInfoCard(),
-        BuddyNudgeRow(
-          tripId: widget.trip.id,
-          ownerId: widget.trip.userId,
-          onInvite: _openPlanTogether,
-        ),
-      ],
-    );
-  }
-
-  Widget _buildTripInfoCard() {
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.2),
-            width: 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.trip_origin_rounded,
-                  size: 18,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    widget.trip.name,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-            if (_trip.startDate != null && _trip.endDate != null) ...[
-              const SizedBox(height: 10),
-              Consumer(builder: (context, ref, _) {
-                final s = dayKey(_trip.startDate!);
-                final e = dayKey(_trip.endDate!);
-                final dayCount = daySpanDays(s, e) + 1;
-                final undated = _trip.isUndated;
-                final dateText = undated
-                    ? 'No dates yet'
-                    : s == e
-                        ? DateFormat('MMM d, y').format(s)
-                        : '${DateFormat('MMM d').format(s)} - ${DateFormat('MMM d, y').format(e)}';
-                final isOwner = ref
-                        .watch(isTripOwnerProvider(widget.trip.id))
-                        .valueOrNull ??
-                    false;
-                return Row(
-                  children: [
-                    Icon(
-                      undated
-                          ? Icons.event_note_rounded
-                          : Icons.calendar_today_rounded,
-                      size: 14,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        '$dateText  ·  $dayCount day${dayCount == 1 ? '' : 's'}',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context).colorScheme.primary,
-                              fontWeight: FontWeight.w600,
-                            ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    // Owner: give an undated trip dates (Day 1 lands on the
-                    // picked day), or take a dated trip's dates off (its
-                    // days stay as Day 1 … N). An ended trip keeps its
-                    // dates.
-                    if (isOwner && undated)
-                      TextButton.icon(
-                        onPressed: _setTripDates,
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          minimumSize: const Size(0, 30),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        icon:
-                            const Icon(Icons.event_available_rounded, size: 16),
-                        label: const Text('Set dates'),
-                      )
-                    else if (isOwner && !_tripEnded)
-                      TextButton.icon(
-                        onPressed: _clearTripDates,
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          minimumSize: const Size(0, 30),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        icon: const Icon(Icons.event_busy_rounded, size: 16),
-                        label: const Text('No Date'),
-                      ),
-                  ],
-                );
-              }),
-              _buildTripTimesRow(),
-            ],
-            // ── Carry unvisited places forward (owner, dated trips only) ──
-            if (_trip.startDate != null &&
-                _trip.endDate != null &&
-                !_trip.isUndated)
-              Consumer(builder: (context, ref, _) {
-                final isOwner = ref
-                        .watch(isTripOwnerProvider(widget.trip.id))
-                        .valueOrNull ??
-                    false;
-                if (!isOwner) return const SizedBox.shrink();
-                final theme = Theme.of(context);
-                final on = _trip.autoRollUnvisited;
-                return Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Icon(Icons.update_rounded,
-                          size: 16, color: theme.colorScheme.primary),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Carry unvisited places forward',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.primary,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            Text(
-                              'Each new day, places you didn\'t visit move '
-                              'to today. A place already planned that day '
-                              'stays where it is.',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Switch.adaptive(
-                        value: on,
-                        onChanged: _busyRollover ? null : _setAutoRoll,
-                      ),
-                    ],
-                  ),
-                );
-              }),
-            if (widget.trip.description != null &&
-                widget.trip.description!.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text(
-                widget.trip.description!,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context)
-                          .textTheme
-                          .bodyMedium
-                          ?.color
-                          ?.withValues(alpha: 0.7),
-                    ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Framed, transparent "add a day" box after the last date: extends the
-  /// trip's range by one day (start pinned to the current first day so
-  /// location-derived ranges become explicit).
-  Widget _buildAddDayTile(List<DateTime> allDates) {
-    final theme = Theme.of(context);
-    final primary = theme.colorScheme.primary;
-    final last = allDates.last;
-    final newDay = DateTime(last.year, last.month, last.day + 1);
-    final canRemove = allDates.length > 1;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-      child: Row(
-        children: [
-          if (canRemove) ...[
-            // Remove the last day (framed, transparent — quiet next to Add).
-            Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(4),
-                onTap: () => _removeLastTripDay(allDates),
-                child: Container(
-                  height: 54,
-                  width: 54,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(
-                        color: theme.colorScheme.onSurfaceVariant
-                            .withValues(alpha: 0.45),
-                        width: 1.4),
-                  ),
-                  child: Icon(Icons.remove_rounded,
-                      size: 22, color: theme.colorScheme.onSurfaceVariant),
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-          ],
-          Expanded(
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(4),
-                onTap: () => _addTripDayAtEnd(allDates),
-                child: Container(
-                  height: 54,
-                  decoration: BoxDecoration(
-                    color: Colors.transparent,
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(
-                        color: primary.withValues(alpha: 0.5), width: 1.4),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.add_rounded, size: 20, color: primary),
-                      const SizedBox(width: 8),
-                      Text(
-                        _labeler.tbd
-                            ? 'Add ${_labeler(newDay)}'
-                            : 'Add a day (${DateFormat('MMM d').format(newDay)})',
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          color: primary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Future<void> _removeLastTripDay(List<DateTime> allDates) async {
     final range = await TripDayService.removeLastDay(
       context,
@@ -2090,272 +2000,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
             _trip.copyWith(startDate: range.start, endDate: range.end);
       });
     }
-  }
-
-  /// An ended trip's leftovers — the places never ticked off — with the one
-  /// thing left to do about them: review (delete, or move to another trip).
-  /// Red identity so it reads as a loose end, not a day.
-  Widget _buildUnvisitedSection(
-    List<LocationModel> unvisited, {
-    required List<SavedLocation> rows,
-    required bool hasWriteAccess,
-  }) {
-    final theme = Theme.of(context);
-    const red = Color(0xFFFF5252);
-    final n = unvisited.length;
-    final them = n == 1 ? 'it' : 'them';
-    return Padding(
-      padding: const EdgeInsets.only(top: 16, left: 16, right: 16),
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: red.withValues(alpha: 0.06),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: red.withValues(alpha: 0.35), width: 1.2),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: red.withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.flag_outlined, size: 15, color: red),
-                  const SizedBox(width: 6),
-                  Text(
-                    'Not visited',
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: red,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '$n',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: red.withValues(alpha: 0.8),
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'This trip has ended with $n place${n == 1 ? '' : 's'} you '
-              'never got to. Delete $them, or move $them to another trip.',
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-            ),
-            const SizedBox(height: 10),
-            // The places themselves — same cards as a day, so each still
-            // opens its sheet and carries its Options.
-            for (var i = 0; i < rows.length; i++) ...[
-              if (i > 0) const SizedBox(height: 8),
-              _buildLocationCard(rows[i], i, rows,
-                  hasWriteAccess: hasWriteAccess),
-            ],
-            const SizedBox(height: 10),
-            Align(
-              alignment: Alignment.centerRight,
-              child: FilledButton.tonalIcon(
-                onPressed: () => showUnvisitedPlacesSheet(context,
-                    trip: _trip, places: unvisited),
-                icon: const Icon(Icons.checklist_rounded, size: 18),
-                label: Text(hasWriteAccess ? 'Review' : 'View'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// The trip's Unscheduled bucket: places that belong to the trip but sit
-  /// on no day. Mirrors [_buildDateSection]'s visual language (chip header,
-  /// drop-target highlight, same cards) with an amber identity so it can't
-  /// be mistaken for a day. The whole section is a [DragTarget]: dropping a
-  /// dated card here clears its date (guarded — accommodations, completed
-  /// places, and multi-day stays keep their days).
-  Widget _buildUnscheduledSection(
-    List<SavedLocation> unscheduled, {
-    required bool hasWriteAccess,
-  }) {
-    final theme = Theme.of(context);
-    const amber = Color(0xFFFFB300);
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 16, left: 16, right: 16),
-      child: DragTarget<SavedLocation>(
-        onWillAcceptWithDetails: (details) {
-          if (!hasWriteAccess) return false;
-          final loc = details.data;
-          // Only dated, movable rows can be un-dated by dropping here.
-          return loc.scheduledDate != null &&
-              !loc.isAccommodation &&
-              !loc.isDone &&
-              !loc.isMultiDay;
-        },
-        onAcceptWithDetails: (details) =>
-            _moveLocationToUnscheduled(details.data),
-        builder: (context, candidate, rejected) {
-          final highlighted = candidate.isNotEmpty;
-          return AnimatedContainer(
-            duration: const Duration(milliseconds: 150),
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: highlighted
-                  ? amber.withValues(alpha: 0.14)
-                  : amber.withValues(alpha: 0.05),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: highlighted ? amber : amber.withValues(alpha: 0.35),
-                width: highlighted ? 2 : 1.2,
-              ),
-              boxShadow: highlighted
-                  ? [
-                      BoxShadow(
-                        color: amber.withValues(alpha: 0.35),
-                        blurRadius: 16,
-                      ),
-                    ]
-                  : null,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: amber.withValues(alpha: 0.18),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.inventory_2_outlined,
-                                size: 15, color: amber),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                'To sort',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelLarge?.copyWith(
-                                  color: amber,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              '${unscheduled.length}',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: amber.withValues(alpha: 0.8),
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // The "I insist" path: put EVERY unscheduled place
-                        // on one chosen day, no planner involved. Same-day
-                        // duplicates of that day's occupants are skipped and
-                        // reported, never silently dropped.
-                        if (hasWriteAccess)
-                          IconButton(
-                            onPressed: () =>
-                                _scheduleAllUnscheduled(unscheduled),
-                            icon: const Icon(Icons.event_available_rounded,
-                                color: amber),
-                            iconSize: 22,
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                                minWidth: 40, minHeight: 32),
-                            tooltip: 'Put all on one day',
-                          ),
-                        // One-tap fix for the whole bucket — Auto-plan
-                        // spreads these onto days (it makes this the map
-                        // trip first; the planner works on that state).
-                        if (hasWriteAccess)
-                          TextButton.icon(
-                            onPressed: _openAutoPlan,
-                            icon: const Icon(Icons.auto_awesome_rounded,
-                                size: 15),
-                            label: const Text('Sort into days'),
-                            style: TextButton.styleFrom(
-                              foregroundColor: amber,
-                              visualDensity: VisualDensity.compact,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 8),
-                            ),
-                          ),
-                        IconButton(
-                          onPressed: () => setState(() =>
-                              _unscheduledCollapsed = !_unscheduledCollapsed),
-                          icon: Icon(
-                            _unscheduledCollapsed
-                                ? Icons.expand_more_rounded
-                                : Icons.expand_less_rounded,
-                            color: amber,
-                          ),
-                          iconSize: 22,
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                          constraints:
-                              const BoxConstraints(minWidth: 40, minHeight: 32),
-                          tooltip: _unscheduledCollapsed ? 'Show' : 'Hide',
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                if (!_unscheduledCollapsed) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    'On no day yet — drag each onto a day below, open a '
-                    'card to schedule it, or use the buttons above to put '
-                    'them all on one day or let Auto-plan spread them.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  ListView.separated(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: unscheduled.length,
-                    separatorBuilder: (context, index) =>
-                        const SizedBox(height: 8),
-                    itemBuilder: (context, index) => _buildLocationCard(
-                      unscheduled[index],
-                      index,
-                      unscheduled,
-                      hasWriteAccess: hasWriteAccess,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          );
-        },
-      ),
-    );
   }
 
   /// Bulk "put all on one day": the user picks a day and every unscheduled
@@ -2440,58 +2084,25 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     }
   }
 
-  /// Clears [location]'s date — it moves to the Unscheduled bucket but
-  /// stays in the trip. Repository-direct like [_moveLocationToDate] so it
-  /// works on any writable trip, active or not; RLS backstops auth.
-  Future<void> _moveLocationToUnscheduled(SavedLocation location) async {
-    if (location.isAccommodation) {
-      AppToast.warning(context, 'Accommodations need a date.');
-      return;
-    }
-    if (location.isDone || location.isMultiDay) {
-      AppToast.info(context, 'Completed places and stays keep their days.');
-      return;
-    }
-    try {
-      await ref.read(locationRepositoryProvider).updateLocation(
-        location.id,
-        {'scheduled_date': null},
-      );
-      if (!mounted) return;
-      AppToast.info(context, '"${location.name}" moved to To sort.');
-    } catch (e) {
-      debugPrint('moveLocationToUnscheduled failed: $e');
-      if (!mounted) return;
-      AppToast.error(context, "Couldn't move \"${location.name}\".");
-    }
-  }
-
+  /// A day with its stops on the day's line. With [page] it is the whole
+  /// of a day's own page (Lines App-06 / App-09): the big title, the note
+  /// before the day is a route, "Add a place", then Optimize. Without, it
+  /// is a day among the search results.
   Widget _buildDateSection(
     DateTime day,
     List<SavedLocation> locations, {
     required bool hasWriteAccess,
-    bool tripOngoing = false,
-    DateTime? openDay,
+    bool page = false,
   }) {
     final labeler = _labeler;
     // Adding is allowed on any day, past ones included — the heading's
     // summary just switches to the past tense.
     final canAddHere = hasWriteAccess;
-
-    // Every day folds from its heading (tap it, or the chevron). On an
-    // ONGOING trip every day but today starts folded, so the page opens on
-    // the day being lived; on any other trip every day starts open. A
-    // search shows everything — a hit inside a folded day would otherwise
-    // look like a miss.
     final isPast = _isPastDay(day);
     final isToday = labeler.isToday(day);
-    final foldable = _searchQuery.isEmpty;
-    final foldedByDefault = tripOngoing && !isToday && day != openDay;
-    final folded = foldable && (_dayFoldOverrides[day] ?? foldedByDefault);
-    void toggleFold() => setState(() => _dayFoldOverrides[day] = !folded);
 
-    // [locations] arrives in the day's saved order (see
-    // _buildLocationsList), the same order the map shows.
+    // [locations] arrives in the day's saved order (see _groupTrip), the
+    // same order the map shows.
     final displayLocations = locations;
     // A routed day numbers its stops the way the map does; a day that is
     // not a route has no numbers.
@@ -2544,18 +2155,25 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildDayHeading(
-                  day,
-                  locations,
-                  dayColor: dayColor,
-                  routeLine: routeLine,
-                  routed: numbers != null,
-                  isPast: isPast,
-                  isToday: isToday,
-                  folded: folded,
-                  onToggleFold: foldable ? toggleFold : null,
-                  canAdd: canAddHere,
-                ),
+                if (page)
+                  _buildDayPageTitle(day, locations,
+                      dayColor: dayColor,
+                      routeLine: routeLine,
+                      routed: numbers != null,
+                      plan: plan,
+                      isPast: isPast,
+                      isToday: isToday)
+                else
+                  _buildDayHeading(
+                    day,
+                    locations,
+                    dayColor: dayColor,
+                    routeLine: routeLine,
+                    routed: numbers != null,
+                    isPast: isPast,
+                    isToday: isToday,
+                    canAdd: canAddHere,
+                  ),
                 // Lines up with the summary under the date (badge + gap).
                 ReorderedByLine(
                   tripId: widget.trip.id,
@@ -2563,12 +2181,35 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                   day: day,
                   plan: plan,
                   canEdit: hasWriteAccess,
-                  padding: const EdgeInsets.only(left: 38),
+                  padding: EdgeInsets.only(left: page ? 52 : 38),
                 ),
                 ..._buildDayTimeLines(day),
-                if (!folded) ...[
+                if (page &&
+                    numbers == null &&
+                    hasWriteAccess &&
+                    !isPast &&
+                    locations
+                            .where((l) =>
+                                !l.isDone && !l.isSkipped && !l.isAccommodation)
+                            .length >=
+                        2) ...[
+                  const SizedBox(height: 14),
+                  NoRouteNote(color: dayColor),
+                ],
+                ...[
                   const SizedBox(height: 12),
-                  if (locations.isEmpty)
+                  if (locations.isEmpty && page)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4, bottom: 4),
+                      child: Text(
+                        isPast
+                            ? 'Nothing was planned on this day.'
+                            : 'No places on this day yet.',
+                        style: LinesType.body(LinesPalette.of(context).quiet,
+                            size: 15),
+                      ),
+                    )
+                  else if (locations.isEmpty)
                     canAddHere
                         ? InkWell(
                             onTap: () => _showAddLocationForDate(day),
@@ -2625,7 +2266,21 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                         ),
                       ),
                     ),
-                  if (locations.isNotEmpty && _searchQuery.isEmpty)
+                  if (page && canAddHere)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        key: const ValueKey('day-page-add-place'),
+                        onPressed: () => _showAddLocationForDate(day),
+                        icon: Icon(Icons.add_rounded,
+                            color: LinesPalette.of(context).ink),
+                        label: Text('ADD A PLACE',
+                            style: LinesType.button(
+                                LinesPalette.of(context).ink,
+                                size: 15)),
+                      ),
+                    ),
+                  if (locations.isNotEmpty && page)
                     ..._optimizeUnderDay(day, displayLocations, plan,
                         hasWriteAccess: hasWriteAccess,
                         isPast: isPast,
@@ -2686,7 +2341,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     return [
       OptimizeDayButton(
         day: day,
-        dayLabel: _labeler(day),
+        dayLabel: 'Day ${_dayNumber(day)}',
         stopCount: remaining.where((l) => !l.isAccommodation).length,
         routed: plan?.routed ?? false,
         joinedSince:
@@ -2792,10 +2447,44 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     return p.day(index < 0 ? 0 : index);
   }
 
+  /// The top of a day's own page: "DAY 3 · TUE 16 APR" and what the day
+  /// holds ("5 places · in the order you added them").
+  Widget _buildDayPageTitle(
+    DateTime day,
+    List<SavedLocation> locations, {
+    required Color dayColor,
+    required String? routeLine,
+    required bool routed,
+    required DayPlan? plan,
+    required bool isPast,
+    required bool isToday,
+  }) {
+    final number = _dayNumber(day);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 2),
+      child: DayPageTitle(
+        number: number,
+        color: dayColor,
+        isToday: isToday,
+        title: dayPageTitle(
+            number, _labeler.tbd ? null : DateFormat('EEE d MMM').format(day)),
+        line: dayPageLine(
+          places: locations.length,
+          done: locations.where((l) => l.isDone).length,
+          routed: routed,
+          routeLine: routeLine,
+          ownOrder: plan != null && plan.stopOrder.isNotEmpty,
+          isPast: isPast,
+        ),
+      ),
+    );
+  }
+
   /// A day's heading (Lines): the day's number on its colour, the date in
   /// capitals, and one line saying what the day holds: "4 stops · 1h 1m
   /// travel · ends 12:01 PM" once it is a route, "5 places · not in order
-  /// yet" before. Tapping the heading folds the day; + adds a place to it.
+  /// yet" before. Tapping the heading opens the day's page; + adds a place
+  /// to it.
   Widget _buildDayHeading(
     DateTime day,
     List<SavedLocation> locations, {
@@ -2804,19 +2493,11 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     required bool routed,
     required bool isPast,
     required bool isToday,
-    required bool folded,
-    required VoidCallback? onToggleFold,
     required bool canAdd,
   }) {
     final p = LinesPalette.of(context);
-    final labeler = _labeler;
-    final number = (() {
-      final start = widget.trip.startDate;
-      if (start == null) return 1;
-      return _dayKey(day).difference(_dayKey(start)).inDays + 1;
-    })();
-    final title =
-        labeler.tbd ? labeler(day) : DateFormat('EEE d MMM').format(day);
+    final number = _dayNumber(day);
+    final title = _dayName(day);
 
     final n = locations.length;
     final done = locations.where((l) => l.isDone).length;
@@ -2841,7 +2522,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       children: [
         Expanded(
           child: InkWell(
-            onTap: onToggleFold,
+            onTap: () => _openDay(day),
             borderRadius: BorderRadius.circular(4),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
@@ -2913,17 +2594,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
             ),
           ),
         ),
-        if (onToggleFold != null)
-          IconButton(
-            onPressed: onToggleFold,
-            icon: Icon(
-              folded ? Icons.expand_more_rounded : Icons.expand_less_rounded,
-              color: p.ink,
-            ),
-            iconSize: 22,
-            visualDensity: VisualDensity.compact,
-            tooltip: folded ? 'Show this day' : 'Fold this day',
-          ),
         if (canAdd)
           IconButton(
             onPressed: () => _showAddLocationForDate(day),
@@ -3369,4 +3039,22 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     }
     unawaited(_openOnMap(day: day));
   }
+}
+
+/// The trip's places, the way the pages show them (see
+/// `_TripDetailsScreenState._groupTrip`).
+class _TripGroups {
+  final List<DateTime> allDates;
+  final Map<DateTime, List<SavedLocation>> byDay;
+  final List<SavedLocation> unscheduled;
+  final List<LocationModel> unvisited;
+  final List<SavedLocation> unvisitedRows;
+
+  const _TripGroups({
+    required this.allDates,
+    required this.byDay,
+    required this.unscheduled,
+    required this.unvisited,
+    required this.unvisitedRows,
+  });
 }

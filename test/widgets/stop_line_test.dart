@@ -172,11 +172,11 @@ void main() {
       final button = tester.widget<ButtonStyleButton>(
           find.byKey(const Key('optimize-day-button')));
       expect(button.style!.backgroundColor!.resolve({}), _red);
-      final label = tester.widget<Text>(find.text('Optimize Day 2'));
+      final label = tester.widget<Text>(find.text('OPTIMIZE DAY 2'));
       expect(label.style!.color, Colors.white);
 
       await pump(tester, _amber);
-      final amberLabel = tester.widget<Text>(find.text('Optimize Day 2'));
+      final amberLabel = tester.widget<Text>(find.text('OPTIMIZE DAY 2'));
       expect(amberLabel.style!.color, LinesPalette.light.onDay(_amber));
     });
 

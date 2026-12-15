@@ -1,0 +1,560 @@
+import 'package:flutter/material.dart';
+
+import '../core/lines.dart';
+
+/// The pieces of the trip page (Lines board App-03) and of a day's own
+/// page (App-06): a day as one short row with its little line of stops,
+/// the "To sort" row, and the title of a day's page.
+
+/// The square with a day's number, on the day's colour.
+class DayNumberSquare extends StatelessWidget {
+  final int number;
+  final Color color;
+  final double size;
+
+  const DayNumberSquare({
+    super.key,
+    required this.number,
+    required this.color,
+    this.size = 26,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: Text(
+        '$number',
+        style: LinesType.button(p.onDay(color), size: size * 0.6)
+            .copyWith(height: 1),
+      ),
+    );
+  }
+}
+
+/// A small outlined label, as "2 OF 4 DAYS IN ORDER" beside the dates.
+class LinesOutlineChip extends StatelessWidget {
+  final String label;
+
+  const LinesOutlineChip(this.label, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        border: Border.all(color: p.ink, width: 1.5),
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: Text(label, style: LinesType.eyebrow(p.ink, size: 12)),
+    );
+  }
+}
+
+/// A day's stops as circles on a straight line, under its row: solid in
+/// the day's colour once the day is a route, dashed and pale before, a
+/// grey rule when the day has nothing yet. Done stops are filled.
+class DayStopsLine extends StatelessWidget {
+  final Color color;
+
+  /// One entry per place on the day, in its order: true when done.
+  final List<bool> done;
+  final bool routed;
+
+  const DayStopsLine({
+    super.key,
+    required this.color,
+    required this.done,
+    required this.routed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return SizedBox(
+      height: 16,
+      width: double.infinity,
+      child: CustomPaint(
+        painter: _DayStopsPainter(
+          color: done.isEmpty
+              ? p.rule
+              : (routed ? color : color.withValues(alpha: 0.42)),
+          fill: p.surface,
+          done: done,
+          dashed: done.isNotEmpty && !routed,
+        ),
+      ),
+    );
+  }
+}
+
+class _DayStopsPainter extends CustomPainter {
+  final Color color;
+  final Color fill;
+  final List<bool> done;
+  final bool dashed;
+
+  _DayStopsPainter({
+    required this.color,
+    required this.fill,
+    required this.done,
+    required this.dashed,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final y = size.height / 2;
+    final n = done.length;
+    // Many stops on a narrow phone: smaller circles, never touching.
+    final r = n > 12 ? 4.5 : 6.5;
+    final line = Paint()
+      ..color = color
+      ..strokeWidth = 3
+      ..style = PaintingStyle.stroke;
+    final from = n == 0 ? 0.0 : r;
+    final to = size.width - (n == 0 ? 0 : r);
+    if (dashed) {
+      const dash = 7.0, gap = 5.0;
+      for (var x = from; x < to; x += dash + gap) {
+        canvas.drawLine(
+            Offset(x, y), Offset((x + dash).clamp(from, to), y), line);
+      }
+    } else {
+      canvas.drawLine(Offset(from, y), Offset(to, y), line);
+    }
+    if (n == 0) return;
+    final ring = Paint()
+      ..color = color
+      ..strokeWidth = 2.5
+      ..style = PaintingStyle.stroke;
+    final inside = Paint()..color = fill;
+    final filled = Paint()..color = color;
+    for (var i = 0; i < n; i++) {
+      final x = n == 1 ? from : from + (to - from) * i / (n - 1);
+      final c = Offset(x, y);
+      canvas.drawCircle(c, r, done[i] ? filled : inside);
+      canvas.drawCircle(c, r, ring);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DayStopsPainter old) =>
+      old.color != color ||
+      old.fill != fill ||
+      old.dashed != dashed ||
+      old.done.length != done.length ||
+      !Iterable.generate(done.length).every((i) => old.done[i] == done[i]);
+}
+
+/// What sits at the end of a day's row.
+enum DayRowEnd {
+  /// The day's page.
+  open,
+
+  /// Optimize, in the day's colour: the day has places not in order.
+  optimize,
+
+  /// Add a place: the day has none yet.
+  add,
+}
+
+/// One day on the trip page: its number on its colour, the date, one line
+/// saying what it holds, and its stops as a little line. Tapping it opens
+/// the day's page.
+class DayRow extends StatelessWidget {
+  final int number;
+  final Color color;
+  final String title;
+  final bool isToday;
+  final String line;
+  final List<bool> done;
+  final bool routed;
+  final DayRowEnd end;
+  final VoidCallback onTap;
+  final VoidCallback? onOptimize;
+  final VoidCallback? onAdd;
+
+  const DayRow({
+    super.key,
+    required this.number,
+    required this.color,
+    required this.title,
+    required this.isToday,
+    required this.line,
+    required this.done,
+    required this.routed,
+    required this.end,
+    required this.onTap,
+    this.onOptimize,
+    this.onAdd,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    final Widget trailing = switch (end) {
+      DayRowEnd.optimize when onOptimize != null => Material(
+          key: ValueKey('day-row-optimize-$number'),
+          color: color,
+          borderRadius: BorderRadius.circular(3),
+          child: InkWell(
+            onTap: onOptimize,
+            borderRadius: BorderRadius.circular(3),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              child: Text('OPTIMIZE',
+                  style: LinesType.button(p.onDay(color), size: 14)
+                      .copyWith(height: 1.1)),
+            ),
+          ),
+        ),
+      DayRowEnd.add when onAdd != null => IconButton(
+          key: ValueKey('day-row-add-$number'),
+          onPressed: onAdd,
+          icon: Icon(Icons.add_rounded, color: p.ink),
+          iconSize: 26,
+          visualDensity: VisualDensity.compact,
+          tooltip: 'Add a place on this day',
+        ),
+      _ => Padding(
+          padding: const EdgeInsets.all(8),
+          child: Icon(Icons.arrow_forward_rounded, color: p.ink, size: 24),
+        ),
+    };
+    return InkWell(
+      key: ValueKey('day-row-$number'),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(0, 16, 0, 16),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: p.rule, width: 1)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: DayNumberSquare(number: number, color: color),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              title.toUpperCase(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: LinesType.heading(p.ink, size: 22)
+                                  .copyWith(height: 1.1),
+                            ),
+                          ),
+                          if (isToday) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: p.ink,
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                              child: Text('TODAY',
+                                  style:
+                                      LinesType.eyebrow(p.surface, size: 11)),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        line,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: LinesType.body(p.quiet, size: 13),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                trailing,
+              ],
+            ),
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.only(left: 38, right: 4),
+              child: DayStopsLine(color: color, done: done, routed: routed),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A pale band on the trip page: a heading, one quiet line, an optional
+/// button on the right. The whole band can open something.
+class _PaleBand extends StatelessWidget {
+  final String heading;
+  final Color headingColor;
+  final String line;
+  final Widget? button;
+  final VoidCallback? onTap;
+
+  const _PaleBand({
+    super.key,
+    required this.heading,
+    required this.headingColor,
+    required this.line,
+    this.button,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return Material(
+      color: p.pale,
+      borderRadius: BorderRadius.circular(4),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(4),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(heading,
+                        style: LinesType.heading(headingColor, size: 20)
+                            .copyWith(height: 1.1)),
+                    const SizedBox(height: 2),
+                    Text(line, style: LinesType.body(p.quiet, size: 13)),
+                  ],
+                ),
+              ),
+              if (onTap != null && button == null)
+                Icon(Icons.arrow_forward_rounded, color: p.ink, size: 24),
+              if (button != null) ...[
+                const SizedBox(width: 8),
+                button!,
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "To sort": the trip's places that are on no day yet, with Add a place.
+/// With places waiting, the band opens them.
+class ToSortRow extends StatelessWidget {
+  final int count;
+  final VoidCallback? onOpen;
+  final VoidCallback? onAdd;
+
+  const ToSortRow({super.key, required this.count, this.onOpen, this.onAdd});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return _PaleBand(
+      key: const ValueKey('to-sort-row'),
+      heading: 'TO SORT',
+      headingColor: p.ink,
+      line: count == 0
+          ? 'Nothing waiting'
+          : '$count waiting to go on a day${onOpen == null ? '' : ' ›'}',
+      onTap: count == 0 ? null : onOpen,
+      button: onAdd == null
+          ? null
+          : OutlinedButton.icon(
+              key: const ValueKey('to-sort-add'),
+              onPressed: onAdd,
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                side: BorderSide(color: p.ink, width: 2),
+              ),
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label:
+                  Text('ADD A PLACE', style: LinesType.button(p.ink, size: 14)),
+            ),
+    );
+  }
+}
+
+/// An ended trip's places nobody got to, with Review.
+class NotVisitedRow extends StatelessWidget {
+  final int count;
+  final bool canEdit;
+  final VoidCallback onReview;
+
+  const NotVisitedRow({
+    super.key,
+    required this.count,
+    required this.canEdit,
+    required this.onReview,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return _PaleBand(
+      key: const ValueKey('not-visited-row'),
+      heading: 'NOT VISITED',
+      headingColor: p.error,
+      line: '$count place${count == 1 ? '' : 's'} you never got to',
+      button: OutlinedButton(
+        key: const ValueKey('not-visited-review'),
+        onPressed: onReview,
+        style: OutlinedButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          side: BorderSide(color: p.ink, width: 2),
+        ),
+        child: Text(canEdit ? 'REVIEW' : 'VIEW',
+            style: LinesType.button(p.ink, size: 14)),
+      ),
+    );
+  }
+}
+
+/// The top of a day's own page: its number, "DAY 3 · TUE 16 APR" and what
+/// it holds.
+class DayPageTitle extends StatelessWidget {
+  final int number;
+  final Color color;
+  final String title;
+  final String line;
+  final bool isToday;
+
+  const DayPageTitle({
+    super.key,
+    required this.number,
+    required this.color,
+    required this.title,
+    required this.line,
+    this.isToday = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: DayNumberSquare(number: number, color: color, size: 40),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (isToday)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: Text('TODAY', style: LinesType.eyebrow(p.quiet)),
+                ),
+              Text(
+                title,
+                key: const ValueKey('day-page-title'),
+                style: LinesType.title(p.ink, size: 30).copyWith(height: 1.05),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                line,
+                key: const ValueKey('day-page-line'),
+                style: LinesType.body(p.quiet, size: 14),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Before a day is a route (App-06): a dashed note in the day's pale
+/// colour saying what Optimize will do.
+class NoRouteNote extends StatelessWidget {
+  final Color color;
+
+  const NoRouteNote({super.key, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    final pale = color.withValues(alpha: 0.5);
+    return CustomPaint(
+      key: const ValueKey('no-route-note'),
+      painter: _DashedBoxPainter(pale),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        child: Row(
+          children: [
+            Icon(Icons.more_horiz_rounded, color: color, size: 26),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'No route yet. Optimize puts these in the best order and '
+                'adds travel times.',
+                style: LinesType.body(p.ink, size: 13),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DashedBoxPainter extends CustomPainter {
+  final Color color;
+
+  _DashedBoxPainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke;
+    const dash = 6.0, gap = 4.0;
+    void dashed(Offset a, Offset b) {
+      final length = (b - a).distance;
+      final dir = (b - a) / length;
+      for (var d = 0.0; d < length; d += dash + gap) {
+        final end = d + dash > length ? length : d + dash;
+        canvas.drawLine(a + dir * d, a + dir * end, paint);
+      }
+    }
+
+    final r = Offset.zero & size;
+    dashed(r.topLeft, r.topRight);
+    dashed(r.topRight, r.bottomRight);
+    dashed(r.bottomRight, r.bottomLeft);
+    dashed(r.bottomLeft, r.topLeft);
+  }
+
+  @override
+  bool shouldRepaint(_DashedBoxPainter old) => old.color != color;
+}

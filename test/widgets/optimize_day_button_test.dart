@@ -39,9 +39,9 @@ void main() {
       (tester) async {
     final taps = await _pump(tester, stops: 3, routed: false);
     expect(find.byKey(const Key('optimize-day-button')), findsOneWidget);
-    expect(find.text('Optimize Day 2'), findsOneWidget);
+    expect(find.text('OPTIMIZE DAY 2'), findsOneWidget);
     expect(find.byKey(const Key('reoptimize-chip')), findsNothing);
-    await tester.tap(find.text('Optimize Day 2'));
+    await tester.tap(find.text('OPTIMIZE DAY 2'));
     expect(taps(), 1);
   });
 

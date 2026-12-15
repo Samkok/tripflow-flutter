@@ -5,6 +5,7 @@ import 'package:voyza/main.dart' show SharedPrefsCache;
 
 import '../providers/auth_provider.dart';
 import '../providers/trip_collaborator_provider.dart';
+import '../core/lines.dart';
 
 /// "Planning with someone? Invite a travel buddy" — the trip page's quiet
 /// replacement for the creation wizard's buddies step. Shown to the
@@ -59,39 +60,33 @@ class _BuddyNudgeRowState extends ConsumerState<BuddyNudgeRow> {
       return const SizedBox.shrink();
     }
 
-    final theme = Theme.of(context);
-    final muted = theme.colorScheme.onSurfaceVariant;
+    final p = LinesPalette.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Material(
-        color: Colors.transparent,
+        color: p.pale,
+        borderRadius: BorderRadius.circular(4),
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(4),
           onTap: widget.onInvite,
-          child: Container(
+          child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border:
-                  Border.all(color: theme.dividerColor.withValues(alpha: 0.5)),
-            ),
             child: Row(
               children: [
-                Icon(Icons.group_add_outlined,
-                    size: 20, color: theme.colorScheme.primary),
+                Icon(Icons.group_add_outlined, size: 20, color: p.ink),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     'Planning with someone? Invite a travel buddy',
-                    style: theme.textTheme.bodyMedium
-                        ?.copyWith(fontWeight: FontWeight.w600),
+                    style: LinesType.body(p.ink,
+                        size: 15, weight: FontWeight.w600),
                   ),
                 ),
                 IconButton(
                   tooltip: 'Dismiss',
                   visualDensity: VisualDensity.compact,
                   onPressed: _dismiss,
-                  icon: Icon(Icons.close_rounded, size: 18, color: muted),
+                  icon: Icon(Icons.close_rounded, size: 18, color: p.quiet),
                 ),
               ],
             ),

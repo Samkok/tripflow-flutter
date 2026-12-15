@@ -6,7 +6,7 @@ import '../providers/map_ui_state_provider.dart';
 import '../providers/trip_provider.dart';
 import '../utils/trip_dates.dart';
 
-/// "Optimize Day 3" under a day's stops, on the trip page and the map
+/// "OPTIMIZE DAY 3" under a day's stops, on the trip page and the map
 /// sheet alike (flow plan, step 3). A day that is not a route yet gets the
 /// full-width button. A routed day gets a quiet "Re-optimize" chip
 /// instead: grey while the route still covers every place, tinted with a
@@ -83,7 +83,7 @@ class OptimizeDayButton extends ConsumerWidget {
     if (routed) {
       return _reoptimizeChip(theme, p, mine: mine, onTap: onTap);
     }
-    final label = mine ? 'Optimizing…' : 'Optimize $dayLabel';
+    final label = (mine ? 'Optimizing…' : 'Optimize $dayLabel').toUpperCase();
     final icon = mine
         ? SizedBox(
             width: 18,
