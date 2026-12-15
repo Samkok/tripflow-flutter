@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:voyza/providers/onboarding_provider.dart';
 import 'package:voyza/screens/terms_screen.dart';
 import 'package:voyza/services/review_prompt_service.dart';
+import 'package:voyza/widgets/appearance_picker.dart';
 import 'package:voyza/widgets/app_toast.dart';
 import 'package:voyza/widgets/rotating_globe_background.dart';
 
@@ -119,6 +120,8 @@ class SettingsScreen extends ConsumerWidget {
 
                 // Preferences Section
                 _buildSectionHeader(context, 'Preferences'),
+                const _AppearanceTile(),
+                const SizedBox(height: 12),
                 const _NotificationTile(),
                 const SizedBox(height: 12),
                 const _CelebrationsTile(),
@@ -1287,6 +1290,25 @@ class _PassportSection extends ConsumerWidget {
 }
 
 /// Celebrations on or off (the stamp on a stop, the trip-ready moment).
+/// Appearance: Automatic / Light / Dark (step 9a).
+class _AppearanceTile extends StatelessWidget {
+  const _AppearanceTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardColor,
+        border: Border.all(color: p.rule),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: const AppearancePicker(),
+    );
+  }
+}
+
 class _CelebrationsTile extends StatefulWidget {
   const _CelebrationsTile();
 
