@@ -159,6 +159,30 @@ class DayPlanRepository {
     await _persistLocal(tripId);
   }
 
+  /// Moving a trip's days on the phone (the trip card's Reschedule, Edit →
+  /// Move): every saved order moves by [days], on the phone and, signed in,
+  /// on the server (old rows out, moved rows in). If the server write fails
+  /// halfway, the phone keeps the moved orders and the next refresh sends
+  /// them up.
+  Future<void> moveDays(String tripId, int days) async {
+    if (days == 0) return;
+    await shiftDays(tripId, days);
+    if (!_useRemote) return;
+    final moved = (_plans[tripId] ?? const <String, DayPlan>{}).values;
+    try {
+      await _client()!.from(_table).delete().eq('trip_id', tripId);
+      if (moved.isNotEmpty) {
+        await _client()!.from(_table).upsert(
+          [for (final p in moved) p.toRow()],
+          onConflict: 'trip_id,day',
+        );
+      }
+    } catch (e) {
+      _noteRemoteError(e);
+      debugPrint('DayPlanRepository.moveDays: kept on the phone only ($e)');
+    }
+  }
+
   // ── Phone copy ────────────────────────────────────────────────────────
 
   Future<void> _ensureLoaded(String tripId) {

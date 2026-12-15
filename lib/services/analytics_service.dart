@@ -340,6 +340,22 @@ class AnalyticsService {
           {required int done, required int total, required String source}) =>
       _fire('stamp_shown', {'done': done, 'total': total, 'source': source});
 
+  /// The morning reminders were offered after a route (flow plan 4.3,
+  /// "Account, prompts and paywall", point 4).
+  void remindersOffered() => _fire('reminders_offered');
+
+  /// An answer about a trip's morning reminders. [answer] = on, not_now,
+  /// blocked (the phone has VoyZa's notifications off) or off; [source] =
+  /// offer (after a route) or menu (the trip card's Options).
+  void remindersAnswered({required String answer, required String source}) =>
+      _fire('reminders_answered', {'answer': answer, 'source': source});
+
+  /// A notification was tapped and opened what it talks about. [type] =
+  /// trip_reminder (the morning reminders) or the server push's type
+  /// (trip_nudge, collaborator_added, location_added, trip_rollover).
+  void notificationOpened(String type) =>
+      _fire('notification_opened', {'type': type});
+
   /// The travel mode of one leg was changed. [mode] = walk, transit, drive,
   /// bike or moto.
   void legModeChanged(String mode) => _fire('leg_mode_changed', {'mode': mode});

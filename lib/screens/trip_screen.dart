@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voyza/models/trip.dart';
 import 'package:voyza/models/saved_location.dart';
 import 'package:voyza/providers/user_trip_provider.dart';
+import 'package:voyza/services/trip_reminders.dart';
+import 'package:voyza/widgets/reminders_sheet.dart';
 import 'package:voyza/providers/auth_provider.dart';
 import 'package:voyza/providers/location_provider.dart';
 import 'package:voyza/providers/trip_collaborator_provider.dart';
@@ -18,6 +20,7 @@ import 'package:voyza/screens/trip_details_screen.dart';
 import 'package:voyza/services/analytics_service.dart';
 import 'package:voyza/services/subscription_limit_service.dart';
 import 'package:voyza/services/time_saved_ledger_service.dart';
+import 'package:voyza/providers/day_plan_provider.dart';
 import 'package:voyza/services/trip_dates_service.dart';
 import 'package:voyza/widgets/celebration_dialogs.dart';
 import 'package:voyza/utils/countries.dart';
@@ -1256,6 +1259,19 @@ class _TripScreenState extends ConsumerState<TripScreen> {
     );
   }
 
+  bool _remindersOn(Trip trip) =>
+      ref.read(tripRemindersProvider).contains(trip.id);
+
+  /// The trip card's "Remind me each morning" / "Turn off morning
+  /// reminders".
+  Future<void> _toggleTripReminders(Trip trip) async {
+    if (_remindersOn(trip)) {
+      await turnOffTripReminders(context, ref, trip);
+    } else {
+      await turnOnTripReminders(context, ref, trip, source: 'menu');
+    }
+  }
+
   Widget _buildTripCard(BuildContext context, Trip trip) {
     // Narrow per-trip stats instead of the raw locations list: the raw
     // watch meant EVERY locations emission rebuilt EVERY card. select() on
@@ -1880,6 +1896,29 @@ class _TripScreenState extends ConsumerState<TripScreen> {
                                   ],
                                 ),
                               ),
+                              // Morning reminders (flow plan 4.3, point 4):
+                              // on and off per trip, on this phone.
+                              if (_remindersOn(trip) ||
+                                  tripRemindersWorthOffering(
+                                      trip, DateTime.now()))
+                                PopupMenuItem<String>(
+                                  value: 'reminders',
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                          _remindersOn(trip)
+                                              ? Icons.notifications_off_outlined
+                                              : Icons
+                                                  .notifications_active_outlined,
+                                          size: 18,
+                                          color: primary),
+                                      const SizedBox(width: 12),
+                                      Text(_remindersOn(trip)
+                                          ? 'Turn off morning reminders'
+                                          : 'Remind me each morning'),
+                                    ],
+                                  ),
+                                ),
                             ],
                             PopupMenuItem<String>(
                               value: 'duplicate',
@@ -1915,6 +1954,8 @@ class _TripScreenState extends ConsumerState<TripScreen> {
                               _setTripDatesFromCard(trip);
                             } else if (value == 'nodate') {
                               _clearTripDatesFromCard(trip);
+                            } else if (value == 'reminders') {
+                              _toggleTripReminders(trip);
                             } else if (value == 'duplicate') {
                               _duplicateTripFromCard(trip);
                             } else if (value == 'delete') {
@@ -2530,6 +2571,12 @@ class _TripScreenState extends ConsumerState<TripScreen> {
             startDate: startKey,
             endDate: newEnd,
           );
+      // Each day's saved order moves with its day.
+      await ref
+          .read(dayPlanRepositoryProvider)
+          .moveDays(trip.id, daySpanDays(days.first, startKey));
+      TripDatesService.followOnMap(
+          ref, trip.id, days.first, days.last, startKey);
       ref.invalidate(userTripsProvider);
       if (mounted) {
         final fmt = DateFormat('MMM d');
@@ -2765,6 +2812,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
       int moved,
       int merged,
     })? pendingShift;
+    DateTime? shiftFrom;
     if (!datesUnchanged &&
         !clearDates &&
         (newStartDate != null || newEndDate != null)) {
@@ -2798,6 +2846,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
                 tripLocations
                     .map((l) => l.scheduledDate!)
                     .reduce((a, b) => a.isBefore(b) ? a : b);
+            shiftFrom = anchor;
             pendingShift = _planTripShift(
               tripLocations,
               oldStart: anchor,
@@ -2871,6 +2920,16 @@ class _TripScreenState extends ConsumerState<TripScreen> {
         startDate: clearDates ? null : newStartDate,
         endDate: clearDates ? null : newEndDate,
       );
+      // The places moved with the dates: so do each day's saved order and
+      // the map's day.
+      final from = shiftFrom;
+      if (pendingShift != null && from != null && newStartDate != null) {
+        await ref
+            .read(dayPlanRepositoryProvider)
+            .moveDays(trip.id, daySpanDays(from, newStartDate));
+        TripDatesService.followOnMap(
+            ref, trip.id, from, trip.endDate ?? from, newStartDate);
+      }
       // "Clear dates" = switch the trip to No Date: the plan keeps its
       // days as Day 1 … N (never a trip with a hole where its dates were).
       if (clearDates && !trip.isUndated) {

@@ -325,7 +325,7 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
   /// [locationId] is set and the details screen auto-opens that location's
   /// detail sheet once its data is in.
   Future<void> _openTripFromNotification(
-      String tripId, String? locationId) async {
+      String tripId, String? locationId, DateTime? day) async {
     try {
       final trip = await TripRepository().getTripById(tripId);
       if (trip == null) {
@@ -337,6 +337,7 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
           builder: (_) => TripDetailsScreen(
             trip: trip,
             initialLocationId: locationId,
+            initialDay: day,
           ),
         ),
       );

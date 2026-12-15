@@ -52,4 +52,21 @@ void main() {
     expect((await fresh.get('t1', DateTime(2027, 6, 11)))?.stopOrder, ['b']);
     expect(await fresh.get('t1', DateTime(2100, 1, 1)), isNull);
   });
+
+  test('rescheduling a day later: each order stays with its own day', () async {
+    final repo = _guestRepo();
+    for (final (d, id) in [(16, 'a'), (17, 'b'), (18, 'c')]) {
+      await repo.save(
+          DayPlan(tripId: 't1', day: DateTime(2026, 12, d), stopOrder: [id]));
+    }
+
+    // 16-18 Dec becomes 17-19 Dec: the days overlap.
+    await repo.moveDays('t1', 1);
+
+    final fresh = _guestRepo();
+    expect((await fresh.get('t1', DateTime(2026, 12, 17)))?.stopOrder, ['a']);
+    expect((await fresh.get('t1', DateTime(2026, 12, 18)))?.stopOrder, ['b']);
+    expect((await fresh.get('t1', DateTime(2026, 12, 19)))?.stopOrder, ['c']);
+    expect(await fresh.get('t1', DateTime(2026, 12, 16)), isNull);
+  });
 }

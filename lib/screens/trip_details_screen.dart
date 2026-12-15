@@ -81,10 +81,16 @@ class TripDetailsScreen extends ConsumerStatefulWidget {
   /// location's detail sheet as soon as its data has loaded.
   final String? initialLocationId;
 
+  /// When set (a morning reminder or a trip-day nudge was tapped), the page
+  /// opens on that day: unfolded, scrolled to, like today on an ongoing
+  /// trip.
+  final DateTime? initialDay;
+
   const TripDetailsScreen({
     super.key,
     required this.trip,
     this.initialLocationId,
+    this.initialDay,
   });
 
   @override
@@ -1355,6 +1361,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         duration: const Duration(milliseconds: 350),
         curve: Curves.easeOutCubic,
       );
+      _settleOnDay(pass: 0);
       return;
     }
     final pos = _listScrollController.position;
@@ -1364,6 +1371,39 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     WidgetsBinding.instance
         .addPostFrameCallback((_) => _autoScrollToToday(attempt: attempt + 1));
   }
+
+  /// The days above can still be growing when the scroll lands (photos,
+  /// leg rows, a day's plan arriving), which pushes the day back down: it
+  /// opened with 18 Dec at the bottom of the screen. Look again after the
+  /// scroll and line it up once more, a few times at most, unless the
+  /// person has scrolled by then.
+  void _settleOnDay({required int pass}) {
+    if (pass >= 3) return;
+    Future<void>.delayed(const Duration(milliseconds: 450), () {
+      if (!mounted || _listTouched || !_listScrollController.hasClients) {
+        return;
+      }
+      final pos = _listScrollController.position;
+      final box = _todayDayKey.currentContext?.findRenderObject() as RenderBox?;
+      final viewport =
+          _listViewportKey.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || viewport == null || !box.attached) return;
+      final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+      final atEnd = pos.pixels >= pos.maxScrollExtent - 1;
+      if (top <= pos.viewportDimension * 0.2 || atEnd) return;
+      Scrollable.ensureVisible(
+        _todayDayKey.currentContext!,
+        alignment: 0.02,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOutCubic,
+      );
+      _settleOnDay(pass: pass + 1);
+    });
+  }
+
+  /// Set at the first touch on the day list: from then on the list stays
+  /// where the person puts it.
+  bool _listTouched = false;
 
   /// Builds the full, gap-free list of dates to display: the contiguous span
   /// from the earliest to the latest date the trip touches — the trip's
@@ -1453,7 +1493,14 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     // the trip.
     final today = _dayKey(DateTime.now());
     final tripOngoing = tripUnderWay(allDates, today);
-    if (tripOngoing && _searchQuery.isEmpty) _scheduleAutoScrollToToday();
+    // The day the page opens on: the one a reminder talks about, else
+    // today on an ongoing trip.
+    final asked =
+        widget.initialDay == null ? null : _dayKey(widget.initialDay!);
+    final focusDay = asked != null && allDates.contains(asked)
+        ? asked
+        : (tripOngoing ? today : null);
+    if (focusDay != null && _searchQuery.isEmpty) _scheduleAutoScrollToToday();
 
     // If the trip has no date range AND no locations anywhere (days or the
     // Unscheduled bucket), fall back to the standard empty state below the
@@ -1467,67 +1514,72 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       );
     }
 
-    return CustomScrollView(
-      key: _listViewportKey,
-      controller: _listScrollController,
-      slivers: [
-        // Endorsement: how many people copied this trip — social proof for
-        // the OWNER only, and only once it's non-zero (a "0 travelers"
-        // badge would read as the opposite of an endorsement). Guests'
-        // local trips can never be copied, so the count gate covers them.
-        SliverToBoxAdapter(child: _buildCopyEndorsement()),
-        SliverToBoxAdapter(
-          child: _buildTripInfoSection(),
-        ),
-        if (unvisited.isNotEmpty)
+    return Listener(
+      onPointerDown: (_) => _listTouched = true,
+      child: CustomScrollView(
+        key: _listViewportKey,
+        controller: _listScrollController,
+        slivers: [
+          // Endorsement: how many people copied this trip — social proof for
+          // the OWNER only, and only once it's non-zero (a "0 travelers"
+          // badge would read as the opposite of an endorsement). Guests'
+          // local trips can never be copied, so the count gate covers them.
+          SliverToBoxAdapter(child: _buildCopyEndorsement()),
           SliverToBoxAdapter(
-            child: _buildUnvisitedSection(
-              unvisited,
-              rows: unvisitedRows,
-              hasWriteAccess: hasWriteAccess,
-            ),
+            child: _buildTripInfoSection(),
           ),
-        // Places that belong to the trip but sit on NO day. Rendered above
-        // the day list so leftovers are impossible to miss; each card can
-        // be dragged onto any day below (or scheduled via its own sheet).
-        if (unscheduled.isNotEmpty)
-          SliverToBoxAdapter(
-            child: _buildUnscheduledSection(
-              unscheduled,
-              hasWriteAccess: hasWriteAccess,
-            ),
-          ),
-        SliverList(
-          delegate: SliverChildBuilderDelegate(
-            (context, index) {
-              if (index == allDates.length) {
-                return _buildAddDayTile(allDates);
-              }
-              final day = allDates[index];
-              final dateGroup = groupedByDay[day] ?? const <SavedLocation>[];
-              final section = _buildDateSection(
-                day,
-                dateGroup,
+          if (unvisited.isNotEmpty)
+            SliverToBoxAdapter(
+              child: _buildUnvisitedSection(
+                unvisited,
+                rows: unvisitedRows,
                 hasWriteAccess: hasWriteAccess,
-                tripOngoing: tripOngoing,
-              );
-              // Keyed so the ongoing-trip landing can scroll to it.
-              return day == today
-                  ? KeyedSubtree(key: _todayDayKey, child: section)
-                  : section;
-            },
-            childCount: allDates.length +
-                ((hasWriteAccess && _searchQuery.isEmpty && !_tripEnded)
-                    ? 1
-                    : 0),
+              ),
+            ),
+          // Places that belong to the trip but sit on NO day. Rendered above
+          // the day list so leftovers are impossible to miss; each card can
+          // be dragged onto any day below (or scheduled via its own sheet).
+          if (unscheduled.isNotEmpty)
+            SliverToBoxAdapter(
+              child: _buildUnscheduledSection(
+                unscheduled,
+                hasWriteAccess: hasWriteAccess,
+              ),
+            ),
+          SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (context, index) {
+                if (index == allDates.length) {
+                  return _buildAddDayTile(allDates);
+                }
+                final day = allDates[index];
+                final dateGroup = groupedByDay[day] ?? const <SavedLocation>[];
+                final section = _buildDateSection(
+                  day,
+                  dateGroup,
+                  hasWriteAccess: hasWriteAccess,
+                  tripOngoing: tripOngoing,
+                  openDay: focusDay,
+                );
+                // Keyed so the landing (today, or a reminder's day) can
+                // scroll to it.
+                return day == focusDay
+                    ? KeyedSubtree(key: _todayDayKey, child: section)
+                    : section;
+              },
+              childCount: allDates.length +
+                  ((hasWriteAccess && _searchQuery.isEmpty && !_tripEnded)
+                      ? 1
+                      : 0),
+            ),
           ),
-        ),
-        // Bottom padding sized to clear the two stacked extended FABs
-        // (~56pt each + 12pt gap + 16pt scaffold margin + SafeArea bottom).
-        // Without this the last expanded photo card disappears behind the
-        // floating buttons.
-        const SliverPadding(padding: EdgeInsets.only(bottom: 200)),
-      ],
+          // Bottom padding sized to clear the two stacked extended FABs
+          // (~56pt each + 12pt gap + 16pt scaffold margin + SafeArea bottom).
+          // Without this the last expanded photo card disappears behind the
+          // floating buttons.
+          const SliverPadding(padding: EdgeInsets.only(bottom: 200)),
+        ],
+      ),
     );
   }
 
@@ -2466,6 +2518,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     List<SavedLocation> locations, {
     required bool hasWriteAccess,
     bool tripOngoing = false,
+    DateTime? openDay,
   }) {
     final labeler = _labeler;
     // Adding is allowed on any day, past ones included — the heading's
@@ -2480,7 +2533,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     final isPast = _isPastDay(day);
     final isToday = labeler.isToday(day);
     final foldable = _searchQuery.isEmpty;
-    final foldedByDefault = tripOngoing && !isToday;
+    final foldedByDefault = tripOngoing && !isToday && day != openDay;
     final folded = foldable && (_dayFoldOverrides[day] ?? foldedByDefault);
     void toggleFold() => setState(() => _dayFoldOverrides[day] = !folded);
 

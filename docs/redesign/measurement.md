@@ -13,6 +13,9 @@ Added 2026-12-15 on branch `redesign/ux-flow`. Event names are sent to Google An
 | `leg_route_changed` | Another route option is picked for one leg | |
 | `directions_opened` | Directions are handed to a maps app (build step 6) | `source` (place_sheet, leg_sheet, go, stamp), `app` (google, apple), `from` (me, stop) |
 | `stamp_shown` | A stop on today is marked and the stamp lands (build step 6) | `done`, `total` (the day's stops, skipped ones left out), `source` (here, card, sheet, arrival) |
+| `reminders_offered` | The "Remind me on the morning of each day?" sheet opens after a route, once per trip (build step 6) | |
+| `reminders_answered` | Morning reminders are turned on or off for a trip, or the offer is declined | `answer` (on, not_now, blocked: the phone's notifications are off, off), `source` (offer, menu) |
+| `notification_opened` | A notification is tapped and opens a trip | `type` (trip_reminder, trip_nudge, collaborator_added, location_added, trip_rollover) |
 | `buddy_invited` | A buddy is added or invited | `permission` (write, read), `result` (added, invited) |
 | `map_trip_switched` | The map starts showing another trip | `source` (open_on_map, switch_sheet, trip_page, no_trip, other) |
 | `trip_exported` | The trip is exported | `format` (pdf, csv); route cards keep their own events |

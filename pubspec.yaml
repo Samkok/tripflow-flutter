@@ -70,6 +70,8 @@ dependencies:
   firebase_analytics: ^11.3.3
   firebase_messaging: ^15.0.0
   flutter_local_notifications: ^18.0.0
+  # Morning reminders on trip days are scheduled for a moment in time.
+  timezone: ^0.10.1
 
   # Performance monitoring — auto-traces cold start, slow frames, and
   # frozen frames so we can quantify the ANR reduction release-over-release.

@@ -19,7 +19,11 @@ import 'package:voyza/models/optimize_result.dart';
 import 'package:voyza/services/first_run_coordinator.dart';
 import 'package:voyza/services/analytics_service.dart';
 import 'package:voyza/services/anonymous_user_service.dart';
+import 'package:voyza/services/notification_service.dart';
 import 'package:voyza/services/onboarding_service.dart';
+import 'package:voyza/services/trip_reminders.dart';
+import 'package:voyza/providers/day_plan_provider.dart';
+import 'package:voyza/widgets/reminders_sheet.dart';
 import 'package:voyza/providers/subscription_provider.dart';
 import 'package:voyza/screens/paywall_screen.dart';
 import 'package:voyza/providers/trip_provider.dart';
@@ -43,9 +47,42 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   // trip cards that are the app's front door.
   int _selectedIndex = 0;
 
+  /// Coming back to the app: the morning reminders are worked out again
+  /// (the phone may be in another time zone now).
+  late final AppLifecycleListener _lifecycle = AppLifecycleListener(
+    onResume: () => _queueReminderSync(force: true),
+  );
+
+  /// Gathers a burst of changes (a sync, an Optimize) into one
+  /// rescheduling of the morning reminders.
+  Timer? _reminderSyncTimer;
+
+  void _queueReminderSync({bool force = false}) {
+    final wasForced = _reminderSyncForced;
+    _reminderSyncForced = force || wasForced;
+    _reminderSyncTimer?.cancel();
+    _reminderSyncTimer = Timer(const Duration(seconds: 2), () {
+      if (!mounted) return;
+      final forced = _reminderSyncForced;
+      _reminderSyncForced = false;
+      syncTripReminders(ref, force: forced);
+    });
+  }
+
+  bool _reminderSyncForced = false;
+
   @override
   void initState() {
     super.initState();
+    _lifecycle; // Start listening.
+    // Someone with morning reminders: start the local notifications now, so
+    // a reminder that opened the app opens its day, and the reminders are
+    // brought up to date. Nobody else starts them (see main.dart).
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!await anyTripRemindersOn()) return;
+      await NotificationService().startLocal();
+      _queueReminderSync(force: true);
+    });
     // Perform initial data fetch once at startup (not in build, to avoid
     // re-running on every auth-token refresh / connectivity change).
     // After sync completes, set initialSyncCompleteProvider so the map screen
@@ -185,10 +222,50 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     }
     if (!mounted || !context.mounted) return;
     asked = await _maybeShowOptimizeUpsell() || asked;
+    // Still nothing asked: the morning reminders, once per dated trip.
+    if (!asked && mounted && context.mounted) {
+      asked = await _maybeOfferReminders();
+    }
     // Nothing asked: the reward may take the slot (the map's plan card).
     if (!asked && mounted) {
       ref.read(afterRouteSlotProvider.notifier).state++;
     }
+  }
+
+  /// "Remind me on the morning of each day?" (flow plan 4.3, "Account,
+  /// prompts and paywall", point 4): after a route on a trip with dates and
+  /// a morning still ahead, once per trip, not when VoyZa's notifications
+  /// were switched off in Settings. Guests too. True when it was shown.
+  Future<bool> _maybeOfferReminders() async {
+    final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
+    if (trip == null) return false;
+    final now = DateTime.now();
+    if (!tripRemindersWorthOffering(trip, now)) return false;
+    if (ref.read(tripRemindersProvider).contains(trip.id) ||
+        await tripRemindersOffered(trip.id) ||
+        await NotificationService.isOptedOut()) {
+      return false;
+    }
+    if (!mounted || !context.mounted) return false;
+    await markTripRemindersOffered(trip.id);
+    final preview = remindersForTrip(
+      trip,
+      ref.read(savedLocationsProvider).valueOrNull ?? const [],
+      now: now,
+      plans: ref.read(mapTripDayPlansProvider),
+    ).firstOrNull;
+    AnalyticsService.instance.remindersOffered();
+    if (!mounted || !context.mounted) return false;
+    final yes =
+        await showRemindersOfferSheet(context, trip: trip, preview: preview);
+    if (!mounted || !context.mounted) return true;
+    if (yes != true) {
+      AnalyticsService.instance
+          .remindersAnswered(answer: 'not_now', source: 'offer');
+      return true;
+    }
+    await turnOnTripReminders(context, ref, trip, source: 'offer');
+    return true;
   }
 
   /// Waits while the card after Optimize is on screen (until "Keep this
@@ -240,6 +317,8 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
+    _reminderSyncTimer?.cancel();
     if (_registeredWithTripLinks) {
       TripLinkService.instance.homeScreenDisposed();
     }
@@ -296,6 +375,12 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     // A route was made: the prompts that follow it, one at a time (see
     // _onRouteMade). The finished checklist has no dialog of its own any
     // more: the result card is the reward (flow plan, section 2 row 9).
+    // The morning reminders follow the places, the trips and the map
+    // trip's day orders (dates moved, stops added, a day re-ordered).
+    ref.listen(savedLocationsProvider, (_, __) => _queueReminderSync());
+    ref.listen(userTripsProvider, (_, __) => _queueReminderSync());
+    ref.listen(mapTripDayPlansProvider, (_, __) => _queueReminderSync());
+
     ref.listen<int>(routeMadeTriggerProvider, (prev, next) {
       if (next <= (prev ?? 0)) return;
       _onRouteMade();

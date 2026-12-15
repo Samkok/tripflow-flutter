@@ -57,13 +57,15 @@ class TripDatesService {
       );
     }
     ref.invalidate(userTripsProvider);
-    _followOnMap(ref, trip.id, oldStart, oldEnd, newStart);
+    followOnMap(ref, trip.id, oldStart, oldEnd, newStart);
     return trip.copyWith(startDate: newStart, endDate: newEnd, datesTbd: false);
   }
 
   /// The map's day moves with its trip: on "Day 2" before, on Day 2 after
-  /// (it stayed on the 2100 placeholder day, an empty plan).
-  static void _followOnMap(WidgetRef ref, String tripId, DateTime oldStart,
+  /// (it stayed on the 2100 placeholder day, an empty plan; after a
+  /// reschedule, on a day outside the trip). Also used by the trip card's
+  /// Reschedule and Edit.
+  static void followOnMap(WidgetRef ref, String tripId, DateTime oldStart,
       DateTime oldEnd, DateTime newStart) {
     if (ref.read(localActiveTripIdProvider) != tripId) return;
     final moved = dayAfterTripShift(
@@ -117,7 +119,7 @@ class TripDatesService {
       );
     }
     ref.invalidate(userTripsProvider);
-    _followOnMap(ref, trip.id, oldStart, oldEnd, anchor);
+    followOnMap(ref, trip.id, oldStart, oldEnd, anchor);
     return trip.copyWith(startDate: anchor, endDate: newEnd, datesTbd: true);
   }
 
