@@ -33,6 +33,8 @@ Future<ProviderContainer> _pump(
   bool canWrite = true,
   DateTime? day,
   DateTime? mapDay,
+  bool isNextStop = false,
+  bool done = false,
 }) async {
   await useMockPrefs();
   final scroll = ScrollController();
@@ -41,7 +43,8 @@ Future<ProviderContainer> _pump(
     tester,
     SingleChildScrollView(
       child: OptimizedLocationCard(
-        location: _loc(),
+        location: _loc(done: done),
+        isNextStop: isNextStop,
         number: 1,
         scrollController: scroll,
         sheetController: null,
@@ -127,5 +130,22 @@ void main() {
     expect(_itemEnabled(tester, 'Skip'), isFalse);
     expect(_itemEnabled(tester, 'Copy to another day'), isTrue,
         reason: 'copying out of a past day is always allowed');
+  });
+
+  testWidgets('today\'s next stop leads with Go', (tester) async {
+    await _pump(tester, day: _today, isNextStop: true);
+    expect(find.byKey(const ValueKey('go_l1')), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Go')).dx,
+        lessThan(tester.getTopLeft(find.text('Done')).dx));
+  });
+
+  testWidgets('no Go on other stops', (tester) async {
+    await _pump(tester, day: _today);
+    expect(find.text('Go'), findsNothing);
+  });
+
+  testWidgets('no Go once the next stop is done', (tester) async {
+    await _pump(tester, day: _today, isNextStop: true, done: true);
+    expect(find.text('Go'), findsNothing);
   });
 }

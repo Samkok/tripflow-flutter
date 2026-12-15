@@ -12,6 +12,7 @@ import 'package:voyza/providers/all_days_route_provider.dart';
 import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:voyza/providers/trip_day_labeler_provider.dart';
 import 'package:voyza/widgets/trip_day_picker.dart';
+import '../utils/next_stop.dart';
 import '../models/day_plan.dart';
 import '../models/stop_hold.dart';
 import '../models/day_route_summary.dart';
@@ -1824,6 +1825,14 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
         if (l.isSkipped) l.id,
     ];
 
+    // Today's next stop leads with "Go" (flow plan, "Directions and legs").
+    final nextStopId = nextStopIdOn(visibleRows,
+        day: selectedDay,
+        now: DateTime.now(),
+        id: (l) => l.id,
+        done: (l) => l.isDone,
+        skipped: (l) => l.isSkipped);
+
     // The day's stops, done ones in place. Rails key off the POSITION in
     // the unfiltered list (numbering shifts when the start stop leads it,
     // so `number` no longer equals position).
@@ -1854,8 +1863,12 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
         );
       } else {
         final pos = allNormal.indexWhere((l) => l.id == location.id);
+        String? incomingMode;
         if (railsOn) {
           final legIndex = railStartIsCurrent ? pos : pos - 1;
+          if (legIndex >= 0 && legIndex < railLegDetails.length) {
+            incomingMode = railLegDetails[legIndex]['mode'] as String?;
+          }
           if (legIndex >= 0 && legIndex < railLegDetails.length) {
             final from = pos == 0
                 ? (railStartIsCurrent ? railOrigin() : null)
@@ -1886,6 +1899,8 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           trailing: handle,
           line: lineAt(idx),
           hold: holds[location.id],
+          isNextStop: location.id == nextStopId,
+          goMode: incomingMode,
         );
       }
       widgets.add(StopReorderTarget<LocationModel>(

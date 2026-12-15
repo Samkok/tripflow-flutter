@@ -25,6 +25,10 @@ import 'package:voyza/utils/date_picker_utils.dart';
 import 'package:voyza/utils/same_day_place_guard.dart';
 import 'package:voyza/utils/trip_date_validator.dart';
 import 'package:voyza/widgets/app_toast.dart';
+import '../services/analytics_service.dart';
+import '../utils/external_app_links.dart';
+import '../providers/maps_app_provider.dart';
+import '../core/haptics.dart';
 import '../services/subscription_limit_service.dart';
 import 'package:voyza/core/lines.dart';
 import 'package:voyza/core/theme.dart';
@@ -95,6 +99,15 @@ class OptimizedLocationCard extends ConsumerStatefulWidget {
   /// Where the card is, for the hold's analytics: 'map' or 'trip_page'.
   final String screen;
 
+  /// Today's next stop (flow plan, "Directions and legs"): the card leads
+  /// with "Go", which hands directions from where the phone is to a maps
+  /// app in one tap.
+  final bool isNextStop;
+
+  /// The travel mode of the planned leg into this stop, for "Go"; null
+  /// leaves it to the maps app.
+  final String? goMode;
+
   const OptimizedLocationCard({
     super.key,
     required this.location,
@@ -116,6 +129,8 @@ class OptimizedLocationCard extends ConsumerStatefulWidget {
     this.line,
     this.hold,
     this.screen = 'map',
+    this.isNextStop = false,
+    this.goMode,
   });
 
   @override
@@ -552,8 +567,41 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
         );
 
     final done = location.isDone;
+    final go = widget.isNextStop && !done && !location.isSkipped;
     return Row(
       children: [
+        if (go) ...[
+          Expanded(
+            child: FilledButton.icon(
+              key: ValueKey('go_${location.id}'),
+              onPressed: () {
+                AppHaptics.light();
+                final app = ref.read(mapsAppProvider);
+                AnalyticsService.instance
+                    .directionsOpened(source: 'go', app: app.name, from: 'me');
+                openDirections(
+                  app: app,
+                  destination: location,
+                  mode: widget.goMode,
+                  navigate: true,
+                );
+              },
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                backgroundColor: p?.ink ?? primary,
+                foregroundColor: p?.surface ?? theme.colorScheme.onPrimary,
+                minimumSize: Size(0, p == null ? 40 : 36),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(p == null ? 12 : 4)),
+                textStyle: theme.textTheme.labelLarge
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              icon: const Icon(Icons.navigation_rounded, size: 18),
+              label: const Text('Go', maxLines: 1),
+            ),
+          ),
+          const SizedBox(width: 10),
+        ],
         Expanded(
           child: FilledButton.icon(
             onPressed: !hasWriteAccess

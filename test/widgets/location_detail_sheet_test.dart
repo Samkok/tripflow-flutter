@@ -60,12 +60,17 @@ Future<ProviderContainer> _pump(WidgetTester tester,
 }
 
 void main() {
-  testWidgets('the top row is Done · Skip · Route · Schedule; the rest folds',
+  testWidgets(
+      'the top row is Directions · Done · Skip · Schedule; the rest folds',
       (tester) async {
     await _pump(tester);
-    for (final label in ['Done', 'Skip', 'Route', 'Schedule']) {
+    for (final label in ['Directions', 'Done', 'Skip', 'Schedule']) {
       expect(find.text(label), findsOneWidget, reason: label);
     }
+    expect(find.text('Route'), findsNothing, reason: 'folded into Directions');
+    // Directions comes first.
+    expect(tester.getTopLeft(find.text('Directions')).dx,
+        lessThan(tester.getTopLeft(find.text('Done')).dx));
     expect(find.text('Details'), findsOneWidget);
     expect(find.textContaining('Stay 1h 30m'), findsOneWidget,
         reason: 'the folded row still tells the stay');
@@ -82,13 +87,23 @@ void main() {
     expect(find.text('Edit'), findsOneWidget);
   });
 
-  testWidgets('read-only members keep Route but lose Done and Delete',
+  testWidgets('read-only members keep Directions but lose Done and Delete',
       (tester) async {
     await _pump(tester, canWrite: false);
     final delete = tester.widget<OutlinedButton>(find.ancestor(
         of: find.text('Delete'),
         matching: find.byWidgetPredicate((w) => w is OutlinedButton)));
     expect(delete.onPressed, isNull);
-    expect(find.text('Route'), findsOneWidget);
+    expect(find.text('Directions'), findsOneWidget);
+  });
+
+  testWidgets('Directions opens its sheet with the maps buttons',
+      (tester) async {
+    await _pump(tester);
+    await tester.tap(find.text('Directions'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('directions-title')), findsOneWidget);
+    expect(find.byKey(const ValueKey('maps-handoff-google')), findsOneWidget);
+    expect(find.text('See the place in Google Maps'), findsOneWidget);
   });
 }

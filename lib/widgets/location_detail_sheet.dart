@@ -31,6 +31,13 @@ import 'package:voyza/utils/trip_date_validator.dart';
 import 'package:voyza/utils/trip_dates.dart';
 import 'package:voyza/utils/trip_day_labels.dart';
 import 'package:voyza/widgets/trip_day_picker.dart';
+import 'package:voyza/services/analytics_service.dart';
+import 'package:voyza/providers/optimized_map_overlay_provider.dart'
+    show routeLegSheetRequestFor, routeLegSheetRequestProvider;
+import 'package:voyza/models/day_plan.dart' show orderByPlan;
+import 'package:voyza/providers/day_plan_provider.dart';
+import 'package:voyza/utils/next_stop.dart';
+import 'package:voyza/widgets/directions_sheet.dart';
 import 'package:voyza/widgets/trip_collaborators_row.dart';
 
 import 'accommodation_prompts.dart';
@@ -739,11 +746,23 @@ class LocationDetailSheet extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // The top row: what a traveller does to a place on the road. Done
-        // and Skip act at once; Route and Schedule open their small sheets.
+        // The top row: what a traveller does to a place on the road.
+        // Directions first (flow plan, "Directions and legs"); Done and Skip
+        // act at once; Directions and Schedule open their small sheets.
         // Equal widths so the four never overflow at large text scales.
         Row(
           children: [
+            Expanded(
+              child: _LabeledAction(
+                key: const ValueKey('place-directions'),
+                icon: Icons.directions_rounded,
+                label: 'Directions',
+                color: Theme.of(context).colorScheme.primary,
+                enabled: true,
+                onTap: () => _showDirections(context, ref, updatedLocation),
+              ),
+            ),
+            const SizedBox(width: 8),
             Expanded(
               child: _LabeledAction(
                 icon: updatedLocation.isDone ? Icons.close : Icons.check,
@@ -782,16 +801,6 @@ class LocationDetailSheet extends ConsumerWidget {
                     notifier.skipMultipleLocations({updatedLocation.id});
                   }
                 },
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _LabeledAction(
-                icon: Icons.alt_route_rounded,
-                label: 'Route',
-                color: Theme.of(context).colorScheme.primary,
-                enabled: true,
-                onTap: () => _showRouteActions(context, ref, updatedLocation),
               ),
             ),
             const SizedBox(width: 8),
@@ -1092,98 +1101,120 @@ class LocationDetailSheet extends ConsumerWidget {
     }
   }
 
-  /// "Route": the ways to draw a leg to or from this stop, in one small
-  /// sheet — from where the device is (map context only), from or to
-  /// another stop of the day, or hand off to Google Maps.
-  Future<void> _showRouteActions(
-      BuildContext context, WidgetRef ref, LocationModel loc) {
-    final theme = Theme.of(context);
-    final List<LocationModel> siblings =
-        locationsForDate ?? ref.read(locationsForSelectedDateProvider);
-    final others = siblings.where((l) => l.id != loc.id).toList();
-    final canRoute = others.isNotEmpty;
-    return showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        margin: const EdgeInsets.all(12),
-        padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
-        decoration: BoxDecoration(
-          color: theme.cardColor,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Text('Route · ${loc.name}',
-                    style: theme.textTheme.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.bold),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis),
-              ),
-              if (locationsForDate == null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-                  child: _RouteFromHereButton(
-                    location: loc,
-                    knownCountry: _knownCountryOf(ref, loc),
-                    device: ref.read(tripProvider).currentLocation,
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      _previewFromCurrentLocation(context, ref, loc);
-                    },
-                  ),
-                ),
-              ListTile(
-                leading: const Icon(Icons.flag_outlined),
-                title: const Text('From here to another stop'),
-                subtitle:
-                    canRoute ? null : const Text('No other stop that day'),
-                enabled: canRoute,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _pickAndPreviewRoute(
-                    context: context,
-                    ref: ref,
-                    current: loc,
-                    others: others,
-                    role: _RouteEndpoint.from,
-                  );
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.place_outlined),
-                title: const Text('From another stop to here'),
-                enabled: canRoute,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _pickAndPreviewRoute(
-                    context: context,
-                    ref: ref,
-                    current: loc,
-                    others: others,
-                    role: _RouteEndpoint.to,
-                  );
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.map_outlined),
-                title: const Text('Open in Google Maps'),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _openGoogleMaps(loc);
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
+  /// "Directions" (flow plan, "Directions and legs"): from my location or
+  /// from the previous stop. On the map a pick draws the route here and
+  /// opens its travel sheet, which hands it to Google Maps or Apple Maps;
+  /// on the trip page the picks hand off straight away.
+  Future<void> _showDirections(
+      BuildContext context, WidgetRef ref, LocationModel loc) async {
+    final onMap = locationsForDate == null;
+    final List<LocationModel> day = onMap
+        ? orderByPlan(ref.read(locationsForSelectedDateProvider),
+            id: (l) => l.id,
+            addedAt: (l) => l.addedAt,
+            plan: ref.read(selectedDayPlanProvider))
+        : locationsForDate!;
+    final others = day.where((l) => l.id != loc.id).toList();
+    final previous = previousStopBefore(day, loc.id);
+
+    final device = ref.read(tripProvider).currentLocation;
+    String? meLine;
+    var meEnabled = true;
+    if (onMap) {
+      if (device == null) {
+        meLine = 'Waiting for your location';
+      } else {
+        final sameCountry = await _sameCountryAsDevice(ref, loc, device);
+        if (sameCountry == false) {
+          meEnabled = false;
+          meLine = "You're in another country: use a maps app below";
+        } else {
+          meLine = 'About ${formatCrowDistance(device, loc.coordinates)} away';
+        }
+      }
+    }
+    if (!context.mounted) return;
+
+    final choice = await showDirectionsSheet(
+      context,
+      place: loc,
+      previous: previous,
+      otherStops: others.isNotEmpty,
+      onMap: onMap,
+      meLine: meLine,
+      meEnabled: meEnabled,
     );
+    if (choice == null || !context.mounted) return;
+
+    final via = choice.app;
+    if (choice.from == DirectionsFrom.placePage) {
+      await _openGoogleMaps(loc);
+      return;
+    }
+    if (via != null) {
+      final origin = choice.from == DirectionsFrom.previous ? previous : null;
+      AnalyticsService.instance.directionsOpened(
+          source: 'place_sheet',
+          app: via.name,
+          from: origin == null ? 'me' : 'stop');
+      await openDirections(
+        app: via,
+        origin: origin,
+        destination: loc,
+        navigate: origin == null,
+      );
+      return;
+    }
+    switch (choice.from) {
+      case DirectionsFrom.me:
+        await _previewFromCurrentLocation(context, ref, loc);
+      case DirectionsFrom.previous:
+        if (previous != null) {
+          await _previewBetween(context, ref, previous, loc);
+        }
+      case DirectionsFrom.anotherStop:
+        await _pickAndPreviewRoute(
+          context: context,
+          ref: ref,
+          current: loc,
+          others: others,
+          role: _RouteEndpoint.from,
+        );
+      case DirectionsFrom.toAnotherStop:
+        await _pickAndPreviewRoute(
+          context: context,
+          ref: ref,
+          current: loc,
+          others: others,
+          role: _RouteEndpoint.to,
+        );
+      case DirectionsFrom.placePage:
+        break;
+    }
+  }
+
+  /// Whether the phone is in the place's country: false blocks a route
+  /// drawn here from there. Null (unknown, or still looking after a
+  /// moment) leaves it allowed rather than locking it on a flaky lookup.
+  Future<bool?> _sameCountryAsDevice(
+      WidgetRef ref, LocationModel loc, LatLng device) async {
+    final svc = CountryMatchService.instance;
+    final known = _knownCountryOf(ref, loc);
+    final cached = svc.cachedVerdict(
+        device: device, placeKey: loc.id, knownPlaceCountry: known);
+    if (cached != null) return cached;
+    try {
+      return await svc
+          .verdict(
+            device: device,
+            place: loc.coordinates,
+            placeKey: loc.id,
+            knownPlaceCountry: known,
+          )
+          .timeout(const Duration(milliseconds: 1500));
+    } catch (_) {
+      return null;
+    }
   }
 
   /// How long the traveller plans to spend here; edited in the same dialog
@@ -1363,6 +1394,7 @@ class LocationDetailSheet extends ConsumerWidget {
       return;
     }
 
+    final container = ProviderScope.containerOf(context, listen: false);
     Navigator.of(context).pop();
 
     final collapse = parentSheetController?.animateTo(
@@ -1382,9 +1414,10 @@ class LocationDetailSheet extends ConsumerWidget {
       WidgetsBinding.instance.addPostFrameCallback((_) => resetScroll());
     }
 
-    await ref
+    final drawn = await container
         .read(tripProvider.notifier)
         .previewRouteFromCurrentLocation(target);
+    if (drawn) _openPreviewedLeg(container);
   }
 
   /// Opens a small picker listing the other locations on the selected date.
@@ -1425,6 +1458,16 @@ class LocationDetailSheet extends ConsumerWidget {
     final from = role == _RouteEndpoint.from ? picked : current;
     final to = role == _RouteEndpoint.from ? current : picked;
 
+    if (context.mounted) await _previewBetween(context, ref, from, to);
+  }
+
+  /// Draws the route [from] → [to] on the map: dismiss this sheet, fold
+  /// the plan sheet, then draw, then open the leg's travel sheet, whose
+  /// buttons hand it to Google Maps or Apple Maps (flow plan: "previews in
+  /// the app, then hands off").
+  Future<void> _previewBetween(BuildContext context, WidgetRef ref,
+      LocationModel from, LocationModel to) async {
+    final container = ProviderScope.containerOf(context, listen: false);
     // 1. Dismiss the detail sheet itself.
     if (context.mounted) Navigator.of(context).pop();
 
@@ -1450,7 +1493,24 @@ class LocationDetailSheet extends ConsumerWidget {
     // 3. Kick off the route render. previewRouteBetween populates the same
     //    state slots the map overlay reads from, so the polyline appears
     //    without any further wiring here.
-    await ref.read(tripProvider.notifier).previewRouteBetween(from, to);
+    await container.read(tripProvider.notifier).previewRouteBetween(from, to);
+    _openPreviewedLeg(container);
+  }
+
+  /// The previewed route is one leg: open its travel sheet.
+  static void _openPreviewedLeg(ProviderContainer container) {
+    final s = container.read(tripProvider);
+    if (!s.isRoutePreview) return;
+    final request = routeLegSheetRequestFor(
+      legDetails: s.legDetails,
+      legPolylines: s.legPolylines,
+      ordered: s.optimizedLocationsForSelectedDate,
+      startLocationId: s.startLocationId,
+      legIndex: 0,
+    );
+    if (request == null) return;
+    AnalyticsService.instance.legOpened('directions');
+    container.read(routeLegSheetRequestProvider.notifier).state = request;
   }
 
   // ─── Hours section ────────────────────────────────────────────────────
@@ -2898,6 +2958,7 @@ class _SectionExpander extends StatelessWidget {
 
 class _LabeledAction extends StatelessWidget {
   const _LabeledAction({
+    super.key,
     required this.icon,
     required this.label,
     required this.color,
@@ -2943,128 +3004,6 @@ class _LabeledAction extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// "Route from my location", gated on the device being in the SAME COUNTRY
-/// as the place: an in-app leg from another country is never what the user
-/// meant. [CountryMatchService] answers from cache whenever it can, so the
-/// button usually opens in its final state; while a lookup runs it is
-/// disabled with a spinner, and an unknown answer (lookup failed) leaves it
-/// usable rather than locking it on a flaky geocode. No device fix at all
-/// also leaves it usable — tapping then explains that the location is
-/// unknown, as before.
-class _RouteFromHereButton extends StatefulWidget {
-  final LocationModel location;
-
-  /// ISO-2 of the place's trip, when tagged; null means "geocode the pin".
-  final String? knownCountry;
-  final LatLng? device;
-  final VoidCallback onPressed;
-
-  const _RouteFromHereButton({
-    required this.location,
-    required this.knownCountry,
-    required this.device,
-    required this.onPressed,
-  });
-
-  @override
-  State<_RouteFromHereButton> createState() => _RouteFromHereButtonState();
-}
-
-class _RouteFromHereButtonState extends State<_RouteFromHereButton> {
-  bool? _sameCountry; // null = unknown
-  bool _checking = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _check();
-  }
-
-  @override
-  void didUpdateWidget(covariant _RouteFromHereButton old) {
-    super.didUpdateWidget(old);
-    if (old.location.id != widget.location.id ||
-        old.knownCountry != widget.knownCountry ||
-        old.device != widget.device) {
-      _check();
-    }
-  }
-
-  Future<void> _check() async {
-    final device = widget.device;
-    if (device == null) {
-      _sameCountry = null;
-      _checking = false;
-      return;
-    }
-    final svc = CountryMatchService.instance;
-    final cached = svc.cachedVerdict(
-      device: device,
-      placeKey: widget.location.id,
-      knownPlaceCountry: widget.knownCountry,
-    );
-    if (cached != null) {
-      _sameCountry = cached;
-      _checking = false;
-      return;
-    }
-    _checking = true;
-    final verdict = await svc.verdict(
-      device: device,
-      place: widget.location.coordinates,
-      placeKey: widget.location.id,
-      knownPlaceCountry: widget.knownCountry,
-    );
-    if (!mounted) return;
-    setState(() {
-      _sameCountry = verdict;
-      _checking = false;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final blocked = _sameCountry == false;
-    final enabled = !_checking && !blocked;
-    final tint = enabled ? theme.colorScheme.primary : theme.disabledColor;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            icon: _checking
-                ? SizedBox(
-                    width: 16,
-                    height: 16,
-                    child:
-                        CircularProgressIndicator(strokeWidth: 2, color: tint),
-                  )
-                : Icon(Icons.navigation_rounded, size: 18, color: tint),
-            label: const Text('Route from my location'),
-            onPressed: enabled ? widget.onPressed : null,
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-              side: BorderSide(color: tint.withValues(alpha: 0.3)),
-            ),
-          ),
-        ),
-        if (blocked)
-          Padding(
-            padding: const EdgeInsets.only(top: 6, left: 4),
-            child: Text(
-              'Unavailable — you\'re in a different country from this place.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-      ],
     );
   }
 }

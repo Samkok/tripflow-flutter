@@ -62,6 +62,7 @@ import 'package:voyza/services/trip_day_service.dart';
 import 'package:voyza/services/trip_rollover_service.dart';
 import 'package:voyza/widgets/static_glow.dart';
 import 'package:voyza/widgets/rotating_globe_background.dart';
+import '../utils/next_stop.dart';
 import '../models/day_plan.dart';
 import '../models/stop_hold.dart';
 import '../models/day_route_summary.dart';
@@ -3212,6 +3213,15 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       line: line,
       hold: hold,
       screen: 'trip_page',
+      // Today's next stop leads with "Go" (flow plan, "Directions and legs").
+      isNextStop: day != null &&
+          nextStopIdOn(dateGroup,
+                  day: day,
+                  now: DateTime.now(),
+                  id: (l) => l.id,
+                  done: (l) => l.isDone,
+                  skipped: (l) => l.isSkipped) ==
+              location.id,
     );
   }
 

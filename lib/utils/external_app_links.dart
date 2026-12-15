@@ -50,46 +50,6 @@ Future<void> openPlaceInGoogleMaps({
   );
 }
 
-/// Opens turn-by-turn directions in Google Maps from [origin] to
-/// [destination], with optional intermediate stops as waypoints. Anchors
-/// each stop to its place_id when available; falls back to lat/lng for
-/// stops without one.
-Future<void> openDirectionsInGoogleMaps({
-  required LocationModel origin,
-  required LocationModel destination,
-  List<LocationModel> waypoints = const [],
-  String mode = 'drive',
-}) async {
-  final travelmode = _travelModeParam(mode);
-  final params = <String, String>{
-    'api': '1',
-    'origin': _coordsParam(origin),
-    'destination': _coordsParam(destination),
-    'travelmode': travelmode,
-    if (origin.placeId != null && origin.placeId!.isNotEmpty)
-      'origin_place_id': origin.placeId!,
-    if (destination.placeId != null && destination.placeId!.isNotEmpty)
-      'destination_place_id': destination.placeId!,
-  };
-
-  if (waypoints.isNotEmpty) {
-    params['waypoints'] = waypoints.map(_coordsParam).join('|');
-    final waypointPlaceIds = waypoints.map((w) => w.placeId ?? '').toList();
-    if (waypointPlaceIds.any((id) => id.isNotEmpty)) {
-      // Google's spec requires same length as `waypoints` (empty entries
-      // are allowed and fall back to the coord). We always emit the full
-      // pipe-separated list for that reason.
-      params['waypoint_place_ids'] = waypointPlaceIds.join('|');
-    }
-  }
-
-  final url = Uri.https('www.google.com', '/maps/dir/', params);
-  await _launchOrFallback(
-    url,
-    fallbackCoords: destination.coordinates,
-  );
-}
-
 /// Books a Grab ride from [origin] to [destination]. Includes the
 /// human-readable names as `pickUpKeyWords` / `dropOffKeyWords` so the
 /// Grab booking screen displays the saved label instead of "Lat, Lng".
@@ -161,6 +121,104 @@ Future<void> openNavigationToLocation(
   };
   final url = Uri.https('www.google.com', '/maps/dir/', params);
   await _launchOrFallback(url, fallbackCoords: destination.coordinates);
+}
+
+/// The maps app directions are handed to (flow plan, "Directions and
+/// legs"). Apple Maps is offered on iOS only.
+enum MapsApp {
+  google('Google Maps'),
+  apple('Apple Maps');
+
+  const MapsApp(this.label);
+  final String label;
+}
+
+/// The link that opens directions to [to] in [app]: from [from], or from
+/// where the phone is when [from] is null (both apps start from the
+/// person's location when no start is given). [mode] is a VoyZa leg mode;
+/// null leaves it to the maps app (the person's usual way). [navigate]
+/// starts Google's turn-by-turn straight away.
+Uri directionsUri({
+  required MapsApp app,
+  LatLng? from,
+  String? fromPlaceId,
+  required LatLng to,
+  String? toPlaceId,
+  String? mode,
+  bool navigate = false,
+}) {
+  String coords(LatLng p) => '${p.latitude},${p.longitude}';
+  switch (app) {
+    case MapsApp.google:
+      return Uri.https('www.google.com', '/maps/dir/', {
+        'api': '1',
+        if (from != null) 'origin': coords(from),
+        if (from != null && fromPlaceId != null && fromPlaceId.isNotEmpty)
+          'origin_place_id': fromPlaceId,
+        'destination': coords(to),
+        if (toPlaceId != null && toPlaceId.isNotEmpty)
+          'destination_place_id': toPlaceId,
+        if (mode != null) 'travelmode': _travelModeParam(mode),
+        if (navigate) 'dir_action': 'navigate',
+      });
+    case MapsApp.apple:
+      final flag = mode == null ? null : _appleDirFlag(mode);
+      return Uri.https('maps.apple.com', '/', {
+        if (from != null) 'saddr': coords(from),
+        'daddr': coords(to),
+        if (flag != null) 'dirflg': flag,
+      });
+  }
+}
+
+/// VoyZa leg mode → Apple Maps `dirflg`; null (Apple's own choice) for
+/// cycling, which the classic link has no flag for.
+String? _appleDirFlag(String mode) => switch (mode) {
+      'walk' || 'direct' => 'w',
+      'transit' => 'r',
+      'drive' => 'd',
+      _ => null,
+    };
+
+/// Hands directions to [destination] to [app]: from [origin], or from where
+/// the phone is when [origin] is null.
+Future<void> openDirections({
+  required MapsApp app,
+  LocationModel? origin,
+  required LocationModel destination,
+  String? mode,
+  bool navigate = false,
+}) async {
+  final url = directionsUri(
+    app: app,
+    from: origin?.coordinates,
+    fromPlaceId: origin?.placeId,
+    to: destination.coordinates,
+    toPlaceId: destination.placeId,
+    mode: mode,
+    navigate: navigate,
+  );
+  if (app == MapsApp.apple) {
+    try {
+      if (await launchUrl(url, mode: LaunchMode.externalApplication)) return;
+    } catch (e) {
+      debugPrint('Apple Maps launch failed: $e');
+    }
+  }
+  await _launchOrFallback(
+    app == MapsApp.apple
+        ? directionsUri(
+            app: MapsApp.google,
+            from: origin?.coordinates,
+            fromPlaceId: origin?.placeId,
+            to: destination.coordinates,
+            toPlaceId: destination.placeId,
+            mode: mode,
+            navigate: navigate,
+          )
+        : url,
+    fallbackCoords: destination.coordinates,
+  );
 }
 
 /// VoyZa leg mode → Google Maps deeplink travelmode. bicycling covers both

@@ -326,6 +326,14 @@ class AnalyticsService {
   /// The travel sheet between two stops opened. [source] = map, list.
   void legOpened(String source) => _fire('leg_opened', {'source': source});
 
+  /// Directions were handed to a maps app. [source] = place_sheet, go or
+  /// leg_sheet; [app] = google or apple; [from] = me or stop.
+  void directionsOpened(
+          {required String source,
+          required String app,
+          required String from}) =>
+      _fire('directions_opened', {'source': source, 'app': app, 'from': from});
+
   /// The travel mode of one leg was changed. [mode] = walk, transit, drive,
   /// bike or moto.
   void legModeChanged(String mode) => _fire('leg_mode_changed', {'mode': mode});

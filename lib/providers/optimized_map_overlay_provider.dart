@@ -1283,19 +1283,17 @@ final routeInfoMarkersProvider = FutureProvider<Set<Marker>>((ref) async {
 
 /// Builds a synthetic [LocationModel] from a bare [LatLng] for legs whose
 /// "from" side is the device's current position (no saved place_id) — keeps
-/// [openDirectionsInGoogleMaps] / [openGrabRoute] callable without
+/// [openDirections] / [openGrabRoute] callable without
 /// nullable params.
-/// A tap on a leg's line (or one run of a transit leg). First tap selects
-/// it: highlight, chip, camera. A tap on the line that is ALREADY selected
-/// opens its sheet — the selected leg is drawn above the others, so where
-/// legs share a road every further tap lands on it; without this, the
-/// other legs there could never be reached from the map (the sheet steps
-/// through all of them).
+/// A tap on a leg's line (or one run of a transit leg) selects it
+/// (highlight, chip) and opens its sheet in the same tap (flow plan,
+/// "Directions and legs": one tap, from the list or the map). Where legs
+/// share a road the top one gets the tap; the sheet steps through all of
+/// them, so the others are one swipe away.
 void _onLegGeometryTap(Ref ref, String tappedId, int legIndex) {
   final ui = ref.read(mapUIStateProvider.notifier);
   if (ref.read(tappedPolylineIdProvider) != tappedId) {
     ui.setTappedPolyline(tappedId);
-    return;
   }
   final s = ref.read(tripProvider);
   final request = routeLegSheetRequestFor(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'directions_sheet.dart' show MapsHandOffButtons;
 
 import '../core/theme.dart';
 import '../models/location_model.dart';
@@ -648,30 +649,25 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
                     ),
                     const SizedBox(height: 10),
                   ],
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: () {
-                        Navigator.of(context).pop();
-                        openDirectionsInGoogleMaps(
-                          origin: _origin,
-                          destination: _destination,
-                          mode: mode,
-                        );
-                      },
-                      icon: const Icon(Icons.map_rounded, size: 20),
-                      label: const Text('Open in Google Maps'),
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(28),
-                        ),
-                        textStyle: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
+                  // Hand the leg to a maps app (flow plan, "Directions and
+                  // legs"): Google Maps, and Apple Maps on iOS; the pick is
+                  // remembered for "Go". A leg from where the phone is
+                  // leaves the start to the maps app, which knows it live.
+                  MapsHandOffButtons(
+                    onPick: (app) {
+                      Navigator.of(context).pop();
+                      final fromMe = _origin.id == 'current_location';
+                      AnalyticsService.instance.directionsOpened(
+                          source: 'leg_sheet',
+                          app: app.name,
+                          from: fromMe ? 'me' : 'stop');
+                      openDirections(
+                        app: app,
+                        origin: fromMe ? null : _origin,
+                        destination: _destination,
+                        mode: mode,
+                      );
+                    },
                   ),
 
                   // ── Compliance footnotes ──────────────────────────────
