@@ -269,7 +269,7 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
       // Place Details may answer with a canonical id that differs from the
       // prediction's; re-check against that one before writing.
       if (details.placeId == null) {
-        details = _withPlaceId(details, prediction.placeId);
+        details = placeDetailsWithPlaceId(details, prediction.placeId);
       }
       if (_isAlreadyOnDay(
         placeId: details.placeId,
@@ -939,7 +939,9 @@ String _formatDistance(int meters) {
 
 /// Place Details answered without an id (it happens for some CID rows):
 /// keep the prediction's, so the duplicate rule and later lookups work.
-PlaceDetails _withPlaceId(PlaceDetails d, String placeId) => PlaceDetails(
+/// [d] with its Google place id set (Place Details may answer without one).
+PlaceDetails placeDetailsWithPlaceId(PlaceDetails d, String placeId) =>
+    PlaceDetails(
       name: d.name,
       address: d.address,
       coordinates: d.coordinates,

@@ -1,15 +1,17 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:ui';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:voyza/core/theme.dart';
 import '../widgets/add_place_sheet.dart';
+import '../widgets/map_poi_sheet.dart';
+import '../services/map_poi_taps.dart';
 import 'package:voyza/widgets/static_glow.dart';
 import 'package:voyza/widgets/clear_route_button.dart';
 import 'package:voyza/widgets/route_leg_sheet.dart';
@@ -69,6 +71,10 @@ class MapScreen extends ConsumerStatefulWidget {
 class _MapScreenState extends ConsumerState<MapScreen>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   GoogleMapController? _mapController;
+
+  /// Taps on Google's own places (shops, temples), reported by our copy of
+  /// the map plugin (third_party/README.md). Re-attached to each new map.
+  late final MapPoiTaps _poiTaps = MapPoiTaps(_onPoiTap);
   bool _preparingShare = false;
   DraggableScrollableController? _sheetController;
   bool _isTrackingLocation = false;
@@ -276,6 +282,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
     // OPTIMIZATION: Dispose map controller if still active
     _mapController = null;
+    _poiTaps.detach();
 
     super.dispose();
   }
@@ -1015,6 +1022,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   void _onMapCreated(GoogleMapController controller) async {
     _mapController = controller;
+    _poiTaps.attach(controller.mapId);
     // Set the initial map style.
     final themeMode = ref.read(themeProvider);
     final showPlaceNames = ref.read(showPlaceNamesProvider);
@@ -1024,6 +1032,22 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // created when the tab is visible, so this is also a valid in-context
     // trigger; the guard inside keeps it to one run.
     _maybeInitLocationForVisibleMap();
+  }
+
+  /// One of Google's own places was tapped: its sheet, with "Add to Day N"
+  /// for the map's trip and day (like the long-press, which stays Nearby).
+  void _onPoiTap(MapPoi poi) {
+    if (!mounted) return;
+    // Something sits over the map (a sheet, a dialog): not a map tap.
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    HapticFeedback.lightImpact();
+    FocusManager.instance.primaryFocus?.unfocus();
+    showMapPoiSheet(
+      context,
+      poi: poi,
+      trip: ref.read(realtimeActiveTripProvider).valueOrNull,
+      day: ref.read(selectedDateProvider),
+    );
   }
 
   Future<void> _onMapLongPress(LatLng coordinates) async {

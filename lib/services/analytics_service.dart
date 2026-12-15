@@ -97,6 +97,14 @@ class AnalyticsService {
   void placeAdded(int totalPlaces) =>
       _fire('place_added', {'total_places': totalPlaces});
 
+  /// One of Google's own places (a shop, a temple) was tapped on the map
+  /// and its sheet opened.
+  void mapPlaceTapped() => _fire('map_place_tapped');
+
+  /// A place tapped on the map was added from its sheet (place_added fires
+  /// too; this one tells the door).
+  void mapPlaceAdded() => _fire('map_place_added');
+
   /// THE ACTIVATION AHA: a multi-stop route was optimized. [stops] = stop
   /// count; [minutesSaved] = travel time saved vs the user's original order
   /// (0 = no saving or baseline unavailable). Ad platforms are told only

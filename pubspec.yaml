@@ -98,6 +98,16 @@ dev_dependencies:
   hive_generator: ^2.0.1
   flutter_launcher_icons: ^0.14.1
 
+# Our own copies of the map plugin's Android and iOS parts, with one change:
+# taps on Google's own places (shops, temples, stations) are passed to Dart.
+# See third_party/README.md. Remove these when google_maps_flutter ships
+# the same callback.
+dependency_overrides:
+  google_maps_flutter_android:
+    path: third_party/google_maps_flutter_android
+  google_maps_flutter_ios:
+    path: third_party/google_maps_flutter_ios
+
 flutter:
   uses-material-design: true
 

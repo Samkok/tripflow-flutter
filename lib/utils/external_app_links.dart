@@ -16,11 +16,23 @@ import 'package:voyza/models/location_model.dart';
 /// `place_id` (which resolves to the exact place; bypasses fuzzy name
 /// search) and includes the location's original Google name in the query
 /// so the search box reads correctly when Google Maps opens.
-Future<void> openLocationInGoogleMaps(LocationModel location) async {
-  final placeId = location.placeId;
-  final label = location.externalHandoffName;
-  final lat = location.coordinates.latitude;
-  final lng = location.coordinates.longitude;
+Future<void> openLocationInGoogleMaps(LocationModel location) =>
+    openPlaceInGoogleMaps(
+      name: location.externalHandoffName,
+      placeId: location.placeId,
+      coordinates: location.coordinates,
+    );
+
+/// Opens any place in Google Maps, saved or not (e.g. one of Google's own
+/// places tapped on the map): by [placeId] when known, else [coordinates].
+Future<void> openPlaceInGoogleMaps({
+  required String name,
+  String? placeId,
+  required LatLng coordinates,
+}) async {
+  final label = name;
+  final lat = coordinates.latitude;
+  final lng = coordinates.longitude;
 
   // Universal Maps URL — works on web, iOS Maps app handoff, and Android.
   // `query_place_id` is honored only when paired with a non-empty `query`,
