@@ -2073,7 +2073,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
             sheetController: _sheetController,
             onLocationTap: _zoomToLocation,
             // onGoToCurrentLocation is now handled by the FAB
-            onShowMapSettings: () => showMapSettingsSheet(context),
             // onZoomToFitTrip is now handled by the FAB
             highlightedLocationIndex: _highlightedLocationIndex,
           ),
@@ -2175,7 +2174,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// trips/shared-trips refetch (guests re-read the local store).
   /// The layers button (board App-19): what the map shows, and the day's
   /// map actions that used to float on it (fit, share, clear the route,
-  /// refresh), plus switching the trip on the map.
+  /// refresh), the map settings (areas, place names) and switching the
+  /// trip on the map.
   Future<void> _openMapLayers(BuildContext context) async {
     final allDays = ref.read(allDaysModeProvider);
     final List<LocationModel> scope = allDays
@@ -2225,6 +2225,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
         if (hasDayRoute && !generating)
           const LinesAction('clear',
               icon: Icons.close_rounded, label: 'Clear the route'),
+        const LinesAction('settings',
+            icon: Icons.tune_rounded, label: 'Areas and place names'),
         const LinesAction('switch',
             icon: Icons.swap_horiz_rounded, label: 'Show another trip'),
         if (!_isManualRefreshing)
@@ -2248,6 +2250,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
         AnalyticsService.instance
             .routeCleared(preview: ref.read(tripProvider).isRoutePreview);
         ref.read(tripProvider.notifier).clearRouteByUser();
+      case 'settings':
+        if (this.context.mounted) showMapSettingsSheet(this.context);
       case 'switch':
         if (this.context.mounted) showSwitchTripSheet(this.context);
       case 'refresh':

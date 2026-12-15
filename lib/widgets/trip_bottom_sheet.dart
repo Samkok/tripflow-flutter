@@ -51,14 +51,12 @@ import '../utils/search_text.dart';
 class TripBottomSheet extends ConsumerStatefulWidget {
   final DraggableScrollableController? sheetController;
   final Function(LatLng)? onLocationTap;
-  final VoidCallback? onShowMapSettings;
   final int? highlightedLocationIndex;
 
   const TripBottomSheet({
     super.key,
     this.sheetController,
     this.onLocationTap,
-    this.onShowMapSettings,
     this.highlightedLocationIndex,
   });
 
@@ -166,7 +164,6 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
   DraggableScrollableController? get sheetController => widget.sheetController;
 
   Function(LatLng)? get onLocationTap => widget.onLocationTap;
-  VoidCallback? get onShowMapSettings => widget.onShowMapSettings;
 
   @override
   void initState() {
