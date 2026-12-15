@@ -20,10 +20,8 @@ import 'package:voyza/utils/open_trip_on_map.dart';
 import 'package:voyza/screens/trip_details_screen.dart';
 import 'package:voyza/services/analytics_service.dart';
 import 'package:voyza/services/subscription_limit_service.dart';
-import 'package:voyza/services/time_saved_ledger_service.dart';
 import 'package:voyza/providers/day_plan_provider.dart';
 import 'package:voyza/services/trip_dates_service.dart';
-import 'package:voyza/widgets/celebration_dialogs.dart';
 import 'package:voyza/utils/countries.dart';
 import 'package:voyza/utils/trip_date_validator.dart';
 import 'package:voyza/widgets/app_toast.dart';
@@ -43,6 +41,8 @@ import 'package:voyza/screens/copy_trip_wizard.dart';
 import 'package:voyza/widgets/rotating_globe_background.dart';
 import 'package:voyza/widgets/trip_collaborators_row.dart';
 import 'package:voyza/widgets/trip_progress_block.dart';
+import 'package:voyza/screens/trip_recap_screen.dart';
+import 'package:voyza/services/celebrations_prefs.dart';
 import 'package:voyza/widgets/plan_sheet.dart';
 import 'package:voyza/utils/external_app_links.dart';
 import 'package:voyza/providers/maps_app_provider.dart';
@@ -131,22 +131,21 @@ class _TripScreenState extends ConsumerState<TripScreen> {
     }
   }
 
-  /// Shows the one-time "trip, by the numbers" recap for a trip that ended
-  /// 1–3 days ago (mirrors the trip-date-nudges post_trip window — the T+1
-  /// push brings the user back; this dialog is what they land on). One trip
-  /// per launch; each trip only ever recaps once (SharedPreferences flag).
+  /// Opens the recap page once for a trip that ended 1–3 days ago (mirrors
+  /// the trip-date-nudges post_trip window — the T+1 push brings the user
+  /// back; this is what they land on). One trip per launch; each trip only
+  /// ever recaps by itself once (SharedPreferences flag).
   Future<void> _maybeShowTripRecap() async {
     try {
       if (!mounted) return;
-      final userId = ref.read(currentUserIdProvider);
-      if (userId == null) return; // recap is a signed-in feature for now
+      // Guests too (flow plan step 8: the recap for everyone).
       final trips = await ref.read(userTripsProvider.future);
       final now = DateTime.now();
       final today = DateTime(now.year, now.month, now.day);
 
       for (final trip in trips) {
         final end = trip.endDate;
-        if (end == null) continue;
+        if (end == null || trip.datesTbd) continue;
         final endDay = DateTime(end.year, end.month, end.day);
         final daysSinceEnd = today.difference(endDay).inDays;
         if (daysSinceEnd < 1 || daysSinceEnd > 3) continue;
@@ -163,38 +162,12 @@ class _TripScreenState extends ConsumerState<TripScreen> {
         );
         if (places == 0) continue; // nothing to recap
 
-        final start = trip.startDate;
-        final days = start != null
-            ? endDay
-                    .difference(DateTime(start.year, start.month, start.day))
-                    .inDays +
-                1
-            : 1;
-        final saved =
-            await TimeSavedLedgerService.instance.totalForTrip(trip.id);
-
         await prefs.setBool(shownKey, true);
+        // Celebrations off: no recap comes up by itself; the trip card's
+        // Recap button still opens it.
+        if (!await CelebrationsPrefs.isOn()) return;
         if (!mounted) return;
-        AnalyticsService.instance.tripRecapShown();
-        // "Trip is completed — publish it?" Publishing mints the share code
-        // server-side; the code dialog follows. Already-public trips go
-        // straight to their code.
-        await showTripRecapDialog(
-          context,
-          tripName: trip.name,
-          days: days < 1 ? 1 : days,
-          places: places,
-          timeSaved: saved,
-          existingCode:
-              trip.isPublic && trip.shareCode != null ? trip.shareCode : null,
-          onPublish: () async {
-            final code = await ref
-                .read(tripRepositoryProvider)
-                .setTripPublic(trip.id, true);
-            ref.invalidate(userTripsProvider);
-            return code;
-          },
-        );
+        await openTripRecap(context, trip, source: 'auto');
         return; // at most one recap per launch
       }
     } catch (e) {
@@ -377,6 +350,10 @@ class _TripScreenState extends ConsumerState<TripScreen> {
       onOpenMap: () {
         AnalyticsService.instance.tripCardAction('open_map');
         _openTripOnMap(trip);
+      },
+      onRecap: () {
+        AnalyticsService.instance.tripCardAction('recap');
+        openTripRecap(context, trip);
       },
       onGo: (stop) {
         final app = ref.read(mapsAppProvider);

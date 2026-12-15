@@ -30,6 +30,7 @@ Added 2026-12-15 on branch `redesign/ux-flow`. Event names are sent to Google An
 | `trip_card_action` | The one button on a trip card is tapped (build step 8) | `action` (add_place, sort_into_days, optimize_day, open_map, recap); Go there counts as `directions_opened` with `source` trip_card |
 | `celebrations_switched` | The Celebrations switch on the You tab is turned on or off (build step 8) | `on` (1 or 0) |
 | `trip_ready_door` | A door on the trip-ready sheet is picked; the sheet itself still counts as `plan_card_shown` (build step 8) | `door` (share_plan, plan_together, export) |
+| `recap_shared` | Share recap on the recap page; the page itself counts as `trip_recap_shown`, now for guests too (build step 8) | `source` (trip_card, auto) |
 
 ## The two travellers
 
