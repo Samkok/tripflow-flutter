@@ -2862,12 +2862,13 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       final parts = <String>[
         routed ? '$n stop${n == 1 ? '' : 's'}' : '$n place${n == 1 ? '' : 's'}',
         if (routeLine != null)
-          routeLine
+          ...routeLine.split(' · ')
         else if (!routed && n - done >= 2 && !isPast)
           'not in order yet',
         if (done > 0) done == n ? 'all done' : '$done done',
       ];
-      summary = parts.join(' · ');
+      // Wraps only between parts ("1 done" stays whole), as on the map.
+      summary = parts.map((part) => part.replaceAll(' ', '\u00A0')).join(' · ');
     }
 
     return Row(
