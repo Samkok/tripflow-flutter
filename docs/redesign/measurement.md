@@ -27,6 +27,8 @@ Added 2026-12-15 on branch `redesign/ux-flow`. Event names are sent to Google An
 | `traveller_activated` | See below, once per install | |
 | `on_trip_traveller` | See below, once per trip | |
 | `stop_held` | A stop is held in place or let go (build step 4) | `kind` (first, last, time, none), `screen` |
+| `trip_card_action` | The one button on a trip card is tapped (build step 8) | `action` (add_place, sort_into_days, optimize_day, open_map, recap); Go there counts as `directions_opened` with `source` trip_card |
+| `celebrations_switched` | The Celebrations switch on the You tab is turned on or off (build step 8) | `on` (1 or 0) |
 
 ## The two travellers
 

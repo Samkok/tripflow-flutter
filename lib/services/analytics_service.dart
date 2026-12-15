@@ -444,6 +444,15 @@ class AnalyticsService {
   void checklistStepTapped(String step) =>
       _fire('checklist_step_tapped', {'step': step});
 
+  /// The trip card's one button (flow plan step 8): [action] is add_place,
+  /// sort_into_days, optimize_day, open_map or recap.
+  void tripCardAction(String action) =>
+      _fire('trip_card_action', {'action': action});
+
+  /// The Celebrations switch on the You tab.
+  void celebrationsSwitched(bool on) =>
+      _fire('celebrations_switched', {'on': on ? 1 : 0});
+
   /// A place search came back empty. [surface] says which search; the
   /// query itself is never sent.
   void searchNoResults(String surface) =>

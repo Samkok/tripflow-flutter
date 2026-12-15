@@ -33,6 +33,7 @@ import '../widgets/pro_status_row.dart';
 import '../core/lines.dart';
 import '../providers/passport_provider.dart';
 import '../services/celebrations_prefs.dart';
+import '../services/analytics_service.dart';
 import '../widgets/passport_card.dart';
 import 'change_email_screen.dart';
 import 'login_screen.dart';
@@ -1326,6 +1327,7 @@ class _CelebrationsTileState extends State<_CelebrationsTile> {
             ? null
             : (v) async {
                 setState(() => _on = v);
+                AnalyticsService.instance.celebrationsSwitched(v);
                 await CelebrationsPrefs.setOn(v);
               },
         secondary: Container(

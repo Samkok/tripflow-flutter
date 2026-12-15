@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voyza/models/trip.dart';
 import 'package:voyza/models/saved_location.dart';
+import 'package:voyza/models/location_model.dart' show ToLocationModel;
 import 'package:voyza/providers/user_trip_provider.dart';
 import 'package:voyza/services/trip_reminders.dart';
 import 'package:voyza/widgets/reminders_sheet.dart';
@@ -41,6 +42,10 @@ import 'package:voyza/screens/create_trip_screen.dart';
 import 'package:voyza/screens/copy_trip_wizard.dart';
 import 'package:voyza/widgets/rotating_globe_background.dart';
 import 'package:voyza/widgets/trip_collaborators_row.dart';
+import 'package:voyza/widgets/trip_progress_block.dart';
+import 'package:voyza/widgets/plan_sheet.dart';
+import 'package:voyza/utils/external_app_links.dart';
+import 'package:voyza/providers/maps_app_provider.dart';
 import 'package:voyza/screens/plan_together_screen.dart';
 import 'package:voyza/widgets/trip_skeleton.dart';
 import 'package:voyza/utils/search_text.dart';
@@ -341,6 +346,50 @@ class _TripScreenState extends ConsumerState<TripScreen> {
   /// the map lands on the day that matters (today while the trip is
   /// underway, day one otherwise) and the Map tab comes forward.
   Future<void> _openTripOnMap(Trip trip) => openTripOnMap(ref, trip);
+
+  /// The trip card's one button (flow plan 4.2): what the trip needs next.
+  Widget _progressBlock(Trip trip, {required bool canEdit, Widget? trailing}) {
+    return TripProgressBlock(
+      trip: trip,
+      canEdit: canEdit,
+      trailing: trailing,
+      onAddPlace: () {
+        AnalyticsService.instance.tripCardAction('add_place');
+        ref.read(checklistGuideRequestProvider.notifier).state =
+            ChecklistGuide.addLocations;
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => TripDetailsScreen(trip: trip)),
+        );
+      },
+      onSortIntoDays: () async {
+        AnalyticsService.instance.tripCardAction('sort_into_days');
+        await ensureMapTrip(ref, trip);
+        if (!mounted) return;
+        showPlanSheet(context, initial: PlanScope.trip, screen: 'trip');
+      },
+      onOptimizeDay: (day) async {
+        AnalyticsService.instance.tripCardAction('optimize_day');
+        await openTripOnMap(ref, trip, day: day);
+        ref.read(checklistGuideRequestProvider.notifier).state =
+            ChecklistGuide.optimizeRoute;
+      },
+      onOpenMap: () {
+        AnalyticsService.instance.tripCardAction('open_map');
+        _openTripOnMap(trip);
+      },
+      onGo: (stop) {
+        final app = ref.read(mapsAppProvider);
+        AnalyticsService.instance
+            .directionsOpened(source: 'trip_card', app: app.name, from: 'me');
+        openDirections(
+          app: app,
+          destination: stop.toLocationModel(),
+          navigate: true,
+        );
+      },
+    );
+  }
 
   Future<void> _deleteTrip(Trip trip, {bool deleteLocations = false}) async {
     try {
@@ -1495,25 +1544,11 @@ class _TripScreenState extends ConsumerState<TripScreen> {
               ),
             ),
 
-            // ── Contextual action row ──────────────────────────────────
-            const SizedBox(height: 12),
+            // ── Progress: four states, what is next, one button ──────
+            const SizedBox(height: 14),
             Padding(
               padding: const EdgeInsets.only(right: 8),
-              child: SizedBox(
-                width: double.infinity,
-                height: 42,
-                child: FilledButton.icon(
-                  onPressed: () => _openTripOnMap(trip),
-                  icon: const Icon(Icons.map_rounded, size: 18),
-                  label: const Text('Open on map'),
-                  style: FilledButton.styleFrom(
-                    textStyle: theme.textTheme.labelLarge
-                        ?.copyWith(fontWeight: FontWeight.w700),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
-                  ),
-                ),
-              ),
+              child: _progressBlock(trip, canEdit: isWriteAccess),
             ),
           ],
         ),
@@ -2008,59 +2043,41 @@ class _TripScreenState extends ConsumerState<TripScreen> {
                     ),
                   ],
 
-                  // ── Actions: primary + publish toggle ──────────────────
-                  const SizedBox(height: 12),
+                  // ── Progress: four states, what is next, one button ──
+                  // (flow plan step 8). The owner's publish toggle sits
+                  // beside the button; its label says what the tap does.
+                  const SizedBox(height: 14),
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: SizedBox(
-                            height: 42,
-                            child: FilledButton.icon(
-                              onPressed: () => _openTripOnMap(trip),
-                              icon: const Icon(Icons.map_rounded, size: 18),
-                              label: const Text('Open on map'),
-                              style: FilledButton.styleFrom(
-                                textStyle: theme.textTheme.labelLarge
-                                    ?.copyWith(fontWeight: FontWeight.w700),
-                                shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12)),
+                    child: _progressBlock(
+                      trip,
+                      canEdit: true,
+                      trailing: signedIn
+                          ? SizedBox(
+                              height: 42,
+                              child: OutlinedButton(
+                                onPressed: () => _toggleTripPublic(trip),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 14),
+                                  foregroundColor: trip.isPublic
+                                      ? theme.colorScheme.onSurfaceVariant
+                                      : primary,
+                                  side: BorderSide(
+                                      color: trip.isPublic
+                                          ? theme.dividerColor
+                                              .withValues(alpha: 0.4)
+                                          : primary.withValues(alpha: 0.5)),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12)),
+                                  textStyle: theme.textTheme.labelLarge
+                                      ?.copyWith(fontWeight: FontWeight.w700),
+                                ),
+                                child: Text(
+                                    trip.isPublic ? 'Go private' : 'Go public'),
                               ),
-                            ),
-                          ),
-                        ),
-                        // Publish toggle — the LABEL states what the tap
-                        // does, so the trip's current visibility is
-                        // readable without a separate status chip.
-                        if (signedIn) ...[
-                          const SizedBox(width: 8),
-                          SizedBox(
-                            height: 42,
-                            child: OutlinedButton(
-                              onPressed: () => _toggleTripPublic(trip),
-                              style: OutlinedButton.styleFrom(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 14),
-                                foregroundColor: trip.isPublic
-                                    ? theme.colorScheme.onSurfaceVariant
-                                    : primary,
-                                side: BorderSide(
-                                    color: trip.isPublic
-                                        ? theme.dividerColor
-                                            .withValues(alpha: 0.4)
-                                        : primary.withValues(alpha: 0.5)),
-                                shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12)),
-                                textStyle: theme.textTheme.labelLarge
-                                    ?.copyWith(fontWeight: FontWeight.w700),
-                              ),
-                              child: Text(
-                                  trip.isPublic ? 'Go private' : 'Go public'),
-                            ),
-                          ),
-                        ],
-                      ],
+                            )
+                          : null,
                     ),
                   ),
 
