@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
-import '../core/theme.dart';
-
 import '../models/trip.dart';
 import '../providers/local_active_trip_provider.dart';
 import '../providers/location_provider.dart';
@@ -261,22 +259,23 @@ class _CreateTripButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final textStyle = Theme.of(context).textTheme.titleSmall?.copyWith(
-          color: Colors.black,
+          color: scheme.onPrimary,
           fontWeight: FontWeight.w800,
           letterSpacing: 0.3,
         );
     return StaticGlow(
       shape: BoxShape.rectangle,
       borderRadius: BorderRadius.circular(_radius),
-      glowColor: AppTheme.primaryColor,
+      glowColor: scheme.primary,
       minBlur: 6,
       maxBlur: 16,
       maxSpread: 1,
       minAlpha: 0.12,
       maxAlpha: 0.35,
       child: Material(
-        color: AppTheme.primaryColor,
+        color: scheme.primary,
         borderRadius: BorderRadius.circular(_radius),
         child: InkWell(
           borderRadius: BorderRadius.circular(_radius),
@@ -300,12 +299,12 @@ class _CreateTripButton extends StatelessWidget {
                 Container(
                   width: 26,
                   height: 26,
-                  decoration: const BoxDecoration(
+                  decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: Colors.black,
+                    color: scheme.onPrimary,
                   ),
-                  child: const Icon(Icons.add_rounded,
-                      size: 20, color: AppTheme.primaryColor),
+                  child:
+                      Icon(Icons.add_rounded, size: 20, color: scheme.primary),
                 ),
                 const SizedBox(width: 10),
                 Text('Create a trip', style: textStyle),

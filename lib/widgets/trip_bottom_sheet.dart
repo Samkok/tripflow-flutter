@@ -29,10 +29,12 @@ import '../screens/trip_details_screen.dart';
 import 'plan_sheet.dart';
 import '../providers/day_distribution_provider.dart';
 import 'timing_warnings_sheet.dart';
+import '../core/lines.dart';
 import '../core/theme.dart';
 import 'leg_rail.dart';
 import 'unvisited_places_sheet.dart';
 import 'optimized_location_card.dart';
+import 'stop_line.dart';
 import 'optimize_day_button.dart';
 import 'optimize_result_card.dart';
 import 'static_glow.dart';
@@ -1248,7 +1250,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
               style: Theme.of(context)
                   .textTheme
                   .titleMedium
-                  ?.copyWith(color: AppTheme.primaryColor),
+                  ?.copyWith(color: Theme.of(context).colorScheme.primary),
             ),
             const Spacer(),
             Consumer(builder: (context, ref, _) {
@@ -1313,7 +1315,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                   Text(
                     'Route Summary', // Uses theme colors
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          color: AppTheme.primaryColor,
+                          color: Theme.of(context).colorScheme.primary,
                         ),
                   ),
                 ],
@@ -1485,7 +1487,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                   Text(
                     'Optimizing route...', // Uses theme colors
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: AppTheme.primaryColor,
+                          color: Theme.of(context).colorScheme.primary,
                         ),
                   ),
                 ],
@@ -1751,6 +1753,17 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     final canReorder = query.isEmpty &&
         (ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false);
     final selectedDay = ref.watch(selectedDateProvider);
+    // The day's line (Lines), in the colour the map gives the day.
+    final dayColor = _dayColor(context, ref, selectedDay);
+    final lastRow = visibleRows.length - 1;
+    StopLine lineAt(int idx) => StopLine(
+          color: dayColor,
+          routed: railRouteActive,
+          first: idx == 0,
+          // The loop-home travel row carries the line on below the last stop.
+          last: idx == lastRow && !(railsOn && hasReturnLeg),
+        );
+    final railLine = StopLine(color: dayColor, routed: true);
     final shownOrder = [
       for (final l in rows) l.id,
       for (final l in locations)
@@ -1777,6 +1790,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           tripId: _mapTripId,
           day: selectedDay,
           trailing: handle,
+          line: lineAt(idx),
         );
       } else {
         final pos = allNormal.indexWhere((l) => l.id == location.id);
@@ -1793,6 +1807,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                 legData: railLegDetails[legIndex],
                 from: from,
                 to: location,
+                line: railLine,
               ));
             }
           }
@@ -1809,6 +1824,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           tripId: _mapTripId,
           day: selectedDay,
           trailing: handle,
+          line: lineAt(idx),
         );
       }
       widgets.add(StopReorderTarget<LocationModel>(
@@ -1842,6 +1858,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           legData: returnData,
           from: allNormal.last,
           to: home,
+          line: railLine,
         ));
         widgets.add(Padding(
           // Generous bottom clearance — this terminal row sat too close
@@ -1918,6 +1935,12 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     return widgets;
   }
 
+  /// The colour the map gives [day] (Day 1 red, Day 2 blue…).
+  Color _dayColor(BuildContext context, WidgetRef ref, DateTime day) =>
+      ref.watch(
+          tripDayColorsProvider)[DateTime(day.year, day.month, day.day)] ??
+      LinesPalette.of(context).day(0);
+
   List<Widget> _optimizeUnderStops(BuildContext context, WidgetRef ref,
       {required List<LocationModel> stops, required bool searching}) {
     if (searching || ref.watch(allDaysModeProvider)) return const [];
@@ -1945,6 +1968,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
         stays: times.stays,
         startMinute: times.startMinute,
         margin: const EdgeInsets.fromLTRB(4, 14, 4, 0),
+        color: _dayColor(context, ref, day),
       ));
     }
     if (!cardShown) {
@@ -1958,6 +1982,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
             joinedSinceRouted(plan, [for (final l in stops) l.id]).length,
         margin: const EdgeInsets.fromLTRB(4, 16, 4, 0),
         onPressed: () => showPlanSheet(context, initial: PlanScope.day),
+        color: _dayColor(context, ref, day),
       ));
     }
     return out;

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:voyza/core/theme.dart';
 import 'package:voyza/models/user_profile.dart';
 import 'package:voyza/providers/auth_provider.dart';
 import 'package:voyza/providers/email_verified_provider.dart';
@@ -155,12 +154,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   Center(
                     child: CircleAvatar(
                       radius: 44,
-                      backgroundColor: AppTheme.primaryColor,
+                      backgroundColor: Theme.of(context).colorScheme.primary,
                       child: Text(
                         initials,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 32,
-                          color: Colors.black,
+                          color: Theme.of(context).colorScheme.onPrimary,
                           fontWeight: FontWeight.bold,
                         ),
                       ),

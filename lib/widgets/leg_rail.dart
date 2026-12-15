@@ -7,6 +7,7 @@ import '../services/analytics_service.dart';
 import '../models/transit_fare.dart';
 import '../utils/line_badge_colors.dart';
 import '../utils/marker_utils.dart';
+import 'stop_line.dart';
 import '../utils/transit_line_style.dart';
 
 /// The travel segment BETWEEN two stop cards in the trip plan list — the
@@ -21,12 +22,18 @@ class LegRail extends ConsumerWidget {
     required this.legData,
     required this.from,
     required this.to,
+    this.line,
   });
 
   final int legIndex;
   final Map<String, dynamic> legData;
   final LocationModel from;
   final LocationModel to;
+
+  /// The day's line (Lines): drawn down the rail column in the day's
+  /// colour so the stops above and below join up. Null keeps the dots and
+  /// the bar.
+  final StopLine? line;
 
   String _fact(BuildContext context) {
     final distance = ((legData['distance'] as num?) ?? 0).toDouble();
@@ -228,7 +235,7 @@ class LegRail extends ConsumerWidget {
           transit: transit,
         );
       },
-      child: Padding(
+      child: _withLine(Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(
           // Multi-segment chains stack vertically — top-align the rail bar,
@@ -243,32 +250,36 @@ class LegRail extends ConsumerWidget {
             SizedBox(
               width: 34,
               height: 34,
-              child: Center(
-                child: mode == 'walk' || mode == 'direct'
-                    ? Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          for (var i = 0; i < 3; i++)
-                            Container(
-                              width: 4,
-                              height: 4,
-                              margin: const EdgeInsets.symmetric(vertical: 2.5),
+              child: line != null
+                  // The day's line runs behind (see the Stack below).
+                  ? null
+                  : Center(
+                      child: mode == 'walk' || mode == 'direct'
+                          ? Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                for (var i = 0; i < 3; i++)
+                                  Container(
+                                    width: 4,
+                                    height: 4,
+                                    margin: const EdgeInsets.symmetric(
+                                        vertical: 2.5),
+                                    decoration: BoxDecoration(
+                                      color: railColor,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                              ],
+                            )
+                          : Container(
+                              width: 5,
+                              height: 28,
                               decoration: BoxDecoration(
                                 color: railColor,
-                                shape: BoxShape.circle,
+                                borderRadius: BorderRadius.circular(3),
                               ),
                             ),
-                        ],
-                      )
-                    : Container(
-                        width: 5,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          color: railColor,
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                      ),
-              ),
+                    ),
             ),
             const SizedBox(width: 8),
             Icon(
@@ -299,7 +310,25 @@ class LegRail extends ConsumerWidget {
                     theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.6)),
           ],
         ),
-      ),
+      )),
+    );
+  }
+
+  /// [row] with the day's line drawn down its rail column, full height.
+  Widget _withLine(Widget row) {
+    final l = line;
+    if (l == null) return row;
+    return Stack(
+      children: [
+        Positioned(
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: kStopLineColumn,
+          child: CustomPaint(painter: StopLinePainter(l, circle: false)),
+        ),
+        row,
+      ],
     );
   }
 }

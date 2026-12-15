@@ -26,7 +26,9 @@ import 'package:voyza/utils/same_day_place_guard.dart';
 import 'package:voyza/utils/trip_date_validator.dart';
 import 'package:voyza/widgets/app_toast.dart';
 import '../services/subscription_limit_service.dart';
+import 'package:voyza/core/lines.dart';
 import 'package:voyza/core/theme.dart';
+import 'package:voyza/widgets/stop_line.dart';
 
 /// The place card — one widget for the map's plan sheet and the trip page.
 ///
@@ -79,6 +81,10 @@ class OptimizedLocationCard extends ConsumerStatefulWidget {
   /// trip page makes its trip the map trip here.
   final Future<void> Function()? beforeAction;
 
+  /// The Lines look: the stop is a row on its day's line, the number in
+  /// the circle (Lines mockups, flow plan step 3). Null keeps the card.
+  final StopLine? line;
+
   const OptimizedLocationCard({
     super.key,
     required this.location,
@@ -97,6 +103,7 @@ class OptimizedLocationCard extends ConsumerStatefulWidget {
     this.siblings,
     this.onMapPressed,
     this.beforeAction,
+    this.line,
   });
 
   @override
@@ -134,6 +141,19 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     final theme = Theme.of(context);
     final primary = theme.colorScheme.primary;
     final accent = _accentColor(primary);
+
+    if (widget.line != null) {
+      return _buildLineRow(
+        context,
+        line: widget.line!,
+        photoRefs: photoRefs,
+        isHighlighted: isHighlighted,
+        isSelectionMode: isSelectionMode,
+        isSelected: isSelected,
+        hasWriteAccess: hasWriteAccess,
+        canEdit: canEdit,
+      );
+    }
 
     // A quiet solid tint: the trip-plan sheet is opaque (2026-10-12), so
     // the card needs its own contrast against the sheet's surface.
@@ -212,6 +232,138 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
                 ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The stop as a row on its day's line: the line and the circle in the
+  /// left column, the name, hours, stay and actions beside them, the photo
+  /// small on the right. Highlight and selection tint the row.
+  Widget _buildLineRow(
+    BuildContext context, {
+    required StopLine line,
+    required List<String> photoRefs,
+    required bool isHighlighted,
+    required bool isSelectionMode,
+    required bool isSelected,
+    required bool hasWriteAccess,
+    required bool canEdit,
+  }) {
+    final p = LinesPalette.of(context);
+    final hasPhotos = photoRefs.isNotEmpty;
+    final rowColor = isSelected
+        ? p.paleStrong
+        : (isHighlighted ? p.pale : Colors.transparent);
+    return RepaintBoundary(
+      child: Material(
+        color: rowColor,
+        borderRadius: BorderRadius.circular(4),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(4),
+          onTap: () => _handleTap(context, ref, isSelectionMode, isSelected),
+          onLongPress: widget.selectable
+              ? () => _handleLongPress(ref, isSelectionMode)
+              : null,
+          child: Stack(
+            children: [
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: kStopLineColumn,
+                child: CustomPaint(painter: StopLinePainter(line)),
+              ),
+              Positioned(
+                left: (kStopLineColumn - kStopCircleSize) / 2,
+                top: kStopCircleTop,
+                child: StopCircle(
+                  line: line,
+                  number: number == 0 ? 0 : (widget.showNumber ? number : null),
+                  done: location.isDone,
+                  skipped: location.isSkipped,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(
+                    left: kStopLineColumn + 8, top: 11, bottom: 14, right: 2),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _buildTitleBlock(context, p.ink,
+                                  hasPhotos: hasPhotos, line: line),
+                              if (!isSelectionMode) ...[
+                                const SizedBox(height: 2),
+                                _buildStayButton(context, canEdit),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (hasPhotos) ...[
+                          const SizedBox(width: 10),
+                          LocationPhotoThumbnail(
+                            photoRef: photoRefs.first,
+                            size: 56,
+                            extraCount: photoRefs.length > 1
+                                ? photoRefs.length - 1
+                                : null,
+                            onLoadFailed: _onPhotoLoadFailed,
+                            onTap: () => isSelectionMode
+                                ? _handleTap(
+                                    context, ref, isSelectionMode, isSelected)
+                                : showPhotoGalleryViewer(
+                                    context: context,
+                                    photoUrls: photoRefs
+                                        .map(resolveLocationPhotoUrl)
+                                        .toList(),
+                                    initialIndex: 0,
+                                    title: location.name,
+                                  ),
+                          ),
+                        ],
+                        if (widget.trailing != null) ...[
+                          const SizedBox(width: 2),
+                          widget.trailing!,
+                        ],
+                        if (isSelectionMode) ...[
+                          const SizedBox(width: 4),
+                          _buildCheckbox(ref, isSelected),
+                        ],
+                      ],
+                    ),
+                    // Full width under the row: beside the photo the three
+                    // buttons were cut to "U…".
+                    if (!isSelectionMode) ...[
+                      const SizedBox(height: 6),
+                      _buildActions(context, hasWriteAccess, canEdit,
+                          line: line),
+                    ],
+                    AnimatedSize(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOut,
+                      alignment: Alignment.topCenter,
+                      child: hasPhotos && _isExpanded
+                          ? LocationPhotoGallery(
+                              photoRefs: photoRefs,
+                              heroTagPrefix: '${location.id}_photo',
+                              title: location.name,
+                              padding: const EdgeInsets.only(top: 10),
+                              onLoadFailed: _onPhotoLoadFailed,
+                            )
+                          : const SizedBox(width: double.infinity, height: 0),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -369,18 +521,20 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
 
   /// Done · Options · Map. Done is the one-tap action on the road; the
   /// menu holds the rest; the square flies the map to this stop.
-  Widget _buildActions(
-      BuildContext context, bool hasWriteAccess, bool canEdit) {
+  Widget _buildActions(BuildContext context, bool hasWriteAccess, bool canEdit,
+      {StopLine? line}) {
     final theme = Theme.of(context);
     final primary = theme.colorScheme.primary;
+    final p = line == null ? null : LinesPalette.of(context);
 
     ButtonStyle style(Color bg) => FilledButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 10),
-          backgroundColor: bg,
+          // Lines: one pale fill for all three, square corners.
+          backgroundColor: p?.pale ?? bg,
           foregroundColor: theme.colorScheme.onSurface,
-          minimumSize: const Size(0, 40),
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          minimumSize: Size(0, p == null ? 40 : 36),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(p == null ? 12 : 4)),
           textStyle:
               theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
         );
@@ -403,7 +557,9 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
                 : Colors.green.withValues(alpha: 0.22)),
             icon: Icon(done ? Icons.undo_rounded : Icons.check_rounded,
                 size: 18,
-                color: done ? theme.colorScheme.onSurface : Colors.green),
+                color: done
+                    ? theme.colorScheme.onSurface
+                    : (line?.color ?? Colors.green)),
             label: Text(done ? 'Undo' : 'Done',
                 maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
@@ -445,7 +601,8 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
             style: style(primary.withValues(alpha: 0.18)).copyWith(
               padding: const WidgetStatePropertyAll(EdgeInsets.zero),
             ),
-            child: Icon(Icons.map_rounded, size: 20, color: primary),
+            child: Icon(Icons.map_rounded,
+                size: 20, color: p == null ? primary : p.ink),
           ),
         ),
       ],
@@ -453,12 +610,15 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
   }
 
   Widget _buildTitleBlock(BuildContext context, Color accent,
-      {required bool hasPhotos}) {
+      {required bool hasPhotos, StopLine? line}) {
     final theme = Theme.of(context);
+    final p = line == null ? null : LinesPalette.of(context);
     final mutedColor =
-        theme.textTheme.bodyMedium?.color?.withValues(alpha: 0.7);
-    final titleStyle = theme.textTheme.titleMedium?.copyWith(
-      fontWeight: FontWeight.w700,
+        p?.quiet ?? theme.textTheme.bodyMedium?.color?.withValues(alpha: 0.7);
+    final titleStyle = (p == null
+            ? theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)
+            : LinesType.heading(p.ink, size: 18).copyWith(height: 1.15))
+        ?.copyWith(
       decoration: location.isSkipped ? TextDecoration.lineThrough : null,
       color: location.isSkipped ? mutedColor : null,
     );
@@ -477,7 +637,9 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
               child: Text.rich(
                 TextSpan(
                   children: [
-                    if (location.isDone)
+                    if (line != null)
+                      const TextSpan()
+                    else if (location.isDone)
                       WidgetSpan(
                         alignment: PlaceholderAlignment.middle,
                         child: Padding(
@@ -512,7 +674,10 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
                         text: '$number. ',
                         style: titleStyle?.copyWith(color: accent),
                       ),
-                    TextSpan(text: location.name),
+                    TextSpan(
+                        text: line == null
+                            ? location.name
+                            : location.name.toUpperCase()),
                   ],
                 ),
                 style: titleStyle,
@@ -551,7 +716,8 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
             Builder(builder: (context) {
               final hoursText = _hoursSubtitle();
               final caution = hoursText == kMightBeClosedLabel;
-              const amber = Color(0xFFFFB300);
+              // Lines: the closing badge's dark amber reads on white.
+              final amber = p?.closingText ?? const Color(0xFFFFB300);
               return Expanded(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,

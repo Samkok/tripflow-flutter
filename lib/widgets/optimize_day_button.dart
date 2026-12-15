@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/lines.dart';
 import '../providers/map_ui_state_provider.dart';
 import '../providers/trip_provider.dart';
 import '../utils/trip_dates.dart';
@@ -22,6 +23,7 @@ class OptimizeDayButton extends ConsumerWidget {
     required this.onPressed,
     this.joinedSince = 0,
     this.margin = const EdgeInsets.only(top: 12),
+    this.color,
   });
 
   final DateTime day;
@@ -39,13 +41,20 @@ class OptimizeDayButton extends ConsumerWidget {
   final VoidCallback onPressed;
   final EdgeInsets margin;
 
+  /// The day's colour (Lines): the button is filled with it, and the chip
+  /// takes it once places joined the day. Null = the app's main colour.
+  final Color? color;
+
   /// Fewer places than this and there is nothing to put in order.
   static const int minStops = 2;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     final primary = theme.colorScheme.primary;
+    final fill = color ?? primary;
+    final onFill = color == null ? theme.colorScheme.onPrimary : p.onDay(fill);
     if (stopCount <= 0) return const SizedBox.shrink();
     if (stopCount < minStops) {
       final more = minStops - stopCount;
@@ -54,13 +63,12 @@ class OptimizeDayButton extends ConsumerWidget {
         child: Row(
           key: const Key('optimize-day-needs-more'),
           children: [
-            Icon(Icons.add_location_alt_rounded, size: 18, color: primary),
+            Icon(Icons.add_location_alt_outlined, size: 18, color: p.quiet),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
                 'Add $more more ${more == 1 ? 'place' : 'places'} to optimize',
-                style: theme.textTheme.bodyMedium
-                    ?.copyWith(color: primary, fontWeight: FontWeight.w600),
+                style: LinesType.body(p.quiet, size: 14),
               ),
             ),
           ],
@@ -72,14 +80,15 @@ class OptimizeDayButton extends ConsumerWidget {
     final mine =
         generating && dayKey(ref.watch(selectedDateProvider)) == dayKey(day);
     final onTap = generating ? null : onPressed;
-    if (routed) return _reoptimizeChip(theme, mine: mine, onTap: onTap);
+    if (routed) {
+      return _reoptimizeChip(theme, p, mine: mine, onTap: onTap);
+    }
     final label = mine ? 'Optimizing…' : 'Optimize $dayLabel';
     final icon = mine
-        ? const SizedBox(
+        ? SizedBox(
             width: 18,
             height: 18,
-            child: CircularProgressIndicator(
-                strokeWidth: 2.2, color: Colors.black),
+            child: CircularProgressIndicator(strokeWidth: 2.2, color: onFill),
           )
         : const Icon(Icons.route_rounded, size: 20);
     return Padding(
@@ -90,39 +99,40 @@ class OptimizeDayButton extends ConsumerWidget {
           key: const Key('optimize-day-button'),
           onPressed: onTap,
           icon: icon,
-          label: Text(label,
-              style:
-                  const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+          label: Text(label, style: LinesType.button(onFill, size: 17)),
           style: FilledButton.styleFrom(
-            backgroundColor: primary,
-            foregroundColor: Theme.of(context).colorScheme.onPrimary,
+            backgroundColor: fill,
+            foregroundColor: onFill,
+            disabledBackgroundColor: fill.withValues(alpha: 0.55),
+            disabledForegroundColor: onFill,
             padding: const EdgeInsets.symmetric(vertical: 14),
             shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
           ),
         ),
       ),
     );
   }
 
-  Widget _reoptimizeChip(ThemeData theme,
+  /// Lines: a small square-cornered chip. Quiet (a thin rule, ink text)
+  /// while the route covers every place; filled with the day's colour and
+  /// a count once places joined the day.
+  Widget _reoptimizeChip(ThemeData theme, LinesPalette p,
       {required bool mine, required VoidCallback? onTap}) {
     final changed = joinedSince > 0;
-    final color = changed
-        ? theme.colorScheme.primary
-        : theme.colorScheme.onSurfaceVariant;
+    final accent = color ?? theme.colorScheme.primary;
+    final fg = changed
+        ? (color == null ? theme.colorScheme.onPrimary : p.onDay(accent))
+        : p.ink;
     final label = mine
         ? 'Optimizing…'
         : changed
             ? 'Re-optimize · $joinedSince new '
                 '${joinedSince == 1 ? 'place' : 'places'}'
             : 'Re-optimize';
-    final shape = StadiumBorder(
-      side: BorderSide(
-        color: changed
-            ? color.withValues(alpha: 0.5)
-            : theme.colorScheme.onSurface.withValues(alpha: 0.16),
-      ),
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(4),
+      side: changed ? BorderSide.none : BorderSide(color: p.rule, width: 1.5),
     );
     return Padding(
       padding: margin,
@@ -130,13 +140,13 @@ class OptimizeDayButton extends ConsumerWidget {
         alignment: Alignment.centerLeft,
         child: Material(
           key: const Key('reoptimize-chip'),
-          color: changed ? color.withValues(alpha: 0.12) : Colors.transparent,
+          color: changed ? accent : Colors.transparent,
           shape: shape,
           child: InkWell(
             customBorder: shape,
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -145,15 +155,11 @@ class OptimizeDayButton extends ConsumerWidget {
                           width: 14,
                           height: 14,
                           child: CircularProgressIndicator(
-                              strokeWidth: 2, color: color),
+                              strokeWidth: 2, color: fg),
                         )
-                      : Icon(Icons.route_rounded, size: 16, color: color),
+                      : Icon(Icons.route_rounded, size: 16, color: fg),
                   const SizedBox(width: 6),
-                  Text(
-                    label,
-                    style: theme.textTheme.labelLarge
-                        ?.copyWith(color: color, fontWeight: FontWeight.w600),
-                  ),
+                  Text(label, style: LinesType.button(fg, size: 15)),
                 ],
               ),
             ),

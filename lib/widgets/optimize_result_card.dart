@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/lines.dart';
 import '../models/day_plan.dart';
 import '../models/day_route_summary.dart';
 import '../models/optimize_result.dart';
@@ -28,9 +29,14 @@ class OptimizeResultCard extends ConsumerWidget {
     required this.startMinute,
     this.onSeeOnMap,
     this.margin = const EdgeInsets.only(top: 10),
+    this.color,
   });
 
   final EdgeInsetsGeometry margin;
+
+  /// The day's colour (Lines): the card's edge, icon and filled button.
+  /// Null falls back to the app's main colour.
+  final Color? color;
 
   final String tripId;
   final DateTime day;
@@ -84,6 +90,7 @@ class OptimizeResultCard extends ConsumerWidget {
       startMinute: startMinute,
       onSeeOnMap: onSeeOnMap,
       margin: margin,
+      color: color,
     );
   }
 
@@ -103,9 +110,11 @@ class _CardBody extends ConsumerStatefulWidget {
     required this.startMinute,
     this.onSeeOnMap,
     required this.margin,
+    this.color,
   });
 
   final EdgeInsetsGeometry margin;
+  final Color? color;
   final OptimizeResult result;
   final Duration stays;
   final int startMinute;
@@ -152,7 +161,10 @@ class _CardBodyState extends ConsumerState<_CardBody> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final primary = theme.colorScheme.primary;
+    final p = LinesPalette.of(context);
+    final primary = widget.color ?? theme.colorScheme.primary;
+    final onPrimary =
+        widget.color != null ? p.onDay(primary) : theme.colorScheme.onPrimary;
     final muted = theme.colorScheme.onSurfaceVariant;
     final r = widget.result;
     final compare = r.hasComparison;
@@ -186,7 +198,14 @@ class _CardBodyState extends ConsumerState<_CardBody> {
     // The quicker of the two is the filled button.
     Widget button(String label, {required bool filled, VoidCallback? onTap}) =>
         filled
-            ? FilledButton(onPressed: onTap, child: Text(label))
+            ? FilledButton(
+                onPressed: onTap,
+                style: FilledButton.styleFrom(
+                  backgroundColor: primary,
+                  foregroundColor: onPrimary,
+                ),
+                child: Text(label),
+              )
             : OutlinedButton(onPressed: onTap, child: Text(label));
     final keepRoute = r.sameOrder
         ? button('Done', filled: true, onTap: () => _close('route'))
@@ -202,9 +221,9 @@ class _CardBodyState extends ConsumerState<_CardBody> {
       margin: widget.margin,
       padding: const EdgeInsets.fromLTRB(14, 10, 6, 12),
       decoration: BoxDecoration(
-        color: primary.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: primary.withValues(alpha: 0.45)),
+        color: primary.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: primary.withValues(alpha: 0.55), width: 1.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -215,9 +234,8 @@ class _CardBodyState extends ConsumerState<_CardBody> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  r.headline,
-                  style: theme.textTheme.titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w800),
+                  r.headline.toUpperCase(),
+                  style: LinesType.heading(p.ink, size: 18),
                 ),
               ),
               IconButton(
@@ -237,7 +255,7 @@ class _CardBodyState extends ConsumerState<_CardBody> {
                     children: [
                       const SizedBox(width: 72),
                       cell('Your order', color: muted),
-                      cell('New route', color: primary, strong: true),
+                      cell('New route', color: p.ink, strong: true),
                     ],
                   ),
                 row('Travel', formatTravelTime(r.yourTravel ?? Duration.zero),
@@ -307,7 +325,7 @@ class _TimingLine extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
         decoration: BoxDecoration(
           color: amber.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(4),
           border: Border.all(color: amber.withValues(alpha: 0.5)),
         ),
         child: Row(

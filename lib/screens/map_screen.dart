@@ -8,7 +8,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:ui';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
-import 'package:voyza/core/theme.dart';
 import '../widgets/add_place_sheet.dart';
 import '../widgets/map_poi_sheet.dart';
 import '../services/map_poi_taps.dart';
@@ -1912,9 +1911,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                       ),
                                       child: Row(
                                         children: [
-                                          const Icon(
+                                          Icon(
                                             Icons.search,
-                                            color: AppTheme.primaryColor,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .onSurface,
                                           ),
                                           const SizedBox(width: 12),
                                           Expanded(

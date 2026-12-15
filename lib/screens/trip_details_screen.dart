@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:voyza/core/lines.dart';
 import 'package:voyza/core/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -34,6 +35,7 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:voyza/widgets/add_place_sheet.dart';
 import 'package:voyza/widgets/optimized_location_card.dart';
+import 'package:voyza/widgets/stop_line.dart';
 import 'package:voyza/widgets/optimize_day_button.dart';
 import 'package:voyza/widgets/optimize_result_card.dart';
 import 'package:voyza/widgets/place_selection_actions.dart';
@@ -238,10 +240,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
   /// today's section exists, then aligns it just under the header.
   final GlobalKey _todayDayKey = GlobalKey();
   bool _didAutoScrollToToday = false;
-
-  /// Today's header colour on the day list — a different hue from every
-  /// other day, so the eye lands on "now" first.
-  static const Color _todayGreen = Color(0xFF34C759);
 
   /// Collapse state of the Unscheduled-bucket section (session-scoped).
   bool _unscheduledCollapsed = false;
@@ -2065,13 +2063,13 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
             Material(
               color: Colors.transparent,
               child: InkWell(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(4),
                 onTap: () => _removeLastTripDay(allDates),
                 child: Container(
                   height: 54,
                   width: 54,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(4),
                     border: Border.all(
                         color: theme.colorScheme.onSurfaceVariant
                             .withValues(alpha: 0.45),
@@ -2088,13 +2086,13 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
             child: Material(
               color: Colors.transparent,
               child: InkWell(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(4),
                 onTap: () => _addTripDayAtEnd(allDates),
                 child: Container(
                   height: 54,
                   decoration: BoxDecoration(
                     color: Colors.transparent,
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(4),
                     border: Border.all(
                         color: primary.withValues(alpha: 0.5), width: 1.4),
                   ),
@@ -2534,14 +2532,11 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     bool tripOngoing = false,
   }) {
     final labeler = _labeler;
-    final dateLabel =
-        labeler.tbd ? labeler(day) : DateFormat('MMMM dd, yyyy').format(day);
-    final theme = Theme.of(context);
-    // Adding is allowed on any day, past ones included — the folded
+    // Adding is allowed on any day, past ones included — the heading's
     // summary just switches to the past tense.
     final canAddHere = hasWriteAccess;
 
-    // Every day folds from its header (chevron on the date chip). On an
+    // Every day folds from its heading (tap it, or the chevron). On an
     // ONGOING trip every day but today starts folded, so the page opens on
     // the day being lived; on any other trip every day starts open. A
     // search shows everything — a hit inside a folded day would otherwise
@@ -2550,8 +2545,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     final isToday = labeler.isToday(day);
     final foldable = _searchQuery.isEmpty;
     final foldedByDefault = tripOngoing && !isToday;
-    // Today's header is green; every other day keeps the primary tint.
-    final accent = isToday ? _todayGreen : theme.colorScheme.primary;
     final folded = foldable && (_dayFoldOverrides[day] ?? foldedByDefault);
     void toggleFold() => setState(() => _dayFoldOverrides[day] = !folded);
 
@@ -2570,6 +2563,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         : null;
     final routeLine =
         _dayRouteLine(day, displayLocations, plan, isPast: isPast);
+    final dayColor = _dayColor(day);
 
     return Padding(
       padding: const EdgeInsets.only(top: 16, left: 16, right: 16),
@@ -2594,152 +2588,33 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
             duration: const Duration(milliseconds: 150),
             padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
-              // Unmistakable drop target: at 6% the fill was easy to miss
-              // while the eye was following the dragged card.
+              // Unmistakable drop target, in the day's colour.
               color: highlighted
-                  ? theme.colorScheme.primary.withValues(alpha: 0.16)
+                  ? dayColor.withValues(alpha: 0.12)
                   : Colors.transparent,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(6),
               border: Border.all(
-                color: highlighted
-                    ? theme.colorScheme.primary
-                    : Colors.transparent,
+                color: highlighted ? dayColor : Colors.transparent,
                 width: 2,
               ),
-              boxShadow: highlighted
-                  ? [
-                      BoxShadow(
-                        color:
-                            theme.colorScheme.primary.withValues(alpha: 0.35),
-                        blurRadius: 16,
-                      ),
-                    ]
-                  : null,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  // spaceBetween + a grouped icon Row instead of a Spacer.
-                  // A Spacer is Expanded(flex:1), so it COMPETED with the
-                  // Flexible chip for free space and capped the chip at
-                  // roughly half the header — truncating "October 05, 2026"
-                  // to "October 05, …" with the right half sitting empty.
-                  // Now the chip may use everything the icons don't.
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    // Flexible + ellipsis so a long date label at large
-                    // accessibility text scales truncates instead of
-                    // overflowing the header Row.
-                    Flexible(
-                      child: InkWell(
-                        // Foldable days toggle from the date chip (and from
-                        // the folded summary row below).
-                        onTap: foldable ? toggleFold : null,
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 6),
-                          decoration: BoxDecoration(
-                            color:
-                                accent.withValues(alpha: isToday ? 0.22 : 0.15),
-                            borderRadius: BorderRadius.circular(8),
-                            border: isToday
-                                ? Border.all(
-                                    color: accent.withValues(alpha: 0.6),
-                                    width: 1.2)
-                                : null,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (foldable) ...[
-                                Icon(
-                                  folded
-                                      ? Icons.chevron_right_rounded
-                                      : Icons.expand_more_rounded,
-                                  size: 18,
-                                  color: accent,
-                                ),
-                                const SizedBox(width: 2),
-                              ],
-                              Flexible(
-                                child: Text(
-                                  dateLabel,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelLarge?.copyWith(
-                                    color: accent,
-                                    fontWeight: isToday
-                                        ? FontWeight.w800
-                                        : FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              if (isToday) ...[
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 6, vertical: 1.5),
-                                  decoration: BoxDecoration(
-                                    color: _todayGreen,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: const Text(
-                                    'Today',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 0.3,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                              if (locations.isNotEmpty) ...[
-                                const SizedBox(width: 8),
-                                Text(
-                                  '${locations.length}',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: accent.withValues(alpha: 0.8),
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    // Grouped so the free space lands BETWEEN the chip and
-                    // the buttons, never between the buttons themselves.
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // Per-day quick-add: adds a place already scheduled
-                        // to THIS day, so empty gap days can be filled
-                        // directly (past days too).
-                        if (canAddHere)
-                          IconButton(
-                            onPressed: () => _showAddLocationForDate(day),
-                            icon: Icon(Icons.add_circle_outline,
-                                color: theme.colorScheme.primary),
-                            iconSize: 22,
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                                minWidth: 40, minHeight: 32),
-                            tooltip: 'Add a place on this day',
-                          ),
-                      ],
-                    ),
-                  ],
+                _buildDayHeading(
+                  day,
+                  locations,
+                  dayColor: dayColor,
+                  routeLine: routeLine,
+                  routed: numbers != null,
+                  isPast: isPast,
+                  isToday: isToday,
+                  folded: folded,
+                  onToggleFold: foldable ? toggleFold : null,
+                  canAdd: canAddHere,
                 ),
-                if (routeLine != null) _buildDayRouteLine(routeLine),
                 ..._buildDayTimeLines(day),
-                if (folded)
-                  _buildFoldedDaySummary(day, locations, isPast: isPast)
-                else ...[
+                if (!folded) ...[
                   const SizedBox(height: 12),
                   if (locations.isEmpty)
                     canAddHere
@@ -2753,10 +2628,14 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                   else
                     ListView.separated(
                       shrinkWrap: true,
+                      // Zero, or the list adds the phone's bottom inset
+                      // under the day's last stop.
+                      padding: EdgeInsets.zero,
                       physics: const NeverScrollableScrollPhysics(),
                       itemCount: displayLocations.length,
+                      // Rows touch, so their pieces of line join up.
                       separatorBuilder: (context, index) =>
-                          const SizedBox(height: 8),
+                          const SizedBox.shrink(),
                       // displayLocations everywhere (card, index, group) so
                       // the detail sheet's swipe-through order matches the
                       // screen.
@@ -2784,12 +2663,20 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                           day: day,
                           hasWriteAccess: hasWriteAccess,
                           routeNumber: numbers?[displayLocations[index].id],
+                          line: StopLine(
+                            color: dayColor,
+                            routed: numbers != null,
+                            first: index == 0,
+                            last: index == displayLocations.length - 1,
+                          ),
                         ),
                       ),
                     ),
                   if (locations.isNotEmpty && _searchQuery.isEmpty)
                     ..._optimizeUnderDay(day, displayLocations, plan,
-                        hasWriteAccess: hasWriteAccess, isPast: isPast),
+                        hasWriteAccess: hasWriteAccess,
+                        isPast: isPast,
+                        dayColor: dayColor),
                 ],
               ],
             ),
@@ -2809,6 +2696,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     DayPlan? plan, {
     required bool hasWriteAccess,
     required bool isPast,
+    required Color dayColor,
   }) {
     if (!hasWriteAccess || isPast) return const [];
     final remaining = [
@@ -2837,6 +2725,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
           ),
           onSeeOnMap: () => _seeDayOnMap(day),
           margin: const EdgeInsets.only(top: 12),
+          color: dayColor,
         ),
       ];
     }
@@ -2849,6 +2738,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         joinedSince:
             joinedSinceRouted(plan, [for (final l in remaining) l.id]).length,
         onPressed: () => _optimizeDay(day),
+        color: dayColor,
       ),
     ];
   }
@@ -2916,79 +2806,156 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     );
   }
 
-  Widget _buildDayRouteLine(String line) {
-    final theme = Theme.of(context);
-    final primary = theme.colorScheme.primary;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
-      child: Row(
-        children: [
-          Icon(Icons.route_rounded, size: 14, color: primary),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              line,
-              key: const Key('day-route-line'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: primary,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+  /// The day's colour, by its place in the trip (Day 1 red, Day 2 blue…),
+  /// the same colour the map gives it.
+  Color _dayColor(DateTime day) {
+    final p = LinesPalette.of(context);
+    final start = widget.trip.startDate;
+    if (start == null) return p.day(0);
+    final index = _dayKey(day).difference(_dayKey(start)).inDays;
+    return p.day(index < 0 ? 0 : index);
   }
 
-  /// One-line stand-in for a folded day — what's on it and a nudge that it
-  /// opens on tap. Tappable itself, so the whole header area unfolds, not
-  /// just the date chip. Past days read in the past tense ("was planned").
-  Widget _buildFoldedDaySummary(
+  /// A day's heading (Lines): the day's number on its colour, the date in
+  /// capitals, and one line saying what the day holds: "4 stops · 1h 1m
+  /// travel · ends 12:01 PM" once it is a route, "5 places · not in order
+  /// yet" before. Tapping the heading folds the day; + adds a place to it.
+  Widget _buildDayHeading(
     DateTime day,
     List<SavedLocation> locations, {
+    required Color dayColor,
+    required String? routeLine,
+    required bool routed,
     required bool isPast,
+    required bool isToday,
+    required bool folded,
+    required VoidCallback? onToggleFold,
+    required bool canAdd,
   }) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
+    final labeler = _labeler;
+    final number = (() {
+      final start = widget.trip.startDate;
+      if (start == null) return 1;
+      return _dayKey(day).difference(_dayKey(start)).inDays + 1;
+    })();
+    final title =
+        labeler.tbd ? labeler(day) : DateFormat('EEE d MMM').format(day);
+
     final n = locations.length;
     final done = locations.where((l) => l.isDone).length;
     final String summary;
     if (n == 0) {
-      summary = isPast ? 'Nothing was planned' : 'Nothing planned yet';
+      summary = isPast ? 'Nothing was planned' : 'No places yet';
     } else {
-      final places = '$n place${n == 1 ? '' : 's'}';
-      summary = done == 0
-          ? places
-          : done == n
-              ? '$places · all done'
-              : '$places · $done done';
+      final parts = <String>[
+        routed ? '$n stop${n == 1 ? '' : 's'}' : '$n place${n == 1 ? '' : 's'}',
+        if (routeLine != null)
+          routeLine
+        else if (!routed && n - done >= 2 && !isPast)
+          'not in order yet',
+        if (done > 0) done == n ? 'all done' : '$done done',
+      ];
+      summary = parts.join(' · ');
     }
-    final muted = theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.75);
-    return InkWell(
-      onTap: () => setState(() => _dayFoldOverrides[day] = false),
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(6, 8, 6, 2),
-        child: Row(
-          children: [
-            Icon(
-              isPast ? Icons.history_rounded : Icons.unfold_more_rounded,
-              size: 14,
-              color: muted,
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                '$summary · tap to show',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(color: muted),
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: InkWell(
+            onTap: onToggleFold,
+            borderRadius: BorderRadius.circular(4),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    margin: const EdgeInsets.only(top: 1),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: dayColor,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                    child: Text(
+                      '$number',
+                      style: LinesType.button(p.onDay(dayColor), size: 16)
+                          .copyWith(height: 1),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                title.toUpperCase(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: LinesType.heading(p.ink, size: 20)
+                                    .copyWith(height: 1.1),
+                              ),
+                            ),
+                            if (isToday) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: p.ink,
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                                child: Text('TODAY',
+                                    style:
+                                        LinesType.eyebrow(p.surface, size: 11)),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          summary,
+                          key: routeLine != null
+                              ? const Key('day-route-line')
+                              : null,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: LinesType.body(p.quiet, size: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
+          ),
         ),
-      ),
+        if (onToggleFold != null)
+          IconButton(
+            onPressed: onToggleFold,
+            icon: Icon(
+              folded ? Icons.expand_more_rounded : Icons.expand_less_rounded,
+              color: p.ink,
+            ),
+            iconSize: 22,
+            visualDensity: VisualDensity.compact,
+            tooltip: folded ? 'Show this day' : 'Fold this day',
+          ),
+        if (canAdd)
+          IconButton(
+            onPressed: () => _showAddLocationForDate(day),
+            icon: Icon(Icons.add_rounded, color: p.ink),
+            iconSize: 24,
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Add a place on this day',
+          ),
+      ],
     );
   }
 
@@ -3002,7 +2969,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(4),
         border: Border.all(color: color, width: 1.2),
       ),
       child: Row(
@@ -3242,6 +3209,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     required bool hasWriteAccess,
     DateTime? day,
     int? routeNumber,
+    StopLine? line,
   }) {
     String coordAddress(SavedLocation l) =>
         '${l.lat.toStringAsFixed(5)}, ${l.lng.toStringAsFixed(5)}';
@@ -3257,7 +3225,9 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       tripId: widget.trip.id,
       day: day,
       labeler: _labeler,
-      photosExpandedInitially: true,
+      // On a day's line the strip starts folded: open, it made every row
+      // taller than the screen. The chevron and the thumbnail open it.
+      photosExpandedInitially: line == null,
       // NOTE: `locations` has no updated_at column, so this is the ADD
       // time — labelled honestly rather than passed off as a modification.
       footnote:
@@ -3268,6 +3238,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       ],
       beforeAction: _ensureMapTrip,
       onMapPressed: () => _showOnMap(location, day),
+      line: line,
     );
   }
 

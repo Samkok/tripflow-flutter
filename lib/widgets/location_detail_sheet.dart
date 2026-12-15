@@ -33,7 +33,6 @@ import 'package:voyza/utils/trip_day_labels.dart';
 import 'package:voyza/widgets/trip_day_picker.dart';
 import 'package:voyza/widgets/trip_collaborators_row.dart';
 
-import '../core/theme.dart';
 import 'accommodation_prompts.dart';
 import 'add_to_trip_sheet.dart';
 import 'app_toast.dart';
@@ -2352,8 +2351,8 @@ class LocationDetailSheet extends ConsumerWidget {
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide:
-                    const BorderSide(color: AppTheme.primaryColor, width: 2),
+                borderSide: BorderSide(
+                    color: Theme.of(context).colorScheme.primary, width: 2),
               ),
             ),
             onSubmitted: (newName) {
@@ -2559,7 +2558,7 @@ class LocationDetailSheet extends ConsumerWidget {
       ),
       child: Column(
         children: [
-          Icon(icon, color: AppTheme.primaryColor, size: 24),
+          Icon(icon, color: Theme.of(context).colorScheme.primary, size: 24),
           const SizedBox(height: 8),
           Text(
             label,
