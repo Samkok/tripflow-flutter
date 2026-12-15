@@ -43,6 +43,7 @@ import '../services/day_distribution/distribution_models.dart';
 import '../services/day_distribution/model_bridge.dart';
 import 'trip_collaborator_provider.dart';
 import 'onboarding_checklist_provider.dart';
+import 'passport_provider.dart';
 import 'user_trip_provider.dart';
 import '../services/traveller_milestones.dart';
 
@@ -2844,7 +2845,9 @@ class TripNotifier extends StateNotifier<TripState> {
               _ref.read(realtimeActiveTripProvider).valueOrNull?.id ?? 'local';
           final dayIso = selectedDate.toIso8601String().split('T').first;
           unawaited(TimeSavedLedgerService.instance
-              .credit(dayKey: '$ledgerTripId|$dayIso', saved: timeSaved));
+              .credit(dayKey: '$ledgerTripId|$dayIso', saved: timeSaved)
+              .then(
+                  (_) => _ref.read(timeSavedVersionProvider.notifier).state++));
         }
       }
 

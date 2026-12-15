@@ -18,6 +18,8 @@ import '../services/analytics_service.dart';
 import '../services/traveller_milestones.dart';
 import '../utils/external_app_links.dart';
 import '../utils/next_stop.dart';
+import '../services/celebrations_prefs.dart';
+import 'app_toast.dart';
 
 /// The planned leg into a stop, from the day's drawn route.
 class PlannedLeg {
@@ -159,6 +161,19 @@ Future<void> markHere(
   if (closeSheetFirst) Navigator.of(context).pop();
   await trip.markLocationsAsDone({stop.id}, source: source);
   if (run == null || !nav.mounted) return;
+  // Celebrations off (the You tab): a toast says the same in one line.
+  if (!await CelebrationsPrefs.isOn()) {
+    if (!nav.mounted) return;
+    final counted = [
+      for (final l in run.stops)
+        if (!l.isSkipped) l,
+      if (!run.stops.any((l) => l.id == stop.id)) stop,
+    ];
+    final done = counted.where((l) => l.isDone || l.id == stop.id).length;
+    AppToast.success(
+        nav.context, '${stop.name} done · $done of ${counted.length} today');
+    return;
+  }
   await showStamp(nav, run: run, stamped: stop, at: now, source: source);
 }
 

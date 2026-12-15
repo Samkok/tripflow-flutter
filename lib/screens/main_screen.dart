@@ -465,7 +465,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   static const List<({IconData icon, String label})> _tabs = [
     (icon: Icons.work_outline, label: 'Trips'),
     (icon: Icons.map_outlined, label: 'Map'),
-    (icon: Icons.settings_outlined, label: 'Settings'),
+    (icon: Icons.person_outline_rounded, label: 'You'),
   ];
 
   Widget _buildCustomBottomNavBar() {

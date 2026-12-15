@@ -30,6 +30,10 @@ import '../widgets/email_verify_banner.dart';
 import '../widgets/logout_confirmation_dialog.dart';
 import '../widgets/delete_account_dialog.dart';
 import '../widgets/pro_status_row.dart';
+import '../core/lines.dart';
+import '../providers/passport_provider.dart';
+import '../services/celebrations_prefs.dart';
+import '../widgets/passport_card.dart';
 import 'change_email_screen.dart';
 import 'login_screen.dart';
 import 'profile_screen.dart';
@@ -58,88 +62,101 @@ class SettingsScreen extends ConsumerWidget {
         ),
         Scaffold(
           backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            title: const Text('Settings'),
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            centerTitle: true,
-          ),
-          body: ListView(
-            padding: const EdgeInsets.all(16.0),
-            children: [
-              // The one subscription surface: free, trial or Pro, one row.
-              const ProStatusRow(),
-              const SizedBox(height: 16),
-
-              // Profile Section
-              _buildSectionHeader(context, 'Profile'),
-              _buildProfileCard(context, ref),
-              // Unverified-email nudge — renders nothing when verified,
-              // signed out, or dismissed.
-              const EmailVerifyBanner(),
-              const SizedBox(height: 24),
-
-              // Invite friends — referral program (signed-in users only).
-              // Top of the page (owner call): the growth surface leads.
-              if (ref.watch(currentUserProvider) != null) ...[
-                _buildSectionHeader(context, 'Invite friends'),
-                _buildInviteFriendsTile(context, ref),
+          body: SafeArea(
+            bottom: false,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              children: [
+                // The You tab (flow plan 4.2): the passport on top, the
+                // settings below.
+                const _YouHeader(),
+                const SizedBox(height: 14),
+                const _PassportSection(),
                 const SizedBox(height: 24),
-              ],
+                Builder(builder: (context) {
+                  final lines = LinesPalette.of(context);
+                  return Padding(
+                    padding: const EdgeInsets.only(left: 2, bottom: 10),
+                    child: Text('SETTINGS',
+                        style: LinesType.eyebrow(lines.quiet, size: 12)),
+                  );
+                }),
+                // The one subscription surface: free, trial or Pro, one row.
+                const ProStatusRow(),
+                const SizedBox(height: 16),
 
-              // Security Section (only for signed-in users)
-              if (ref.watch(currentUserProvider) != null) ...[
-                _buildSectionHeader(context, 'Security'),
-                // A Google / Apple-only account has no password to change
-                // and its email belongs to that provider: one line saying
-                // how it signs in instead.
-                if (_signInMethods(ref).hasPassword) ...[
-                  _buildSecurityTile(context),
-                  const SizedBox(height: 12),
-                  _buildEmailTile(context, ref),
+                // Profile Section
+                _buildSectionHeader(context, 'Profile'),
+                _buildProfileCard(context, ref),
+                // Unverified-email nudge — renders nothing when verified,
+                // signed out, or dismissed.
+                const EmailVerifyBanner(),
+                const SizedBox(height: 24),
+
+                // Invite friends — referral program (signed-in users only).
+                // Top of the page (owner call): the growth surface leads.
+                if (ref.watch(currentUserProvider) != null) ...[
+                  _buildSectionHeader(context, 'Invite friends'),
+                  _buildInviteFriendsTile(context, ref),
+                  const SizedBox(height: 24),
+                ],
+
+                // Security Section (only for signed-in users)
+                if (ref.watch(currentUserProvider) != null) ...[
+                  _buildSectionHeader(context, 'Security'),
+                  // A Google / Apple-only account has no password to change
+                  // and its email belongs to that provider: one line saying
+                  // how it signs in instead.
+                  if (_signInMethods(ref).hasPassword) ...[
+                    _buildSecurityTile(context),
+                    const SizedBox(height: 12),
+                    _buildEmailTile(context, ref),
+                  ] else
+                    _buildSignInMethodTile(context, ref),
+                  const SizedBox(height: 24),
+                ],
+
+                // Preferences Section
+                _buildSectionHeader(context, 'Preferences'),
+                const _NotificationTile(),
+                const SizedBox(height: 12),
+                const _CelebrationsTile(),
+                const SizedBox(height: 12),
+                const _LocationTile(),
+                const SizedBox(height: 12),
+                const _ArrivalRadiusTile(),
+                const SizedBox(height: 12),
+                const _IncludeCurrentInFitTile(),
+                const SizedBox(height: 12),
+                // One switch today; two (usage analytics, ads measurement)
+                // in builds that measure advertising.
+                if (MeasurementConfig.adsMeasurement)
+                  const MeasurementSettingsTiles()
+                else
+                  const _AnalyticsTile(),
+                const SizedBox(height: 24),
+
+                // About Section
+                _buildSectionHeader(context, 'About'),
+                _buildTermsTile(context),
+                const SizedBox(height: 12),
+                _buildPrivacyTile(context),
+                const SizedBox(height: 12),
+                _buildRateTile(context),
+                const SizedBox(height: 12),
+                _buildFeedbackTile(context),
+                const SizedBox(height: 12),
+                const _VersionLine(),
+                const SizedBox(height: 12),
+
+                // Danger Zone - only show for authenticated users
+                if (ref.watch(currentUserProvider) != null) ...[
+                  _buildDangerSection(context, ref),
+                  const SizedBox(height: 100),
                 ] else
-                  _buildSignInMethodTile(context, ref),
-                const SizedBox(height: 24),
+                  const SizedBox(height: 100),
               ],
-
-              // Preferences Section
-              _buildSectionHeader(context, 'Preferences'),
-              const _NotificationTile(),
-              const SizedBox(height: 12),
-              const _LocationTile(),
-              const SizedBox(height: 12),
-              const _ArrivalRadiusTile(),
-              const SizedBox(height: 12),
-              const _IncludeCurrentInFitTile(),
-              const SizedBox(height: 12),
-              // One switch today; two (usage analytics, ads measurement)
-              // in builds that measure advertising.
-              if (MeasurementConfig.adsMeasurement)
-                const MeasurementSettingsTiles()
-              else
-                const _AnalyticsTile(),
-              const SizedBox(height: 24),
-
-              // About Section
-              _buildSectionHeader(context, 'About'),
-              _buildTermsTile(context),
-              const SizedBox(height: 12),
-              _buildPrivacyTile(context),
-              const SizedBox(height: 12),
-              _buildRateTile(context),
-              const SizedBox(height: 12),
-              _buildFeedbackTile(context),
-              const SizedBox(height: 12),
-              const _VersionLine(),
-              const SizedBox(height: 12),
-
-              // Danger Zone - only show for authenticated users
-              if (ref.watch(currentUserProvider) != null) ...[
-                _buildDangerSection(context, ref),
-                const SizedBox(height: 100),
-              ] else
-                const SizedBox(height: 100),
-            ],
+            ),
           ),
         ),
       ],
@@ -1197,6 +1214,137 @@ class _NotificationTileState extends State<_NotificationTile>
 
 /// Settings toggle for analytics consent. Reflects the effective state
 /// (EU/UK/CH default OFF; elsewhere ON) and lets the user opt in/out anytime.
+/// "YOU" with the person's first name on the right, over a rule.
+class _YouHeader extends ConsumerWidget {
+  const _YouHeader();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final lines = LinesPalette.of(context);
+    final me = ref.watch(currentUserIdProvider);
+    final name = me == null
+        ? null
+        : ref.watch(userProfileByIdProvider(me)).valueOrNull?.firstName;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Text('YOU', style: LinesType.title(lines.ink, size: 34)),
+            ),
+            if (name != null && name.trim().isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(name.trim(),
+                    style: LinesType.body(lines.ink, size: 14)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Container(height: 2, color: lines.ink),
+      ],
+    );
+  }
+}
+
+/// The passport; for guests, a line saying an account keeps it.
+class _PassportSection extends ConsumerWidget {
+  const _PassportSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final lines = LinesPalette.of(context);
+    final guest = ref.watch(currentUserProvider) == null;
+    return PassportCard(
+      passport: ref.watch(passportProvider),
+      isPro: ref.watch(isProProvider),
+      footer: guest
+          ? Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Your passport lives on this phone. '
+                    'An account keeps it.',
+                    style: LinesType.body(lines.quiet, size: 13),
+                  ),
+                ),
+                TextButton(
+                  key: const ValueKey('passport-keep'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const SignupScreen()),
+                  ),
+                  child: Text('CREATE ACCOUNT',
+                      style: LinesType.button(lines.ink, size: 14)),
+                ),
+              ],
+            )
+          : null,
+    );
+  }
+}
+
+/// Celebrations on or off (the stamp on a stop, the trip-ready moment).
+class _CelebrationsTile extends StatefulWidget {
+  const _CelebrationsTile();
+
+  @override
+  State<_CelebrationsTile> createState() => _CelebrationsTileState();
+}
+
+class _CelebrationsTileState extends State<_CelebrationsTile> {
+  bool? _on;
+
+  @override
+  void initState() {
+    super.initState();
+    CelebrationsPrefs.isOn().then((v) {
+      if (mounted) setState(() => _on = v);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: SwitchListTile(
+        key: const ValueKey('celebrations-switch'),
+        value: _on ?? true,
+        onChanged: _on == null
+            ? null
+            : (v) async {
+                setState(() => _on = v);
+                await CelebrationsPrefs.setOn(v);
+              },
+        secondary: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.primary.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(Icons.auto_awesome_outlined,
+              color: theme.colorScheme.primary),
+        ),
+        title: const Text('Celebrations'),
+        subtitle: const Text('The stamp on a stop and the trip-ready moment'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      ),
+    );
+  }
+}
+
 class _AnalyticsTile extends StatefulWidget {
   const _AnalyticsTile();
 
