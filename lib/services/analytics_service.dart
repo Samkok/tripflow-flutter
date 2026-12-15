@@ -334,6 +334,12 @@ class AnalyticsService {
           required String from}) =>
       _fire('directions_opened', {'source': source, 'app': app, 'from': from});
 
+  /// A stop was stamped on its day (flow plan, "On the trip"): [done] of
+  /// [total] stops of the day; [source] = here, card, sheet, arrival.
+  void stampShown(
+          {required int done, required int total, required String source}) =>
+      _fire('stamp_shown', {'done': done, 'total': total, 'source': source});
+
   /// The travel mode of one leg was changed. [mode] = walk, transit, drive,
   /// bike or moto.
   void legModeChanged(String mode) => _fire('leg_mode_changed', {'mode': mode});

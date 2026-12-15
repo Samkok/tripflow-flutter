@@ -132,11 +132,12 @@ void main() {
         reason: 'copying out of a past day is always allowed');
   });
 
-  testWidgets('today\'s next stop leads with Go', (tester) async {
+  testWidgets('today\'s next stop: I\'m here, then Go', (tester) async {
     await _pump(tester, day: _today, isNextStop: true);
     expect(find.byKey(const ValueKey('go_l1')), findsOneWidget);
-    expect(tester.getTopLeft(find.text('Go')).dx,
-        lessThan(tester.getTopLeft(find.text('Done')).dx));
+    expect(find.text('Done'), findsNothing, reason: "I'm here is its Done");
+    expect(tester.getTopLeft(find.text("I'm here")).dx,
+        lessThan(tester.getTopLeft(find.text('Go')).dx));
   });
 
   testWidgets('no Go on other stops', (tester) async {

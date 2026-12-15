@@ -38,6 +38,7 @@ import 'package:voyza/models/day_plan.dart' show orderByPlan;
 import 'package:voyza/providers/day_plan_provider.dart';
 import 'package:voyza/utils/next_stop.dart';
 import 'package:voyza/widgets/directions_sheet.dart';
+import 'package:voyza/widgets/stamp_sheet.dart';
 import 'package:voyza/widgets/trip_collaborators_row.dart';
 
 import 'accommodation_prompts.dart';
@@ -773,8 +774,17 @@ class LocationDetailSheet extends ConsumerWidget {
                 enabled: hasWriteAccess,
                 onTap: () {
                   final notifier = ref.read(tripProvider.notifier);
+                  final today = DateTime.now();
                   if (updatedLocation.isDone) {
                     notifier.unmarkLocationsAsDone({updatedLocation.id});
+                  } else if (updatedLocation.isActiveOnDate(
+                      DateTime(today.year, today.month, today.day))) {
+                    // Today's stop: the same as "I'm here", a stamp lands
+                    // (flow plan, "On the trip").
+                    markHere(context, ref, updatedLocation,
+                        source: 'sheet',
+                        dayStops: locationsForDate,
+                        closeSheetFirst: true);
                   } else {
                     notifier.markLocationsAsDone({updatedLocation.id},
                         source: 'sheet');

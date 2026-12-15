@@ -1445,14 +1445,14 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
 
     final allDates = _buildAllDates(locations);
 
-    // Ongoing trip = it has started and today is on or before its last day.
-    // Only then does every day except today fold up (the page opens on
-    // "now", with the rest a tap away); on a finished trip EVERY day is
-    // past, and folding them all would hide the whole memory of the trip.
+    // Ongoing trip = today is one of its days, the first included (flow
+    // plan, "On the trip": the page opens on today; it used to wait for
+    // day 2). Only then does every day except today fold up (the page
+    // opens on "now", with the rest a tap away); on a finished trip EVERY
+    // day is past, and folding them all would hide the whole memory of
+    // the trip.
     final today = _dayKey(DateTime.now());
-    final tripOngoing = allDates.isNotEmpty &&
-        allDates.first.isBefore(today) &&
-        !allDates.last.isBefore(today);
+    final tripOngoing = tripUnderWay(allDates, today);
     if (tripOngoing && _searchQuery.isEmpty) _scheduleAutoScrollToToday();
 
     // If the trip has no date range AND no locations anywhere (days or the

@@ -6,12 +6,13 @@ Added 2026-12-15 on branch `redesign/ux-flow`. Event names are sent to Google An
 
 | Event | When | Parameters |
 |---|---|---|
-| `stop_done` | Stops are ticked done | `count`, `on_trip_day` (1 when it happens on one of the trip's own days), `source` (card, sheet, select, arrival) |
+| `stop_done` | Stops are ticked done | `count`, `on_trip_day` (1 when it happens on one of the trip's own days), `source` (card, sheet, select, arrival, here: the "I'm here" button on today's next stop) |
 | `stop_undone` | A done tick is taken back | `count` |
 | `leg_opened` | The travel sheet between two stops opens | `source` (map, list, directions) |
 | `leg_mode_changed` | One leg's travel mode is changed | `mode` (walk, transit, drive, bike, moto) |
 | `leg_route_changed` | Another route option is picked for one leg | |
-| `directions_opened` | Directions are handed to a maps app (build step 6) | `source` (place_sheet, leg_sheet, go), `app` (google, apple), `from` (me, stop) |
+| `directions_opened` | Directions are handed to a maps app (build step 6) | `source` (place_sheet, leg_sheet, go, stamp), `app` (google, apple), `from` (me, stop) |
+| `stamp_shown` | A stop on today is marked and the stamp lands (build step 6) | `done`, `total` (the day's stops, skipped ones left out), `source` (here, card, sheet, arrival) |
 | `buddy_invited` | A buddy is added or invited | `permission` (write, read), `result` (added, invited) |
 | `map_trip_switched` | The map starts showing another trip | `source` (open_on_map, switch_sheet, trip_page, no_trip, other) |
 | `trip_exported` | The trip is exported | `format` (pdf, csv); route cards keep their own events |

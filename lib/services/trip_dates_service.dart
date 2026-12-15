@@ -6,7 +6,9 @@ import '../models/saved_location.dart';
 import '../models/trip.dart';
 import '../providers/auth_provider.dart';
 import '../providers/day_plan_provider.dart';
+import '../providers/local_active_trip_provider.dart';
 import '../providers/location_provider.dart';
+import '../providers/map_ui_state_provider.dart';
 import '../providers/user_trip_provider.dart';
 import '../utils/fingerprint_utils.dart';
 import '../utils/trip_dates.dart';
@@ -55,7 +57,18 @@ class TripDatesService {
       );
     }
     ref.invalidate(userTripsProvider);
+    _followOnMap(ref, trip.id, oldStart, oldEnd, newStart);
     return trip.copyWith(startDate: newStart, endDate: newEnd, datesTbd: false);
+  }
+
+  /// The map's day moves with its trip: on "Day 2" before, on Day 2 after
+  /// (it stayed on the 2100 placeholder day, an empty plan).
+  static void _followOnMap(WidgetRef ref, String tripId, DateTime oldStart,
+      DateTime oldEnd, DateTime newStart) {
+    if (ref.read(localActiveTripIdProvider) != tripId) return;
+    final moved = dayAfterTripShift(
+        ref.read(selectedDateProvider), oldStart, oldEnd, newStart);
+    if (moved != null) ref.read(selectedDateProvider.notifier).state = moved;
   }
 
   /// Takes the dates OFF [trip]: Day 1 moves onto the anchor, every stop
@@ -104,6 +117,7 @@ class TripDatesService {
       );
     }
     ref.invalidate(userTripsProvider);
+    _followOnMap(ref, trip.id, oldStart, oldEnd, anchor);
     return trip.copyWith(startDate: anchor, endDate: newEnd, datesTbd: true);
   }
 

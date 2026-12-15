@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:ui';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
+import '../widgets/stamp_sheet.dart';
 import '../widgets/add_place_sheet.dart';
 import '../widgets/map_poi_sheet.dart';
 import '../services/map_poi_taps.dart';
@@ -708,9 +709,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           icon: Icon(Icons.place_rounded,
               color: Theme.of(ctx).colorScheme.primary, size: 34),
-          title: Text('You\'re at ${arrived.name}!'),
-          content: const Text('Looks like you\'ve arrived. Mark this stop as '
-              'done so your route stays up to date?'),
+          title: Text('You\'re at ${arrived.name}'),
+          content: const Text('Looks like you\'ve arrived. Tap "I\'m here" '
+              'to stamp it and see your next stop.'),
           actionsAlignment: MainAxisAlignment.center,
           actions: [
             // The primary action is deliberately the big, filled, full-width
@@ -719,8 +720,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
               width: double.infinity,
               child: FilledButton.icon(
                 onPressed: () => Navigator.of(ctx).pop(true),
-                icon: const Icon(Icons.check_circle_outline),
-                label: const Text('Mark as done'),
+                icon: const Icon(Icons.check_rounded),
+                label: const Text("I'm here"),
               ),
             ),
             TextButton(
@@ -731,12 +732,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
         ),
       );
       if (markDone == true && mounted) {
-        await ref
-            .read(tripProvider.notifier)
-            .markLocationsAsDone({arrived.id}, source: 'arrival');
-        if (mounted) {
-          AppToast.success(context, '${arrived.name} marked as done ✓');
-        }
+        // The same as "I'm here" on the card: a stamp lands with the next
+        // stop under it (flow plan, "On the trip").
+        AppHaptics.medium();
+        await markHere(context, ref, arrived, source: 'arrival');
       }
     } finally {
       _arrivalDialogOpen = false;

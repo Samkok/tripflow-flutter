@@ -25,6 +25,8 @@ import 'package:voyza/utils/date_picker_utils.dart';
 import 'package:voyza/utils/same_day_place_guard.dart';
 import 'package:voyza/utils/trip_date_validator.dart';
 import 'package:voyza/widgets/app_toast.dart';
+import 'stamp_sheet.dart';
+import '../utils/next_stop.dart';
 import '../services/analytics_service.dart';
 import '../utils/external_app_links.dart';
 import '../providers/maps_app_provider.dart';
@@ -315,84 +317,130 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
               Padding(
                 padding: const EdgeInsets.only(
                     left: kStopLineColumn + 8, top: 11, bottom: 14, right: 2),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _buildTitleBlock(context, p.ink,
-                                  hasPhotos: hasPhotos, line: line),
-                              if (!isSelectionMode) ...[
-                                const SizedBox(height: 2),
-                                _buildStayButton(context, canEdit),
+                child: _nextStopFrame(
+                  context,
+                  line,
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _buildTitleBlock(context, p.ink,
+                                    hasPhotos: hasPhotos, line: line),
+                                if (!isSelectionMode) ...[
+                                  const SizedBox(height: 2),
+                                  _buildStayButton(context, canEdit),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
-                        ),
-                        if (hasPhotos) ...[
-                          const SizedBox(width: 10),
-                          LocationPhotoThumbnail(
-                            photoRef: photoRefs.first,
-                            size: 56,
-                            extraCount: photoRefs.length > 1
-                                ? photoRefs.length - 1
-                                : null,
-                            onLoadFailed: _onPhotoLoadFailed,
-                            onTap: () => isSelectionMode
-                                ? _handleTap(
-                                    context, ref, isSelectionMode, isSelected)
-                                : showPhotoGalleryViewer(
-                                    context: context,
-                                    photoUrls: photoRefs
-                                        .map(resolveLocationPhotoUrl)
-                                        .toList(),
-                                    initialIndex: 0,
-                                    title: location.name,
-                                  ),
-                          ),
-                        ],
-                        if (widget.trailing != null) ...[
-                          const SizedBox(width: 2),
-                          widget.trailing!,
-                        ],
-                        if (isSelectionMode) ...[
-                          const SizedBox(width: 4),
-                          _buildCheckbox(ref, isSelected),
-                        ],
-                      ],
-                    ),
-                    // Full width under the row: beside the photo the three
-                    // buttons were cut to "U…".
-                    if (!isSelectionMode) ...[
-                      const SizedBox(height: 6),
-                      _buildActions(context, hasWriteAccess, canEdit,
-                          line: line),
-                    ],
-                    AnimatedSize(
-                      duration: const Duration(milliseconds: 200),
-                      curve: Curves.easeOut,
-                      alignment: Alignment.topCenter,
-                      child: hasPhotos && _isExpanded
-                          ? LocationPhotoGallery(
-                              photoRefs: photoRefs,
-                              heroTagPrefix: '${location.id}_photo',
-                              title: location.name,
-                              padding: const EdgeInsets.only(top: 10),
+                          if (hasPhotos) ...[
+                            const SizedBox(width: 10),
+                            LocationPhotoThumbnail(
+                              photoRef: photoRefs.first,
+                              size: 56,
+                              extraCount: photoRefs.length > 1
+                                  ? photoRefs.length - 1
+                                  : null,
                               onLoadFailed: _onPhotoLoadFailed,
-                            )
-                          : const SizedBox(width: double.infinity, height: 0),
-                    ),
-                  ],
+                              onTap: () => isSelectionMode
+                                  ? _handleTap(
+                                      context, ref, isSelectionMode, isSelected)
+                                  : showPhotoGalleryViewer(
+                                      context: context,
+                                      photoUrls: photoRefs
+                                          .map(resolveLocationPhotoUrl)
+                                          .toList(),
+                                      initialIndex: 0,
+                                      title: location.name,
+                                    ),
+                            ),
+                          ],
+                          if (widget.trailing != null) ...[
+                            const SizedBox(width: 2),
+                            widget.trailing!,
+                          ],
+                          if (isSelectionMode) ...[
+                            const SizedBox(width: 4),
+                            _buildCheckbox(ref, isSelected),
+                          ],
+                        ],
+                      ),
+                      // Full width under the row: beside the photo the three
+                      // buttons were cut to "U…".
+                      if (!isSelectionMode) ...[
+                        const SizedBox(height: 6),
+                        _buildActions(context, hasWriteAccess, canEdit,
+                            line: line),
+                      ],
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOut,
+                        alignment: Alignment.topCenter,
+                        child: hasPhotos && _isExpanded
+                            ? LocationPhotoGallery(
+                                photoRefs: photoRefs,
+                                heroTagPrefix: '${location.id}_photo',
+                                title: location.name,
+                                padding: const EdgeInsets.only(top: 10),
+                                onLoadFailed: _onPhotoLoadFailed,
+                              )
+                            : const SizedBox(width: double.infinity, height: 0),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  /// Today's next stop on the line (Lines "Today" mockup): framed in the
+  /// day's colour under "NEXT STOP", with how far it is from the phone.
+  /// Other rows pass through.
+  Widget _nextStopFrame(BuildContext context, StopLine line, Widget child) {
+    if (!_nextUp) return child;
+    final p = LinesPalette.of(context);
+    final device = ref.watch(tripProvider.select((s) => s.currentLocation));
+    return Container(
+      key: ValueKey('next_stop_${location.id}'),
+      decoration: BoxDecoration(
+        color: p.surface,
+        border: Border.all(color: line.color, width: 2),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      padding: const EdgeInsets.fromLTRB(10, 8, 8, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text('NEXT STOP', style: LinesType.eyebrow(line.color, size: 11)),
+              const Spacer(),
+              if (device != null)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  color: line.color,
+                  child: Text(
+                    awayLabel(device, location.coordinates).toUpperCase(),
+                    key: ValueKey('away_${location.id}'),
+                    style: LinesType.eyebrow(Colors.white, size: 11),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          child,
+        ],
       ),
     );
   }
@@ -417,6 +465,16 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     if (widget.tripId != null) return null;
     return ref.watch(selectedDateProvider);
   }
+
+  /// The row's day is today.
+  bool _isToday() {
+    final day = _gateDay() ?? location.scheduledDate;
+    return day != null && _sameDay(day, DateTime.now());
+  }
+
+  /// Today's next stop, not yet done or skipped.
+  bool get _nextUp =>
+      widget.isNextStop && !location.isDone && !location.isSkipped;
 
   bool _isPastDay() {
     final day = _gateDay();
@@ -567,12 +625,48 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
         );
 
     final done = location.isDone;
-    final go = widget.isNextStop && !done && !location.isSkipped;
+    final nextUp = _nextUp;
+    final onToday = _isToday();
+    void markDone(String source) => _run(() => onToday
+        ? markHere(context, ref, location,
+            source: source, dayStops: widget.siblings)
+        : ref
+            .read(tripProvider.notifier)
+            .markLocationsAsDone({location.id}, source: source));
+    final shape = RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(p == null ? 12 : 4));
+    final strong =
+        theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700);
     return Row(
       children: [
-        if (go) ...[
+        if (nextUp) ...[
+          // Today's next stop (flow plan, "On the trip"): "I'm here" marks
+          // it and stamps it; "Go" hands directions to a maps app.
           Expanded(
             child: FilledButton.icon(
+              key: ValueKey('here_${location.id}'),
+              onPressed: !hasWriteAccess
+                  ? null
+                  : () {
+                      AppHaptics.medium();
+                      markDone('here');
+                    },
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                backgroundColor: line?.color ?? primary,
+                foregroundColor: Colors.white,
+                minimumSize: Size(0, p == null ? 40 : 36),
+                shape: shape,
+                textStyle: strong,
+              ),
+              icon: const Icon(Icons.check_rounded, size: 18),
+              label: const Text("I'm here",
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
               key: ValueKey('go_${location.id}'),
               onPressed: () {
                 AppHaptics.light();
@@ -586,85 +680,102 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
                   navigate: true,
                 );
               },
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                backgroundColor: p?.ink ?? primary,
-                foregroundColor: p?.surface ?? theme.colorScheme.onPrimary,
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                foregroundColor: p?.ink ?? primary,
+                side: BorderSide(color: p?.ink ?? primary, width: 1.5),
                 minimumSize: Size(0, p == null ? 40 : 36),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(p == null ? 12 : 4)),
-                textStyle: theme.textTheme.labelLarge
-                    ?.copyWith(fontWeight: FontWeight.w700),
+                shape: shape,
+                textStyle: strong,
               ),
-              icon: const Icon(Icons.navigation_rounded, size: 18),
+              icon: const Icon(Icons.navigation_outlined, size: 18),
               label: const Text('Go', maxLines: 1),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ] else ...[
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: !hasWriteAccess
+                  ? null
+                  : () => done
+                      ? _run(() => ref
+                          .read(tripProvider.notifier)
+                          .unmarkLocationsAsDone({location.id}))
+                      : markDone('card'),
+              style: style(done
+                  ? theme.colorScheme.onSurface.withValues(alpha: 0.10)
+                  : Colors.green.withValues(alpha: 0.22)),
+              icon: Icon(done ? Icons.undo_rounded : Icons.check_rounded,
+                  size: 18,
+                  color: done
+                      ? theme.colorScheme.onSurface
+                      : (line?.color ?? Colors.green)),
+              label: Text(done ? 'Undo' : 'Done',
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
           ),
           const SizedBox(width: 10),
         ],
-        Expanded(
-          child: FilledButton.icon(
-            onPressed: !hasWriteAccess
-                ? null
-                : () => _run(() {
-                      final notifier = ref.read(tripProvider.notifier);
-                      return done
-                          ? notifier.unmarkLocationsAsDone({location.id})
-                          : notifier.markLocationsAsDone({location.id});
-                    }),
-            style: style(done
-                ? theme.colorScheme.onSurface.withValues(alpha: 0.10)
-                : Colors.green.withValues(alpha: 0.22)),
-            icon: Icon(done ? Icons.undo_rounded : Icons.check_rounded,
-                size: 18,
-                color: done
-                    ? theme.colorScheme.onSurface
-                    : (line?.color ?? Colors.green)),
-            label: Text(done ? 'Undo' : 'Done',
-                maxLines: 1, overflow: TextOverflow.ellipsis),
+        if (nextUp)
+          // The next stop's two buttons get the width; Options shrinks to
+          // a square (flow plan: Skip and the rest stay in Options).
+          SizedBox(
+            width: 44,
+            child: _buildOptionsButton(
+              context,
+              ref,
+              style(theme.colorScheme.onSurface.withValues(alpha: 0.10))
+                  .copyWith(
+                      padding: const WidgetStatePropertyAll(EdgeInsets.zero)),
+              hasWriteAccess: hasWriteAccess,
+              canEdit: canEdit,
+              compact: true,
+            ),
+          )
+        else
+          Expanded(
+            child: _buildOptionsButton(
+              context,
+              ref,
+              style(theme.colorScheme.onSurface.withValues(alpha: 0.10)),
+              hasWriteAccess: hasWriteAccess,
+              canEdit: canEdit,
+            ),
           ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _buildOptionsButton(
-            context,
-            ref,
-            style(theme.colorScheme.onSurface.withValues(alpha: 0.10)),
-            hasWriteAccess: hasWriteAccess,
-            canEdit: canEdit,
-          ),
-        ),
-        const SizedBox(width: 10),
         // Square map button: collapses the plan sheet and flies the camera
         // to this stop (request consumed by MapScreen); the trip page
-        // hands in its own.
-        SizedBox(
-          width: 44,
-          child: FilledButton(
-            onPressed: widget.onMapPressed ??
-                () {
-                  // The camera must land on a day where this stop's pin exists.
-                  // If the selected day doesn't include it (and we're not in
-                  // All-days view, which shows everything), jump the day strip
-                  // to the stop's scheduled day first.
-                  final sched = widget.location.scheduledDate;
-                  if (sched != null &&
-                      !ref.read(allDaysModeProvider) &&
-                      !widget.location
-                          .isActiveOnDate(ref.read(selectedDateProvider))) {
-                    ref.read(selectedDateProvider.notifier).state =
-                        DateTime(sched.year, sched.month, sched.day);
-                  }
-                  ref.read(mapZoomToLocationRequestProvider.notifier).state =
-                      MapZoomToLocationRequest(widget.location.coordinates);
-                },
-            style: style(primary.withValues(alpha: 0.18)).copyWith(
-              padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+        // hands in its own. The next stop's card keeps to its two buttons.
+        if (!nextUp) ...[
+          const SizedBox(width: 10),
+          SizedBox(
+            width: 44,
+            child: FilledButton(
+              onPressed: widget.onMapPressed ??
+                  () {
+                    // The camera must land on a day where this stop's pin exists.
+                    // If the selected day doesn't include it (and we're not in
+                    // All-days view, which shows everything), jump the day strip
+                    // to the stop's scheduled day first.
+                    final sched = widget.location.scheduledDate;
+                    if (sched != null &&
+                        !ref.read(allDaysModeProvider) &&
+                        !widget.location
+                            .isActiveOnDate(ref.read(selectedDateProvider))) {
+                      ref.read(selectedDateProvider.notifier).state =
+                          DateTime(sched.year, sched.month, sched.day);
+                    }
+                    ref.read(mapZoomToLocationRequestProvider.notifier).state =
+                        MapZoomToLocationRequest(widget.location.coordinates);
+                  },
+              style: style(primary.withValues(alpha: 0.18)).copyWith(
+                padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+              ),
+              child: Icon(Icons.map_rounded,
+                  size: 20, color: p == null ? primary : p.ink),
             ),
-            child: Icon(Icons.map_rounded,
-                size: 20, color: p == null ? primary : p.ink),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -976,6 +1087,7 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     ButtonStyle style, {
     required bool hasWriteAccess,
     required bool canEdit,
+    bool compact = false,
   }) {
     return _buildPopupMenu(
       context,
@@ -993,7 +1105,10 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
               style.foregroundColor?.resolve({}) ??
               Theme.of(context).colorScheme.onSurface),
         ),
-        child: const Text('Options', maxLines: 1),
+        child: compact
+            ? const Icon(Icons.more_horiz_rounded,
+                size: 22, semanticLabel: 'Options')
+            : const Text('Options', maxLines: 1),
       ),
     );
   }
