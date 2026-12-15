@@ -12,6 +12,11 @@ import '../providers/trip_simulation_provider.dart';
 import '../utils/geo_utils.dart';
 import '../services/leg_mode_prefs.dart';
 import '../services/places_service.dart';
+import '../core/lines.dart';
+import '../models/location_model.dart';
+import '../providers/all_days_route_provider.dart' show tripDayColorsProvider;
+import '../utils/optimize_sheet_text.dart';
+import '../utils/trip_dates.dart' show dayKey;
 
 /// The day planner: where today's route starts (and ends), then
 /// Optimize. Hosted by the Plan sheet's "This day" segment. Lays out:
@@ -25,13 +30,14 @@ import '../services/places_service.dart';
 class DayPlanPanel extends ConsumerStatefulWidget {
   const DayPlanPanel({
     super.key,
-    required this.scrollController,
+    this.scrollController,
     required this.isReoptimizing,
     this.screen = 'map',
   });
 
-  /// The host sheet's controller, so the list drags the sheet.
-  final ScrollController scrollController;
+  /// The host sheet's controller, if the sheet is draggable; the Optimize
+  /// sheet sizes itself to the panel instead (board App-07).
+  final ScrollController? scrollController;
   final bool isReoptimizing;
 
   /// Where Optimize was pressed, 'map' or 'trip': the card after it shows
@@ -53,6 +59,7 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
   void _pickStart(String? v) => setState(() {
         _selectedStartId = v;
         _userPickedStart = true;
+        _startOpen = false;
       });
 
   /// Optional "end the day at" stop (null = let the optimizer decide).
@@ -74,10 +81,11 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
   /// traveller's tolerance, not the trip's), fed into the routing ladder.
   double _maxWalkMeters = LegModePrefs.defaultMaxWalkMeters.toDouble();
 
-  /// Where the day starts and ends comes filled in, one line with a tap
-  /// to change it (flow plan, step 3): the picked start is right most of
+  /// Where the day starts and ends come filled in, one box each with a
+  /// tap to change it (board App-07): the picked start is right most of
   /// the time.
-  bool _startEndOpen = false;
+  bool _startOpen = false;
+  bool _endOpen = false;
 
   /// Start time, travel style and max walk sit behind "More options". All
   /// three are remembered: the style per trip and the walk on this phone,
@@ -126,85 +134,102 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
   }
 
   Widget _buildTravelStyleRow(BuildContext context, String tripId) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     const options = [
       ('auto', Icons.auto_awesome_rounded, 'Auto'),
       ('walk', Icons.directions_walk_rounded, 'Walking city'),
       ('transit', Icons.directions_transit_rounded, 'Public transport'),
       ('drive', Icons.directions_car_rounded, 'Road trip'),
     ];
+    Widget chip(String value, IconData icon, String label) {
+      final on = _travelProfile == value;
+      final fg = on ? p.surface : p.ink;
+      final shape = RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(4),
+        side: on ? BorderSide.none : BorderSide(color: p.rule, width: 1.5),
+      );
+      return Material(
+        key: Key('travel-style-$value'),
+        color: on ? p.ink : p.surface,
+        shape: shape,
+        child: InkWell(
+          customBorder: shape,
+          onTap: () => _setTravelProfile(tripId, value),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 16, color: fg),
+                const SizedBox(width: 6),
+                Text(label.toUpperCase(),
+                    style: LinesType.button(fg, size: 14)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _sectionLabel(context, 'Travel style'),
         Wrap(
           spacing: 8,
+          runSpacing: 8,
           children: [
             for (final (value, icon, label) in options)
-              ChoiceChip(
-                selected: _travelProfile == value,
-                showCheckmark: false,
-                avatar: Icon(icon,
-                    size: 16,
-                    color: _travelProfile == value
-                        ? theme.colorScheme.onPrimary
-                        : theme.colorScheme.primary),
-                label: Text(label),
-                labelStyle: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: _travelProfile == value
-                      ? theme.colorScheme.onPrimary
-                      : theme.textTheme.bodyMedium?.color,
-                ),
-                selectedColor: theme.colorScheme.primary,
-                backgroundColor: theme.cardColor.withValues(alpha: 0.6),
-                side: BorderSide(
-                  color: _travelProfile == value
-                      ? theme.colorScheme.primary
-                      : theme.dividerColor.withValues(alpha: 0.5),
-                ),
-                onSelected: (_) => _setTravelProfile(tripId, value),
-              ),
+              chip(value, icon, label),
           ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         // ── Travel preferences ────────────────────────────────────────
         _sectionLabel(context, 'Max walk between stops'),
         Row(
           children: [
             Expanded(
-              child: Slider(
-                value: _maxWalkMeters.clamp(
-                    LegModePrefs.minMaxWalkMeters.toDouble(),
-                    LegModePrefs.maxMaxWalkMeters.toDouble()),
-                min: LegModePrefs.minMaxWalkMeters.toDouble(),
-                max: LegModePrefs.maxMaxWalkMeters.toDouble(),
-                divisions: (LegModePrefs.maxMaxWalkMeters -
-                        LegModePrefs.minMaxWalkMeters) ~/
-                    100,
-                label: _maxWalkLabel,
-                onChanged: (v) => setState(() => _maxWalkMeters = v),
-                onChangeEnd: (v) => LegModePrefs.setMaxWalkMeters(v.round()),
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  activeTrackColor: p.ink,
+                  inactiveTrackColor: p.rule,
+                  thumbColor: p.ink,
+                  overlayColor: p.ink.withValues(alpha: 0.08),
+                  valueIndicatorColor: p.ink,
+                  activeTickMarkColor: p.surface.withValues(alpha: 0.5),
+                  inactiveTickMarkColor: p.quiet.withValues(alpha: 0.4),
+                ),
+                child: Slider(
+                  value: _maxWalkMeters.clamp(
+                      LegModePrefs.minMaxWalkMeters.toDouble(),
+                      LegModePrefs.maxMaxWalkMeters.toDouble()),
+                  min: LegModePrefs.minMaxWalkMeters.toDouble(),
+                  max: LegModePrefs.maxMaxWalkMeters.toDouble(),
+                  divisions: (LegModePrefs.maxMaxWalkMeters -
+                          LegModePrefs.minMaxWalkMeters) ~/
+                      100,
+                  label: _maxWalkLabel,
+                  onChanged: (v) => setState(() => _maxWalkMeters = v),
+                  onChangeEnd: (v) => LegModePrefs.setMaxWalkMeters(v.round()),
+                ),
               ),
             ),
             SizedBox(
-              width: 56,
+              width: 64,
               child: Text(
                 _maxWalkLabel,
                 textAlign: TextAlign.end,
-                style: theme.textTheme.bodyMedium
-                    ?.copyWith(fontWeight: FontWeight.w700),
+                style: LinesType.button(p.ink, size: 16),
               ),
             ),
           ],
         ),
         Padding(
-          padding: const EdgeInsets.only(left: 4),
+          padding: const EdgeInsets.only(left: 2),
           child: Text(
             'Longer hops get a ride instead. Ignored when your travel '
             'style is Walking city.',
-            style: theme.textTheme.bodySmall
-                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            style: LinesType.body(p.quiet, size: 13),
           ),
         ),
       ],
@@ -248,7 +273,6 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final tripState = ref.watch(tripProvider);
     final selectedDate = ref.watch(selectedDateProvider);
     final activeTrip = ref.watch(realtimeActiveTripProvider).valueOrNull;
@@ -360,125 +384,115 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
     }
 
     final scrollController = widget.scrollController;
-    // One line for the folded start/end tiles.
+    final p = LinesPalette.of(context);
+    String clock(int m) => formatMinuteOfDay(context, m);
+    final leave = ref.watch(effectiveTripStartTimeProvider);
+    final leaveAt = clock(leave.hour * 60 + leave.minute);
+
+    // ── The START box ──────────────────────────────────────────────────
     var startName = 'Pick a stop';
+    LocationModel? startPlace;
     if (_selectedStartId == 'current_location') {
       startName = 'My current location';
     } else {
       for (final l in dayStops) {
         if (l.id == _selectedStartId) {
           startName = l.name;
+          startPlace = l;
           break;
         }
       }
     }
-    final roundTrip = dayAccommodations.isNotEmpty && _returnToAcc;
-    var endPhrase = roundTrip
-        ? 'back at ${dayAccommodations.first.name}'
-        : 'where the route does';
-    if (_selectedFinalId != null) {
-      for (final l in activeStops) {
-        if (l.id == _selectedFinalId) {
-          endPhrase = 'at ${l.name}';
-          break;
-        }
-      }
+    final startLine = _selectedStartId == null
+        ? 'Where does the day begin?'
+        : optimizeStartLine(
+            isStay: startPlace?.isAccommodation ?? false,
+            isCurrentLocation: _selectedStartId == 'current_location',
+            isDone: startPlace?.isDone ?? false,
+            isSkipped: startPlace?.isSkipped ?? false,
+            leaveAt: leaveAt,
+          );
+
+    // ── The END box ────────────────────────────────────────────────────
+    // Candidates: today's active stops minus the chosen start, minus the
+    // accommodation while the round trip is on (it's already the end then).
+    final hasAcc = dayAccommodations.isNotEmpty;
+    final roundTrip = hasAcc && _returnToAcc;
+    final endCandidates = activeStops
+        .where((l) =>
+            l.id != _selectedStartId && !(roundTrip && l.isAccommodation))
+        .toList();
+    if (_selectedFinalId != null &&
+        !endCandidates.any((l) => l.id == _selectedFinalId)) {
+      _selectedFinalId = null; // start took it / hidden
     }
-    // Nothing auto-picked: the tiles have to show so the user can pick.
-    final showStartEnd = _startEndOpen || _selectedStartId == null;
+    final chosenEnd = _selectedFinalId == null
+        ? null
+        : endCandidates.firstWhere((l) => l.id == _selectedFinalId);
+    final accName = hasAcc ? dayAccommodations.first.name : '';
+    final endText = optimizeEndText(
+      roundTrip: roundTrip,
+      startIsStay: startPlace?.isAccommodation ?? false,
+      stayName: hasAcc ? accName : null,
+      lastStopName: chosenEnd?.name,
+    );
+    final canPickEnd = hasAcc || endCandidates.isNotEmpty;
+
+    final holdNote = optimizeHoldNote([
+      for (final l in activeStops)
+        if (dayHolds[l.id] case final h?) (l.name, h),
+    ], clock);
+    final dayColor =
+        ref.watch(tripDayColorsProvider)[dayKey(selectedDate)] ?? p.day(0);
+    final onDay = p.onDay(dayColor);
+
+    // Nothing auto-picked: the start choices have to show.
+    final showStart = _startOpen || _selectedStartId == null;
+    // As tall as what it holds, up to what the sheet allows; the list
+    // scrolls past that.
     return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Expanded(
+        Flexible(
           child: ListView(
             controller: scrollController,
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
             children: [
-              if (!showStartEnd)
-                _startEndSummary(context, start: startName, end: endPhrase)
-              else ...[
+              Text(
+                'Where does the day start and end? Everything else stays '
+                'as you set it.',
+                style: LinesType.body(p.quiet, size: 15),
+              ),
+              const SizedBox(height: 14),
+              _choiceBox(
+                p,
+                key: const Key('day-plan-start'),
+                label: 'START',
+                title: startName,
+                line: startLine,
+                open: showStart,
+                onTap: () => setState(() => _startOpen = !showStart),
+              ),
+              if (showStart) ...[
+                const SizedBox(height: 12),
                 if (dayAccommodations.isNotEmpty) ...[
                   _sectionLabel(context, 'Accommodation'),
                   ...dayAccommodations.map((loc) => _StartPointTile(
-                        leading: Icon(Icons.hotel_outlined,
-                            color: theme.colorScheme.primary),
+                        leading: Icon(Icons.hotel_outlined, color: p.ink),
                         title: loc.name,
                         subtitle: 'Your stay — start the day from here',
                         value: loc.id,
                         groupValue: _selectedStartId,
                         onChanged: _pickStart,
                       )),
-                  // Round trip: does the day END back at the hotel?
-                  // Fed into the optimizer as its fixed destination /
-                  // loop-home leg. Persisted per trip.
-                  Builder(builder: (context) {
-                    final tripId =
-                        ref.read(realtimeActiveTripProvider).valueOrNull?.id ??
-                            'no_trip';
-                    return Container(
-                      margin: const EdgeInsets.only(top: 6),
-                      decoration: BoxDecoration(
-                        color: theme.cardColor.withValues(alpha: 0.5),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                            color: theme.dividerColor.withValues(alpha: 0.4)),
-                      ),
-                      child: Column(
-                        children: [
-                          SwitchListTile.adaptive(
-                            value: _returnToAcc,
-                            onChanged: (v) {
-                              setState(() {
-                                _returnToAcc = v;
-                                // With the round trip on, the hotel is
-                                // the end by definition — a final pick
-                                // of the hotel itself is redundant.
-                                if (v &&
-                                    dayAccommodations
-                                        .any((a) => a.id == _selectedFinalId)) {
-                                  _selectedFinalId = null;
-                                }
-                              });
-                              LegModePrefs.setReturnToAccommodation(tripId, v);
-                            },
-                            dense: true,
-                            contentPadding:
-                                const EdgeInsets.symmetric(horizontal: 12),
-                            title: Text('Return to accommodation',
-                                style: theme.textTheme.bodyMedium
-                                    ?.copyWith(fontWeight: FontWeight.w600)),
-                            activeTrackColor: theme.colorScheme.primary,
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                            child: Text(
-                              _returnToAcc
-                                  ? 'The route ends back at your stay — '
-                                      'the optimizer plans the day as a '
-                                      'loop. Pick an end point below and '
-                                      'it becomes the last stop before '
-                                      'heading home.'
-                                  : 'Open-ended day: the route finishes '
-                                      'at its last stop, with no ride '
-                                      'back to your stay.',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                 ],
                 if (hasCurrentLocation) ...[
                   _sectionLabel(context, 'My location'),
                   _StartPointTile(
                     leading: Icon(Icons.my_location,
-                        color: currentLocationDisabled
-                            ? theme.colorScheme.onSurfaceVariant
-                                .withValues(alpha: 0.5)
-                            : theme.colorScheme.primary),
+                        color: currentLocationDisabled ? p.quiet : p.ink),
                     title: 'My current location',
                     subtitle: currentLocationDisabled
                         ? (tripCountry != null
@@ -494,7 +508,7 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
                     onChanged: _pickStart,
                     disabled: currentLocationDisabled,
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                 ],
                 _sectionLabel(
                   context,
@@ -507,8 +521,7 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
                       context, 'No active stops on this day to start from.')
                 else
                   ...activeStops.map((loc) => _StartPointTile(
-                        leading: Icon(Icons.place_outlined,
-                            color: theme.colorScheme.primary),
+                        leading: Icon(Icons.place_outlined, color: p.ink),
                         title: loc.name,
                         subtitle: loc.address.isNotEmpty ? loc.address : null,
                         value: loc.id,
@@ -516,7 +529,7 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
                         onChanged: _pickStart,
                       )),
                 if (inactiveStops.isNotEmpty) ...[
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                   _sectionLabel(
                     context,
                     'Skipped & done',
@@ -524,13 +537,11 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
                   ),
                   Padding(
                     padding:
-                        const EdgeInsets.only(bottom: 8, left: 4, right: 4),
+                        const EdgeInsets.only(bottom: 8, left: 2, right: 2),
                     child: Text(
                       'Selectable as anchor only — these aren\'t '
                       'included in the optimized route.',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
+                      style: LinesType.body(p.quiet, size: 13),
                     ),
                   ),
                   ...inactiveStops.map((loc) => _StartPointTile(
@@ -538,162 +549,137 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
                           loc.isDone
                               ? Icons.check_circle_outline
                               : Icons.remove_circle_outline,
-                          color: loc.isDone
-                              ? Colors.green.shade600
-                              : theme.colorScheme.onSurfaceVariant,
+                          color: p.quiet,
                         ),
                         title: loc.name,
                         subtitle: loc.address.isNotEmpty ? loc.address : null,
                         value: loc.id,
                         groupValue: _selectedStartId,
                         onChanged: _pickStart,
-                        statusChip: _StatusChip(
-                          label: loc.isDone ? 'Done' : 'Skipped',
-                          color: loc.isDone
-                              ? Colors.green.shade600
-                              : theme.colorScheme.onSurfaceVariant,
-                        ),
+                        statusChip:
+                            _StatusChip(label: loc.isDone ? 'Done' : 'Skipped'),
                         mutedTitle: true,
                       )),
                 ],
-                // ── End point (optional) ───────────────────────────
-                // Candidates: today's active stops minus the chosen
-                // start, minus the accommodation while the round trip
-                // is on (it's already the end then).
-                Builder(builder: (context) {
-                  final hasAcc = dayAccommodations.isNotEmpty;
-                  final roundTrip = hasAcc && _returnToAcc;
-                  final candidates = activeStops
-                      .where((l) =>
-                          l.id != _selectedStartId &&
-                          !(roundTrip && l.isAccommodation))
-                      .toList();
-                  if (_selectedFinalId != null &&
-                      !candidates.any((l) => l.id == _selectedFinalId)) {
-                    _selectedFinalId = null; // start took it / hidden
-                  }
-                  if (candidates.isEmpty) return const SizedBox.shrink();
-                  final chosen = _selectedFinalId == null
-                      ? null
-                      : candidates.firstWhere((l) => l.id == _selectedFinalId);
-                  final accName = hasAcc ? dayAccommodations.first.name : '';
-                  final String note;
-                  if (chosen == null) {
-                    note = roundTrip
-                        ? 'Optional. By default the day ends back at '
-                            '$accName.'
-                        : 'Optional. By default the day ends at the '
-                            'stop farthest from your start.';
-                  } else if (roundTrip) {
-                    note = '${chosen.name} will be the last stop, then '
-                        'the route returns to $accName.';
-                  } else {
-                    note = '${chosen.name} will be the last stop of the '
-                        'day.';
-                  }
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const SizedBox(height: 16),
-                      _sectionLabel(context, 'End the day at'),
-                      Padding(
-                        padding:
-                            const EdgeInsets.only(bottom: 8, left: 4, right: 4),
-                        child: Text(
-                          note,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      _StartPointTile(
-                        leading: Icon(Icons.auto_awesome_rounded,
-                            color: theme.colorScheme.primary),
-                        title: 'Let VoyZa decide',
-                        value: '',
-                        groupValue: _selectedFinalId ?? '',
-                        onChanged: (_) =>
-                            setState(() => _selectedFinalId = null),
-                      ),
-                      ...candidates.map((loc) => _StartPointTile(
-                            leading: Icon(Icons.flag_outlined,
-                                color: theme.colorScheme.primary),
-                            title: loc.name,
-                            subtitle:
-                                loc.address.isNotEmpty ? loc.address : null,
-                            value: loc.id,
-                            groupValue: _selectedFinalId ?? '',
-                            onChanged: (v) =>
-                                setState(() => _selectedFinalId = v),
-                          )),
-                    ],
-                  );
-                }),
               ],
               const SizedBox(height: 12),
+              _choiceBox(
+                p,
+                key: const Key('day-plan-end'),
+                label: 'END',
+                title: endText.title,
+                line: endText.line,
+                open: _endOpen && canPickEnd,
+                onTap: canPickEnd
+                    ? () => setState(() => _endOpen = !_endOpen)
+                    : null,
+              ),
+              if (_endOpen && canPickEnd) ...[
+                const SizedBox(height: 12),
+                if (hasAcc) ...[
+                  // Round trip: does the day END back at the hotel? Fed
+                  // into the optimizer as its fixed destination / loop-home
+                  // leg. Persisted per trip.
+                  _returnToStaySwitch(p, dayAccommodations),
+                  const SizedBox(height: 12),
+                ],
+                if (endCandidates.isNotEmpty) ...[
+                  _sectionLabel(context, 'End the day at'),
+                  _StartPointTile(
+                    leading: Icon(Icons.auto_awesome_rounded, color: p.ink),
+                    title: 'Let VoyZa decide',
+                    subtitle: roundTrip
+                        ? 'The day ends back at $accName.'
+                        : 'The day ends at the stop farthest from your '
+                            'start.',
+                    value: '',
+                    groupValue: _selectedFinalId ?? '',
+                    onChanged: (_) => setState(() {
+                      _selectedFinalId = null;
+                      _endOpen = false;
+                    }),
+                  ),
+                  ...endCandidates.map((loc) => _StartPointTile(
+                        leading: Icon(Icons.flag_outlined, color: p.ink),
+                        title: loc.name,
+                        subtitle: loc.address.isNotEmpty ? loc.address : null,
+                        value: loc.id,
+                        groupValue: _selectedFinalId ?? '',
+                        onChanged: (v) => setState(() {
+                          _selectedFinalId = v;
+                          _endOpen = false;
+                        }),
+                      )),
+                ],
+              ],
+              const SizedBox(height: 16),
+              Divider(height: 1, thickness: 1.5, color: p.rule),
               _buildMoreOptions(context),
+              Divider(height: 1, thickness: 1.5, color: p.rule),
+              if (holdNote != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 14),
+                  child: Row(
+                    key: const Key('day-plan-hold-note'),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: Icon(Icons.lock_outline_rounded,
+                            size: 16, color: p.ink),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(holdNote, style: LinesType.body(p.ink)),
+                      ),
+                    ],
+                  ),
+                ),
             ],
           ),
         ),
         SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                    ),
-                    child: const Text('Cancel'),
-                  ),
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+            child: SizedBox(
+              width: double.infinity,
+              height: 54,
+              child: FilledButton.icon(
+                key: const Key('day-plan-optimize'),
+                onPressed: _selectedStartId == null
+                    ? null
+                    : () {
+                        final id = _selectedStartId!;
+                        AppHaptics.medium();
+                        Navigator.of(context).pop();
+                        // Fresh user-initiated optimize: clear any "Go
+                        // anyway" acknowledgements from a previous
+                        // planning attempt so warnings re-surface from
+                        // scratch.
+                        ref
+                            .read(acknowledgedTimingWarningsProvider.notifier)
+                            .state = const {};
+                        ref.read(tripProvider.notifier).generateOptimizedRoute(
+                            startLocationId: id,
+                            finalLocationId: _selectedFinalId,
+                            selectedDate: selectedDate,
+                            screen: widget.screen);
+                      },
+                icon: const Icon(Icons.route_rounded, size: 20),
+                label: Text(
+                  widget.isReoptimizing ? 'RE-OPTIMIZE' : 'OPTIMIZE',
+                  style: LinesType.button(onDay, size: 18),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  flex: 2,
-                  child: FilledButton(
-                    onPressed: _selectedStartId == null
-                        ? null
-                        : () {
-                            final id = _selectedStartId!;
-                            AppHaptics.medium();
-                            Navigator.of(context).pop();
-                            // Fresh user-initiated optimize:
-                            // clear any "Go anyway" acknowledgements
-                            // from a previous planning attempt so
-                            // warnings re-surface from scratch.
-                            ref
-                                .read(
-                                    acknowledgedTimingWarningsProvider.notifier)
-                                .state = const {};
-                            ref
-                                .read(tripProvider.notifier)
-                                .generateOptimizedRoute(
-                                    startLocationId: id,
-                                    finalLocationId: _selectedFinalId,
-                                    selectedDate: selectedDate,
-                                    screen: widget.screen);
-                          },
-                    style: FilledButton.styleFrom(
-                      backgroundColor: theme.colorScheme.primary,
-                      foregroundColor: Theme.of(context).colorScheme.onPrimary,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                    ),
-                    child: Text(
-                      widget.isReoptimizing ? 'Re-optimize' : 'Optimize',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
+                style: FilledButton.styleFrom(
+                  backgroundColor: dayColor,
+                  foregroundColor: onDay,
+                  disabledBackgroundColor: dayColor.withValues(alpha: 0.45),
+                  disabledForegroundColor: onDay,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(4)),
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -701,30 +687,115 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
     );
   }
 
-  /// The folded start/end tiles: where the day starts and ends in one
-  /// line, a tap opens the tiles.
-  Widget _startEndSummary(BuildContext context,
-      {required String start, required String end}) {
-    final theme = Theme.of(context);
+  /// A START or END box (board App-07): what it is, its name, one line,
+  /// and a chevron when there is something to pick.
+  Widget _choiceBox(
+    LinesPalette p, {
+    required Key key,
+    required String label,
+    required String title,
+    required String line,
+    required bool open,
+    VoidCallback? onTap,
+  }) {
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(4),
+      side: BorderSide(color: p.ink, width: 2),
+    );
+    return Material(
+      key: key,
+      color: p.surface,
+      shape: shape,
+      child: InkWell(
+        customBorder: shape,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label, style: LinesType.eyebrow(p.quiet, size: 11)),
+                    const SizedBox(height: 3),
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: LinesType.body(p.ink,
+                          size: 17, weight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      line,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: LinesType.body(p.quiet, size: 13),
+                    ),
+                  ],
+                ),
+              ),
+              if (onTap != null)
+                Icon(
+                  open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                  color: p.ink,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// "Return to accommodation": the day as a loop back to the stay, or
+  /// open-ended. Persisted per trip.
+  Widget _returnToStaySwitch(
+      LinesPalette p, List<LocationModel> dayAccommodations) {
+    final tripId =
+        ref.read(realtimeActiveTripProvider).valueOrNull?.id ?? 'no_trip';
     return Container(
       decoration: BoxDecoration(
-        color: theme.cardColor.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.dividerColor.withValues(alpha: 0.4)),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: p.rule, width: 1.5),
       ),
-      child: ListTile(
-        key: const Key('day-plan-start-end'),
-        dense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-        leading: Icon(Icons.flag_outlined, color: theme.colorScheme.primary),
-        title: Text('Start and end',
-            style: theme.textTheme.bodyMedium
-                ?.copyWith(fontWeight: FontWeight.w600)),
-        subtitle: Text('Starts at $start · Ends $end',
-            style: theme.textTheme.bodySmall
-                ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-        trailing: const Icon(Icons.expand_more_rounded),
-        onTap: () => setState(() => _startEndOpen = true),
+      child: Column(
+        children: [
+          SwitchListTile.adaptive(
+            value: _returnToAcc,
+            onChanged: (v) {
+              setState(() {
+                _returnToAcc = v;
+                // With the round trip on, the hotel is the end by
+                // definition — a final pick of the hotel itself is
+                // redundant.
+                if (v &&
+                    dayAccommodations.any((a) => a.id == _selectedFinalId)) {
+                  _selectedFinalId = null;
+                }
+              });
+              LegModePrefs.setReturnToAccommodation(tripId, v);
+            },
+            dense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+            title: Text('Return to accommodation',
+                style:
+                    LinesType.body(p.ink, size: 15, weight: FontWeight.w600)),
+            activeTrackColor: p.ink,
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+            child: Text(
+              _returnToAcc
+                  ? 'The route ends back at your stay: the day is planned '
+                      'as a loop. Pick an end point below and it becomes '
+                      'the last stop before heading home.'
+                  : 'Open-ended day: the route finishes at its last stop, '
+                      'with no ride back to your stay.',
+              style: LinesType.body(p.quiet, size: 13),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -732,11 +803,15 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
   /// "More options": one line saying what the three are set to, a tap to
   /// open them.
   Widget _buildMoreOptions(BuildContext context) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     final tripId =
         ref.watch(realtimeActiveTripProvider).valueOrNull?.id ?? 'no_trip';
     _loadTravelProfile(tripId);
     final picked = _pickedStartMinute();
+    final start = ref.watch(effectiveTripStartTimeProvider);
+    // Today without a pick leaves now; another day leaves when it starts.
+    final today =
+        DateUtils.isSameDay(ref.watch(selectedDateProvider), DateTime.now());
     const styles = {
       'auto': 'Auto',
       'walk': 'Walking city',
@@ -744,9 +819,11 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
       'drive': 'Road trip',
     };
     final summary = [
-      picked == null
-          ? 'Starts now'
-          : 'Starts ${formatMinuteOfDay(context, picked)}',
+      picked != null
+          ? 'Start ${formatMinuteOfDay(context, picked)}'
+          : today
+              ? 'Starts now'
+              : 'Start ${formatMinuteOfDay(context, start.hour * 60 + start.minute)}',
       styles[_travelProfile] ?? 'Auto',
       if (_travelProfile != 'walk') 'walks up to $_maxWalkLabel',
     ].join(' · ');
@@ -755,40 +832,35 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
       children: [
         InkWell(
           key: const Key('optimize-more-options'),
-          borderRadius: BorderRadius.circular(12),
           onTap: () => setState(() => _moreOpen = !_moreOpen),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+            padding: const EdgeInsets.symmetric(vertical: 14),
             child: Row(
               children: [
-                Icon(Icons.tune_rounded,
-                    size: 18, color: theme.colorScheme.primary),
-                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('More options',
-                          style: theme.textTheme.bodyMedium
-                              ?.copyWith(fontWeight: FontWeight.w700)),
-                      if (!_moreOpen)
-                        Text(summary,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant)),
+                      Text('MORE OPTIONS',
+                          style: LinesType.button(p.ink, size: 17)),
+                      if (!_moreOpen) ...[
+                        const SizedBox(height: 2),
+                        Text(summary, style: LinesType.body(p.quiet, size: 13)),
+                      ],
                     ],
                   ),
                 ),
                 Icon(
-                    _moreOpen
-                        ? Icons.expand_less_rounded
-                        : Icons.expand_more_rounded,
-                    color: theme.colorScheme.onSurfaceVariant),
+                  _moreOpen
+                      ? Icons.expand_less_rounded
+                      : Icons.expand_more_rounded,
+                  color: p.ink,
+                ),
               ],
             ),
           ),
         ),
         if (_moreOpen) ...[
-          const SizedBox(height: 6),
           _buildStartAtCard(context),
           const SizedBox(height: 16),
           // Travel style: which mode anchors the whole route. Loose
@@ -797,6 +869,7 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
           // reads (`tripId ?? 'no_trip'` in trip_provider) — so the picker
           // shows either way.
           _buildTravelStyleRow(context, tripId),
+          const SizedBox(height: 14),
         ],
       ],
     );
@@ -811,158 +884,105 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
   }
 
   Widget _buildStartAtCard(BuildContext context) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     final start = ref.watch(effectiveTripStartTimeProvider);
     // Only a pick needs a way back: without one the day starts now.
     final hasOverride = _pickedStartMinute() != null;
     final timeLabel =
         formatMinuteOfDay(context, start.hour * 60 + start.minute);
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(4),
+      side: BorderSide(color: p.rule, width: 1.5),
+    );
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: () async {
-        final picked = await showTimePicker(
-          context: context,
-          initialTime: TimeOfDay(hour: start.hour, minute: start.minute),
-          helpText: 'Start at',
-        );
-        if (picked == null) return;
-        // Saved in the day's plan for editors: remembered and shared.
-        await ref
-            .read(tripProvider.notifier)
-            .setDayStart(picked.hour * 60 + picked.minute);
-        if (mounted) setState(() {});
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.primary.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: theme.colorScheme.primary.withValues(alpha: 0.35),
-          ),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primary.withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(Icons.schedule_rounded,
-                  color: theme.colorScheme.primary, size: 22),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Start at',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      letterSpacing: 0.4,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    timeLabel,
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      color: theme.colorScheme.primary,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (hasOverride) ...[
-              TextButton.icon(
-                onPressed: () async {
-                  await ref.read(tripProvider.notifier).setDayStart(null);
-                  if (mounted) setState(() {});
-                },
-                icon: const Icon(Icons.restore_rounded, size: 16),
-                label: const Text('Reset to now'),
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  foregroundColor: theme.colorScheme.primary,
-                  textStyle: theme.textTheme.labelMedium
-                      ?.copyWith(fontWeight: FontWeight.w700),
+    return Material(
+      color: p.surface,
+      shape: shape,
+      child: InkWell(
+        customBorder: shape,
+        onTap: () async {
+          final picked = await showTimePicker(
+            context: context,
+            initialTime: TimeOfDay(hour: start.hour, minute: start.minute),
+            helpText: 'Start at',
+          );
+          if (picked == null) return;
+          // Saved in the day's plan for editors: remembered and shared.
+          await ref
+              .read(tripProvider.notifier)
+              .setDayStart(picked.hour * 60 + picked.minute);
+          if (mounted) setState(() {});
+        },
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+          child: Row(
+            children: [
+              Icon(Icons.schedule_rounded, color: p.ink, size: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('START AT',
+                        style: LinesType.eyebrow(p.quiet, size: 11)),
+                    const SizedBox(height: 2),
+                    Text(timeLabel, style: LinesType.title(p.ink, size: 28)),
+                  ],
                 ),
               ),
-              const SizedBox(width: 4),
+              if (hasOverride) ...[
+                TextButton(
+                  onPressed: () async {
+                    await ref.read(tripProvider.notifier).setDayStart(null);
+                    if (mounted) setState(() {});
+                  },
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    foregroundColor: p.ink,
+                  ),
+                  child: Text('RESET TO NOW',
+                      style: LinesType.button(p.ink, size: 14)),
+                ),
+                const SizedBox(width: 4),
+              ],
+              Icon(Icons.edit_outlined, size: 18, color: p.ink),
             ],
-            Icon(Icons.edit_outlined,
-                size: 18,
-                color: theme.colorScheme.primary.withValues(alpha: 0.8)),
-          ],
+          ),
         ),
       ),
     );
   }
 
   Widget _sectionLabel(BuildContext context, String text, {String? trailing}) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+      padding: const EdgeInsets.fromLTRB(2, 4, 2, 8),
       child: Row(
         children: [
-          Text(
-            text.toUpperCase(),
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1,
-            ),
-          ),
-          if (trailing != null) ...[
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primary.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                trailing,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.primary,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ],
+          Text(text.toUpperCase(), style: LinesType.eyebrow(p.quiet)),
+          if (trailing != null)
+            Text(' · $trailing', style: LinesType.eyebrow(p.quiet)),
         ],
       ),
     );
   }
 
   Widget _emptyHint(BuildContext context, String text) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: theme.dividerColor.withValues(alpha: 0.4),
-        ),
+        color: p.pale,
+        borderRadius: BorderRadius.circular(4),
       ),
-      child: Text(
-        text,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
+      child: Text(text, style: LinesType.body(p.quiet, size: 13)),
     );
   }
 }
 
-/// Card-style "radio" row used inside [_StartPointSheet]. Larger tap target
-/// than RadioListTile and shows an optional status chip for skipped/done
-/// stops.
+/// One choice under the START or END box: a square-cornered row, ink
+/// border and a tick when picked (as the travel sheet's cards).
 class _StartPointTile extends StatelessWidget {
   final Widget leading;
   final String title;
@@ -988,40 +1008,27 @@ class _StartPointTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     final isSelected = !disabled && value == groupValue;
-    final fadedTitleColor =
-        theme.textTheme.bodyMedium?.color?.withValues(alpha: 0.45);
-    final fadedSubtitleColor =
-        theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.7);
-    final borderColor = disabled
-        ? theme.dividerColor.withValues(alpha: 0.25)
-        : (isSelected
-            ? theme.colorScheme.primary.withValues(alpha: 0.6)
-            : theme.dividerColor.withValues(alpha: 0.3));
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(4),
+      side: BorderSide(
+        color: isSelected ? p.ink : p.rule,
+        width: isSelected ? 2 : 1.5,
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Opacity(
-        opacity: disabled ? 0.6 : 1.0,
+        opacity: disabled ? 0.55 : 1.0,
         child: Material(
-          color: disabled
-              ? theme.cardColor.withValues(alpha: 0.6)
-              : (isSelected
-                  ? theme.colorScheme.primary.withValues(alpha: 0.08)
-                  : theme.cardColor),
-          borderRadius: BorderRadius.circular(12),
+          color: p.surface,
+          shape: shape,
           child: InkWell(
-            borderRadius: BorderRadius.circular(12),
+            customBorder: shape,
             onTap: disabled ? null : () => onChanged(value),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: borderColor,
-                  width: isSelected ? 1.5 : 1,
-                ),
-              ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
               child: Row(
                 children: [
                   leading,
@@ -1031,25 +1038,21 @@ class _StartPointTile extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             Expanded(
                               child: Text(
                                 title,
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  color: disabled
-                                      ? fadedTitleColor
-                                      : (mutedTitle
-                                          ? theme.textTheme.bodyMedium?.color
-                                              ?.withValues(alpha: 0.75)
-                                          : null),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: LinesType.body(
+                                  mutedTitle ? p.quiet : p.ink,
+                                  size: 15,
+                                  weight: FontWeight.w600,
+                                ).copyWith(
                                   decoration: mutedTitle
                                       ? TextDecoration.lineThrough
                                       : null,
                                 ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                             if (statusChip != null) ...[
@@ -1062,34 +1065,35 @@ class _StartPointTile extends StatelessWidget {
                           const SizedBox(height: 2),
                           Text(
                             subtitle!,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: disabled
-                                  ? fadedSubtitleColor
-                                  : theme.colorScheme.onSurfaceVariant,
-                            ),
                             maxLines: 3,
                             overflow: TextOverflow.ellipsis,
+                            style: LinesType.body(p.quiet, size: 13),
                           ),
                         ],
                       ],
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Icon(
-                    disabled
-                        ? Icons.block
-                        : (isSelected
-                            ? Icons.radio_button_checked
-                            : Icons.radio_button_off),
-                    size: 22,
-                    color: disabled
-                        ? theme.colorScheme.onSurfaceVariant
-                            .withValues(alpha: 0.5)
-                        : (isSelected
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.onSurfaceVariant
-                                .withValues(alpha: 0.6)),
-                  ),
+                  if (disabled)
+                    Icon(Icons.block, size: 22, color: p.quiet)
+                  else if (isSelected)
+                    Container(
+                      width: 24,
+                      height: 24,
+                      decoration:
+                          BoxDecoration(color: p.ink, shape: BoxShape.circle),
+                      child:
+                          Icon(Icons.check_rounded, size: 16, color: p.surface),
+                    )
+                  else
+                    Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: p.rule, width: 1.5),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -1100,30 +1104,23 @@ class _StartPointTile extends StatelessWidget {
   }
 }
 
-/// Small pill rendered next to a start-point title to indicate skipped/done.
+/// "DONE" / "SKIPPED" next to a start-point title.
 class _StatusChip extends StatelessWidget {
   final String label;
-  final Color color;
 
-  const _StatusChip({required this.label, required this.color});
+  const _StatusChip({required this.label});
 
   @override
   Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withValues(alpha: 0.4)),
+        borderRadius: BorderRadius.circular(3),
+        border: Border.all(color: p.quiet, width: 1.2),
       ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: color,
-          fontWeight: FontWeight.w600,
-          fontSize: 11,
-        ),
-      ),
+      child: Text(label.toUpperCase(),
+          style: LinesType.eyebrow(p.quiet, size: 10)),
     );
   }
 }

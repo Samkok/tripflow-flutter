@@ -50,25 +50,25 @@ void main() {
     final taps = await _pump(tester, stops: 3, routed: true);
     expect(find.byKey(const Key('optimize-day-button')), findsNothing);
     expect(find.byKey(const Key('reoptimize-chip')), findsOneWidget);
-    expect(find.text('Re-optimize'), findsOneWidget);
-    await tester.tap(find.text('Re-optimize'));
+    expect(find.text('RE-OPTIMIZE'), findsOneWidget);
+    await tester.tap(find.text('RE-OPTIMIZE'));
     expect(taps(), 1);
   });
 
   testWidgets('places added since the route are counted on the chip',
       (tester) async {
     await _pump(tester, stops: 4, routed: true, joined: 1);
-    expect(find.text('Re-optimize · 1 new place'), findsOneWidget);
+    expect(find.text('RE-OPTIMIZE · 1 NEW PLACE'), findsOneWidget);
     await _pump(tester, stops: 5, routed: true, joined: 2);
-    expect(find.text('Re-optimize · 2 new places'), findsOneWidget);
+    expect(find.text('RE-OPTIMIZE · 2 NEW PLACES'), findsOneWidget);
   });
 
   testWidgets('while it runs the chip says so and cannot be pressed again',
       (tester) async {
     final taps = await _pump(tester,
         stops: 3, routed: true, joined: 1, generating: true);
-    expect(find.text('Optimizing…'), findsOneWidget);
-    await tester.tap(find.text('Optimizing…'));
+    expect(find.text('OPTIMIZING…'), findsOneWidget);
+    await tester.tap(find.text('OPTIMIZING…'));
     expect(taps(), 0);
   });
 

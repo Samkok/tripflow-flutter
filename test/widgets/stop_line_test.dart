@@ -190,7 +190,7 @@ void main() {
       expect(chip().color, Colors.transparent);
       await pump(tester, _red, routed: true, joined: 1);
       expect(chip().color, _red);
-      expect(find.text('Re-optimize · 1 new place'), findsOneWidget);
+      expect(find.text('RE-OPTIMIZE · 1 NEW PLACE'), findsOneWidget);
     });
   });
 }

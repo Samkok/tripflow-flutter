@@ -8,9 +8,9 @@ import '../utils/trip_dates.dart';
 
 /// "OPTIMIZE DAY 3" under a day's stops, on the trip page and the map
 /// sheet alike (flow plan, step 3). A day that is not a route yet gets the
-/// full-width button. A routed day gets a quiet "Re-optimize" chip
+/// full-width button. A routed day gets a quiet "RE-OPTIMIZE" chip
 /// instead: grey while the route still covers every place, tinted with a
-/// count once places joined the day since ("Re-optimize · 1 new place");
+/// count once places joined the day since ("RE-OPTIMIZE · 1 NEW PLACE");
 /// they wait at the end of the route until then. With one place the day
 /// asks for a second.
 class OptimizeDayButton extends ConsumerWidget {
@@ -124,12 +124,14 @@ class OptimizeDayButton extends ConsumerWidget {
     final fg = changed
         ? (color == null ? theme.colorScheme.onPrimary : p.onDay(accent))
         : p.ink;
-    final label = mine
-        ? 'Optimizing…'
-        : changed
-            ? 'Re-optimize · $joinedSince new '
-                '${joinedSince == 1 ? 'place' : 'places'}'
-            : 'Re-optimize';
+    // Capitals like every Lines button.
+    final label = (mine
+            ? 'Optimizing…'
+            : changed
+                ? 'Re-optimize · $joinedSince new '
+                    '${joinedSince == 1 ? 'place' : 'places'}'
+                : 'Re-optimize')
+        .toUpperCase();
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(4),
       side: changed ? BorderSide.none : BorderSide(color: p.rule, width: 1.5),
