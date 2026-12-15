@@ -413,9 +413,6 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
       // diff-fetch — members' edits and deletes land now, not at the next
       // cold start. No-op for guests.
       unawaited(_reconcileLocationsOnResume());
-      // Opened again on one of a trip's own days (on-trip traveller).
-      final trips = ref.read(userTripsProvider).valueOrNull;
-      if (trips != null) unawaited(TravellerMilestones.appOpened(trips));
       // Write access for the trip on the map may have been decided while
       // offline; ask again now. Cold start delivers a 'resumed' before the
       // prefs cache exists — nothing to re-ask then.
@@ -441,6 +438,13 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
       if (!mounted) return;
       // A new day may have started while the app was away.
       await TripRolloverService.runIfDue(ref);
+      if (!mounted) return;
+      // Opened again on one of a trip's own days (on-trip traveller). Only
+      // here, after init: reading the trips any earlier builds their
+      // repository before Supabase exists, and the provider keeps that
+      // error (red screen at launch, found on the simulator 2026-12-15).
+      final trips = ref.read(userTripsProvider).valueOrNull;
+      if (trips != null) unawaited(TravellerMilestones.appOpened(trips));
     } catch (e) {
       debugPrint('Location reconcile on resume failed: $e');
     }

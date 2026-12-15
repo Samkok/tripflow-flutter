@@ -174,6 +174,28 @@ void main() {
         reason: 'Done changes nothing in the saved order');
   });
 
+  test('writing the same day again redraws a cleared route', () async {
+    // Opening the map from a trip page writes the day it already shows;
+    // a route cleared on the way must come back (simulator 2026-12-15).
+    final h = _Harness();
+    await h.repo.save(DayPlan(
+        tripId: 'kyoto',
+        day: _day,
+        stopOrder: const ['c', 'a', 'b'],
+        routed: true));
+    h.rows.add([_row('a', 9), _row('b', 10), _row('c', 11)]);
+    await h.settle();
+    expect(h.drawn, ['c', 'a', 'b']);
+
+    h.container.read(tripProvider.notifier).clearOptimizedRoute();
+    h.container.read(selectedDateProvider.notifier).state =
+        DateTime(_day.year, _day.month, _day.day);
+    await h.settle();
+
+    expect(h.drawn, ['c', 'a', 'b']);
+    expect(h.state.optimizedRoute, isNotEmpty);
+  });
+
   test('a place added to a routed day joins at the end', () async {
     final h = _Harness();
     await h.repo.save(DayPlan(

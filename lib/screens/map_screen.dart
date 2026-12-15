@@ -219,7 +219,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   void _startPinClock() {
     _pinClockTimer?.cancel();
-    ref.read(pinClockProvider.notifier).state = DateTime.now();
+    // After the frame: this runs from initState, and writing a provider
+    // others watch while the tree builds trips Riverpod's debug check.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(pinClockProvider.notifier).state = DateTime.now();
+    });
     _pinClockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (!mounted) return;
       ref.read(pinClockProvider.notifier).state = DateTime.now();

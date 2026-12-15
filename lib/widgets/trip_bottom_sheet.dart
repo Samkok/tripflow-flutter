@@ -118,7 +118,11 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
   // This prevents showing an old route on a new day's location list.
   final routeClearerProvider = Provider<void>((ref) {
     ref.listen<DateTime>(selectedDateProvider, (previous, next) {
-      // When the date changes, clear the old route from the state.
+      // When the date changes, clear the old route from the state. A write
+      // of the same day (opening the map again) keeps it.
+      if (previous != null && dayPlanKey(previous) == dayPlanKey(next)) {
+        return;
+      }
       ref.read(tripProvider.notifier).clearOptimizedRoute();
     });
   });

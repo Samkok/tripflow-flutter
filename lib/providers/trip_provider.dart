@@ -555,10 +555,10 @@ class TripNotifier extends StateNotifier<TripState> {
   void _initSyncListener() {
     _ref.listen<Map<String, DayPlan>>(
         mapTripDayPlansProvider, (_, __) => _scheduleSavedRouteSync());
-    _ref.listen<DateTime>(selectedDateProvider, (prev, next) {
-      if (prev != null && dayPlanKey(prev) == dayPlanKey(next)) return;
-      _scheduleSavedRouteSync();
-    });
+    // Every set, even to the same day: the map sheet clears the route on
+    // any date write, and a same-day write must still get it drawn again.
+    _ref.listen<DateTime>(
+        selectedDateProvider, (_, __) => _scheduleSavedRouteSync());
 
     // Instead, watch the full AsyncValue and extract the trip manually
     _ref.listen<AsyncValue<Trip?>>(
