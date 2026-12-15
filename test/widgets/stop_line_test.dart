@@ -135,9 +135,11 @@ void main() {
     expect(
         find.descendant(of: find.byType(StopCircle), matching: find.text('2')),
         findsOneWidget);
-    // The three buttons keep their full labels beside the photo slot.
-    expect(find.text('Done'), findsOneWidget);
-    expect(find.text('Options'), findsOneWidget);
+    // A lean row (boards App-06 / App-09): what it is and how long you
+    // stay; the buttons live in the place sheet's ⋯.
+    expect(find.byKey(const ValueKey('stop-line-l1')), findsOneWidget);
+    expect(find.text('Done'), findsNothing);
+    expect(find.text('Options'), findsNothing);
   });
 
   group('Optimize in the day colour', () {

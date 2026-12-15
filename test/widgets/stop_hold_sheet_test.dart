@@ -9,7 +9,9 @@ import 'package:voyza/providers/day_plan_provider.dart';
 import 'package:voyza/providers/local_active_trip_provider.dart';
 import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:voyza/providers/trip_collaborator_provider.dart';
+import 'package:voyza/providers/trip_listener_provider.dart';
 import 'package:voyza/providers/trip_provider.dart';
+import 'package:voyza/providers/user_trip_provider.dart';
 import 'package:voyza/repositories/day_plan_repository.dart';
 import 'package:voyza/utils/trip_day_labels.dart';
 import 'package:voyza/widgets/optimized_location_card.dart';
@@ -66,6 +68,9 @@ void main() {
         localActiveTripIdProvider
             .overrideWith((ref) => FakeLocalActiveTripNotifier('t1')),
         dayPlanRepositoryProvider.overrideWithValue(repo),
+        // The place sheet (opened from the row) reads the trip.
+        userTripsProvider.overrideWith((ref) async => [_trip]),
+        realtimeActiveTripProvider.overrideWith((ref) => Stream.value(_trip)),
       ],
     );
     container.read(selectedDateProvider.notifier).state = _day;
@@ -73,8 +78,12 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// The stop's row opens its place sheet; the sheet's ⋯ lists the
+  /// stop's actions, Hold among them.
   Future<void> openHoldSheet(WidgetTester tester, String item) async {
-    await tester.tap(find.text('Options'));
+    await tester.tap(find.text('KIYOMIZU-DERA'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('place-sheet-options')));
     await tester.pumpAndSettle();
     await tester.tap(find.text(item));
     await tester.pumpAndSettle();

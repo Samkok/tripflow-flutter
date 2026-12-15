@@ -38,6 +38,8 @@ import 'package:voyza/widgets/stop_line.dart';
 import 'package:voyza/models/stop_hold.dart';
 import 'package:voyza/utils/trip_times.dart';
 import 'package:voyza/widgets/stop_hold_sheet.dart';
+import 'package:voyza/widgets/lines_action_sheet.dart';
+import 'package:voyza/utils/place_tags.dart';
 
 /// The place card — one widget for the map's plan sheet and the trip page.
 ///
@@ -163,7 +165,8 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     // Photos on screen: renew the Google references when they're old (that
     // is how photos added on Google Maps arrive) — failed tiles report
     // through _onPhotoLoadFailed.
-    if (hasPhotos) {
+    // (A stop on its day's line shows no photo; its place sheet does.)
+    if (hasPhotos && widget.line == null) {
       ref.read(placePhotoRefreshProvider).noteShown(_photoRefreshTarget);
     }
 
@@ -281,7 +284,6 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     required bool canEdit,
   }) {
     final p = LinesPalette.of(context);
-    final hasPhotos = photoRefs.isNotEmpty;
     final rowColor = isSelected
         ? p.paleStrong
         : (isHighlighted ? p.pale : Colors.transparent);
@@ -326,41 +328,7 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                _buildTitleBlock(context, p.ink,
-                                    hasPhotos: hasPhotos, line: line),
-                                if (!isSelectionMode) ...[
-                                  const SizedBox(height: 2),
-                                  _buildStayButton(context, canEdit),
-                                ],
-                              ],
-                            ),
-                          ),
-                          if (hasPhotos) ...[
-                            const SizedBox(width: 10),
-                            LocationPhotoThumbnail(
-                              photoRef: photoRefs.first,
-                              size: 56,
-                              extraCount: photoRefs.length > 1
-                                  ? photoRefs.length - 1
-                                  : null,
-                              onLoadFailed: _onPhotoLoadFailed,
-                              onTap: () => isSelectionMode
-                                  ? _handleTap(
-                                      context, ref, isSelectionMode, isSelected)
-                                  : showPhotoGalleryViewer(
-                                      context: context,
-                                      photoUrls: photoRefs
-                                          .map(resolveLocationPhotoUrl)
-                                          .toList(),
-                                      initialIndex: 0,
-                                      title: location.name,
-                                    ),
-                            ),
-                          ],
+                          Expanded(child: _buildLeanTitle(context, p, line)),
                           if (widget.trailing != null) ...[
                             const SizedBox(width: 2),
                             widget.trailing!,
@@ -371,27 +339,14 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
                           ],
                         ],
                       ),
-                      // Full width under the row: beside the photo the three
-                      // buttons were cut to "U…".
-                      if (!isSelectionMode) ...[
-                        const SizedBox(height: 6),
+                      // Only today's next stop keeps buttons on the line
+                      // (I'M HERE and GO, board App-11); every other action
+                      // is in the place sheet's ⋯ list.
+                      if (!isSelectionMode && _nextUp) ...[
+                        const SizedBox(height: 8),
                         _buildActions(context, hasWriteAccess, canEdit,
                             line: line),
                       ],
-                      AnimatedSize(
-                        duration: const Duration(milliseconds: 200),
-                        curve: Curves.easeOut,
-                        alignment: Alignment.topCenter,
-                        child: hasPhotos && _isExpanded
-                            ? LocationPhotoGallery(
-                                photoRefs: photoRefs,
-                                heroTagPrefix: '${location.id}_photo',
-                                title: location.name,
-                                padding: const EdgeInsets.only(top: 10),
-                                onLoadFailed: _onPhotoLoadFailed,
-                              )
-                            : const SizedBox(width: double.infinity, height: 0),
-                      ),
                     ],
                   ),
                 ),
@@ -401,6 +356,185 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
         ),
       ),
     );
+  }
+
+  /// The stop on its line as on boards App-06 / App-09: the name, what it
+  /// is and how long you stay ("Temple · 1 h 30"), and chips for what needs
+  /// an eye (held, might be closed, a stay over several days). Hours,
+  /// photos and the rest are in the place sheet, a tap away.
+  Widget _buildLeanTitle(BuildContext context, LinesPalette p, StopLine line) {
+    final muted = location.isSkipped || location.isDone;
+    final tag = placeTagFromKey(location.tag);
+    final stay = _leanStay(location.stayDuration);
+    final parts = [
+      if (location.isSkipped) 'Not visited' else if (location.isDone) 'Done',
+      if (tag != null) placeTagLabel(tag, location.placeTypes),
+      if (stay != null && !location.isAccommodation) stay,
+    ];
+    final mightBeClosed = !location.isDone &&
+        !location.isSkipped &&
+        _hoursSubtitle() == kMightBeClosedLabel;
+    final chips = <Widget>[
+      if (widget.hold != null) HoldMark(hold: widget.hold!, color: line.color),
+      if (mightBeClosed)
+        _LeanChip(
+          key: ValueKey('might-be-closed-${location.id}'),
+          icon: Icons.schedule_rounded,
+          label: 'Might be closed',
+          fill: p.closingFill,
+          ink: p.closingText,
+        ),
+      if (location.isMultiDay) _buildStayChip(context),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          location.name.toUpperCase(),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: LinesType.heading(muted ? p.quiet : p.ink, size: 18).copyWith(
+            height: 1.15,
+            decoration: location.isSkipped ? TextDecoration.lineThrough : null,
+          ),
+        ),
+        if (parts.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            parts.join(' · '),
+            key: ValueKey('stop-line-${location.id}'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: LinesType.body(p.quiet, size: 13),
+          ),
+        ],
+        if (chips.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 4, children: chips),
+        ],
+      ],
+    );
+  }
+
+  /// "1 h 30", "45 min", "2 h"; null for no stay set.
+  static String? _leanStay(Duration d) {
+    final minutes = d.inMinutes;
+    if (minutes <= 0) return null;
+    final h = minutes ~/ 60, m = minutes % 60;
+    if (h == 0) return '$m min';
+    if (m == 0) return '$h h';
+    return '$h h ${m.toString().padLeft(2, '0')}';
+  }
+
+  /// This trip's write access, read once (outside build).
+  bool _readWriteAccess() {
+    final tripId = widget.tripId;
+    if (tripId != null) {
+      return ref.read(hasWriteAccessProvider(tripId)).valueOrNull ?? false;
+    }
+    return ref.read(hasActiveTripWriteAccessProvider).valueOrNull ?? false;
+  }
+
+  void _markDone(String source) => _run(() => _isToday()
+      ? markHere(context, ref, location,
+          source: source, dayStops: widget.siblings)
+      : ref
+          .read(tripProvider.notifier)
+          .markLocationsAsDone({location.id}, source: source));
+
+  /// Flies the map to this stop (the trip page hands in its own).
+  void _showOnMap() {
+    final own = widget.onMapPressed;
+    if (own != null) {
+      own();
+      return;
+    }
+    // The camera must land on a day where this stop's pin exists. If the
+    // selected day doesn't include it (and we're not in All-days view,
+    // which shows everything), jump the day strip to the stop's day first.
+    final sched = widget.location.scheduledDate;
+    if (sched != null &&
+        !ref.read(allDaysModeProvider) &&
+        !widget.location.isActiveOnDate(ref.read(selectedDateProvider))) {
+      ref.read(selectedDateProvider.notifier).state =
+          DateTime(sched.year, sched.month, sched.day);
+    }
+    ref.read(mapZoomToLocationRequestProvider.notifier).state =
+        MapZoomToLocationRequest(widget.location.coordinates);
+  }
+
+  /// Everything you can do with the stop, as one Lines list: the place
+  /// sheet's ⋯ (what the row's Done · Options · Map buttons held before).
+  Future<void> _openStopOptions(BuildContext context) async {
+    if (!mounted) return;
+    final hasWriteAccess = _readWriteAccess();
+    final canEdit = hasWriteAccess && !_isPastDay();
+    final tripId = widget.tripId;
+    final inTrip = tripId != null && hasWriteAccess;
+    final canHold = tripId != null &&
+        widget.day != null &&
+        !location.isDone &&
+        !location.isSkipped;
+    final hold = widget.hold;
+    final value = await showLinesActions<String>(
+      context,
+      eyebrow: 'STOP',
+      title: location.name,
+      actions: [
+        if (hasWriteAccess && !location.isSkipped)
+          location.isDone
+              ? const LinesAction('undone',
+                  icon: Icons.undo_rounded, label: 'Not done yet')
+              : const LinesAction('done',
+                  icon: Icons.check_rounded, label: 'Mark as done'),
+        if (canEdit)
+          location.isSkipped
+              ? const LinesAction('unskip',
+                  icon: Icons.add_circle_outline, label: 'Un-skip')
+              : const LinesAction('skip',
+                  icon: Icons.remove_circle_outline,
+                  label: 'Skip',
+                  subtitle: "It stays on the day as not visited"),
+        if (canEdit)
+          const LinesAction('move',
+              icon: Icons.calendar_today_outlined,
+              label: 'Move to another day'),
+        if (canEdit && canHold)
+          LinesAction('hold',
+              icon: Icons.push_pin_outlined,
+              label: hold == null
+                  ? 'Hold in place'
+                  : 'Held: ${hold.label((m) => formatMinuteOfDay(context, m))}',
+              subtitle:
+                  hold == null ? 'Optimize keeps it where you put it' : null),
+        if (inTrip)
+          const LinesAction('move_trip',
+              icon: Icons.luggage_outlined, label: 'Move to another trip'),
+        const LinesAction('copy',
+            icon: Icons.copy_rounded, label: 'Copy to another day'),
+        const LinesAction('map',
+            icon: Icons.map_outlined, label: 'Show on the map'),
+        if (inTrip)
+          const LinesAction('remove_from_trip',
+              icon: Icons.link_off, label: 'Remove from trip'),
+        if (hasWriteAccess)
+          const LinesAction('delete',
+              icon: Icons.delete_outline, label: 'Delete', destructive: true),
+      ],
+    );
+    if (value == null || !mounted || !context.mounted) return;
+    switch (value) {
+      case 'done':
+        _markDone('card');
+      case 'undone':
+        await _run(() => ref
+            .read(tripProvider.notifier)
+            .unmarkLocationsAsDone({location.id}));
+      case 'map':
+        _showOnMap();
+      default:
+        await _run(() => _handleMenuSelection(context, value, ref, tripId));
+    }
   }
 
   /// Today's next stop on the line (Lines "Today" mockup): framed in the
@@ -717,9 +851,10 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
           ),
           const SizedBox(width: 10),
         ],
-        if (nextUp)
+        if (nextUp && line == null)
           // The next stop's two buttons get the width; Options shrinks to
-          // a square (flow plan: Skip and the rest stay in Options).
+          // a square (flow plan: Skip and the rest stay in Options). On
+          // the line the place sheet's ⋯ has them instead.
           SizedBox(
             width: 44,
             child: _buildOptionsButton(
@@ -733,7 +868,7 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
               compact: true,
             ),
           )
-        else
+        else if (!nextUp)
           Expanded(
             child: _buildOptionsButton(
               context,
@@ -1050,6 +1185,7 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
           onLocationTap: widget.onLocationTap,
           locationsForDate: widget.siblings,
           tripId: widget.tripId,
+          onOptions: () => _openStopOptions(this.context),
         ),
       );
     });
@@ -1538,6 +1674,42 @@ class HoldMark extends StatelessWidget {
           style: LinesType.eyebrow(p.ink, size: 12),
         ),
       ],
+    );
+  }
+}
+
+/// A small status chip under a stop's name (boards App-09 / App-11:
+/// "Closes 16:00", "Might be closed").
+class _LeanChip extends StatelessWidget {
+  const _LeanChip({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.fill,
+    required this.ink,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color fill;
+  final Color ink;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: ink),
+          const SizedBox(width: 4),
+          Text(label, style: LinesType.button(ink, size: 12)),
+        ],
+      ),
     );
   }
 }

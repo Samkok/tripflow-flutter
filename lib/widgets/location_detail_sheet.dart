@@ -65,6 +65,11 @@ class LocationDetailSheet extends ConsumerWidget {
   /// trip's permissions (default for the map sheet).
   final String? tripId;
 
+  /// The stop's whole list of actions (Done, Skip, Move, Hold, Copy, Show
+  /// on the map, Remove, Delete), opened by the ⋯ in the header once this
+  /// sheet has closed. Null hides the ⋯ (a place not on a day's line).
+  final VoidCallback? onOptions;
+
   const LocationDetailSheet({
     super.key,
     required this.location,
@@ -74,6 +79,7 @@ class LocationDetailSheet extends ConsumerWidget {
     this.onLocationTap,
     this.locationsForDate,
     this.tripId,
+    this.onOptions,
   });
 
   @override
@@ -907,6 +913,20 @@ class LocationDetailSheet extends ConsumerWidget {
                       _showEditLocationNameDialog(context, ref, updatedLocation)
                   : null,
             ),
+            if (onOptions != null)
+              IconButton(
+                key: const Key('place-sheet-options'),
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                tooltip: 'More',
+                icon: Icon(Icons.more_horiz_rounded,
+                    size: 22, color: Theme.of(context).colorScheme.onSurface),
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  onOptions!();
+                },
+              ),
           ],
         ),
       ],
