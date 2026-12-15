@@ -78,14 +78,28 @@ class TripBottomSheet extends ConsumerStatefulWidget {
   /// plus what the tab bar covers (the map runs under it). PUBLIC because
   /// the map's zoom-to-fit window must know exactly where the sheet's top
   /// edge sits — a stale copy there put fitted stops behind the sheet.
+  ///
+  /// Under the tab shell (extendBody) padding.bottom is the tab bar's
+  /// height, safe area included. While a keyboard is up (Add a place over
+  /// the map) the shell drops that to 0, which re-seeded the sheet
+  /// mid-build (setState-during-build errors) and squeezed it under its
+  /// fixed header. So the last resting height is kept until the keyboard
+  /// is gone; whole pixels so float noise can't re-seed it either.
   static double collapsedSizeFor(BuildContext context) {
     final mq = MediaQuery.of(context);
     final h = mq.size.height;
     if (h <= 0) return 0.3;
-    return ((collapsedVisibleHeight + mq.padding.bottom) / h)
-        .clamp(0.22, 0.5)
-        .toDouble();
+    final keyboardUp = View.of(context).viewInsets.bottom > 0;
+    final kept = _restingVisible;
+    final visible = keyboardUp && kept != null
+        ? kept
+        : (collapsedVisibleHeight + mq.padding.bottom).roundToDouble();
+    if (!keyboardUp) _restingVisible = visible;
+    return (visible / h).clamp(0.22, 0.5).toDouble();
   }
+
+  /// The resting height last seen without a keyboard (see above).
+  static double? _restingVisible;
 
   // A simple provider to signal when the "View Route" button is tapped for a historical trip.
   static final viewHistoricalRouteProvider =
@@ -301,6 +315,25 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     );
   }
 
+  /// The tab shell shrinks the map for the keyboard of a sheet above it
+  /// (Add a place), squeezing this sheet below its resting height and its
+  /// fixed header into a bottom overflow. Then lay it out at the resting
+  /// height and clip what the keyboard hides anyway.
+  Widget _squeezeSafe(Widget child) => LayoutBuilder(builder: (context, c) {
+        final floor = TripBottomSheet.collapsedSizeFor(context) *
+                MediaQuery.of(context).size.height -
+            2; // the sheet's border
+        if (!c.hasBoundedHeight || c.maxHeight >= floor) return child;
+        return ClipRect(
+          child: OverflowBox(
+            alignment: Alignment.topCenter,
+            minHeight: floor,
+            maxHeight: floor,
+            child: child,
+          ),
+        );
+      });
+
   @override
   Widget build(BuildContext context) {
     // Activates the date-change → clear-stale-route listener. It rode the
@@ -383,7 +416,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                 ),
               ],
             ),
-            child: Column(
+            child: _squeezeSafe(Column(
               children: [
                 // Hidden, 0-sized scrollable that consumes the framework's
                 // scrollController so DraggableScrollableController's
@@ -641,7 +674,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                   ),
                 ),
               ],
-            ),
+            )),
           ),
         );
       },
