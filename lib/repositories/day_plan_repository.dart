@@ -89,6 +89,8 @@ class DayPlanRepository {
 
   /// Saves [plan] on the phone and, signed in, for everyone on the trip.
   Future<void> save(DayPlan plan) async {
+    // Who changed it, on this phone at once; the server signs it again.
+    plan = plan.copyWith(updatedBy: _userId(), updatedAt: DateTime.now());
     await _ensureLoaded(plan.tripId);
     (_plans[plan.tripId] ??= {})[plan.key] = plan;
     _emit(plan.tripId);

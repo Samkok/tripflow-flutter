@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show setEquals;
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +14,10 @@ import 'package:voyza/providers/trip_day_labeler_provider.dart';
 import 'package:voyza/widgets/trip_day_picker.dart';
 import '../models/day_plan.dart';
 import '../providers/day_plan_provider.dart';
+import '../providers/trip_collaborator_provider.dart';
+import '../services/day_order_actions.dart';
+import 'app_toast.dart';
+import 'stop_reorder_target.dart';
 import '../providers/trip_listener_provider.dart';
 import '../providers/trip_provider.dart';
 import '../providers/trip_simulation_provider.dart';
@@ -1596,8 +1600,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
       ];
     }
 
-    final allNormal =
-        locations.where((l) => !l.isSkipped && !l.isDone).toList();
+    var allNormal = locations.where((l) => !l.isSkipped && !l.isDone).toList();
 
     // Route facts consumed by BOTH the numbering and the timeline rails.
     // Narrow selects: they only change on (re-)optimize, never on GPS ticks.
@@ -1613,39 +1616,52 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     // list never reflows under the thumb. Once a route exists the list
     // follows the route order — sorting would break the map ↔ list
     // numbering.
-    // A saved order (flow plan, step 2) wins over the added order.
+    // A saved order (flow plan, step 2) wins over the added order. A routed
+    // day whose saved order just changed (a drag, a buddy's change) lists
+    // the new order at once; the line and the times follow once the route
+    // is fetched again, and the times stay hidden until then.
     final dayPlan = ref.watch(selectedDayPlanProvider);
-    if (!railRouteActive) {
-      final ordered = orderByPlan(allNormal,
-          id: (l) => l.id, addedAt: (l) => l.addedAt, plan: dayPlan);
-      allNormal
-        ..clear()
-        ..addAll(ordered);
-    }
+    final planOrdered = orderByPlan(allNormal,
+        id: (l) => l.id, addedAt: (l) => l.addedAt, plan: dayPlan);
+    final redrawing = railRouteActive &&
+        dayPlan != null &&
+        dayPlan.routed &&
+        !listEquals([for (final l in allNormal) l.id],
+            [for (final l in planOrdered) l.id]);
+    if (!railRouteActive || redrawing) allNormal = planOrdered;
 
     // When the route starts AT a stop, that stop is the anchor, not stop #1
     // — the map numbers the remaining stops 1…n-1 and flags the start. The
     // list must match: start card gets number 0 (rendered as the start
     // flag), the rest shift down so map "1" == list "1".
     final startStopLeadsList = railRouteActive &&
+        !redrawing &&
         !railStartIsCurrent &&
         allNormal.isNotEmpty &&
         allNormal.first.id == railStartId;
 
     // Number BEFORE filtering: a card surfaced by a search must still show
     // its real stop number, not its position within the results.
-    final numberedNormal = <(LocationModel, int)>[
-      for (var i = 0; i < allNormal.length; i++)
-        (allNormal[i], startStopLeadsList ? i : i + 1),
-    ];
+    final numberOf = redrawing
+        ? routeNumbers([for (final l in allNormal) l.id], dayPlan.startRef)
+        : <String, int>{
+            for (var i = 0; i < allNormal.length; i++)
+              allNormal[i].id: startStopLeadsList ? i : i + 1,
+          };
 
-    final normalLocations = numberedNormal
-        .where((entry) => _matchesQuery(entry.$1, query))
-        .toList();
+    // Done stops keep their place in the day, with a tick and no number
+    // (flow plan, step 3); the route skips them.
+    final placed = orderByPlan(
+        [...allNormal, ...locations.where((l) => l.isDone)],
+        id: (l) => l.id, addedAt: (l) => l.addedAt, plan: dayPlan);
+    final rows = <LocationModel>[];
+    var nextNormal = 0;
+    for (final l in placed) {
+      rows.add(l.isDone ? l : allNormal[nextNormal++]);
+    }
+    final visibleRows = rows.where((l) => _matchesQuery(l, query)).toList();
     final skippedLocations =
         locations.where((l) => l.isSkipped && _matchesQuery(l, query)).toList();
-    final doneLocations =
-        locations.where((l) => l.isDone && _matchesQuery(l, query)).toList();
 
     // No "no matches" branch here: build() detects an empty result set for
     // the active scope and renders the centered empty body instead, so this
@@ -1664,6 +1680,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     // accommodation the day started from.
     final hasReturnLeg = railLegDetails.length == expectedLegs + 1;
     final railsOn = railRouteActive &&
+        !redrawing &&
         query.isEmpty &&
         railLegDetails.isNotEmpty &&
         (railLegDetails.length == expectedLegs || hasReturnLeg);
@@ -1679,7 +1696,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
 
     // ── Active stops header: count, and the sort toggle while the day is
     // unoptimized (route order takes over once optimized).
-    if (normalLocations.isNotEmpty) {
+    if (visibleRows.isNotEmpty) {
       final theme = Theme.of(context);
       widgets.add(Padding(
         padding: const EdgeInsets.only(top: 4, bottom: 6, left: 4, right: 4),
@@ -1725,42 +1742,80 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
       ));
     }
 
-    // Normal (upcoming) locations - directly add to list. Rails key off the
-    // POSITION in the unfiltered list (numbering shifts when the start stop
-    // leads it, so `number` no longer equals position).
-    for (var idx = 0; idx < normalLocations.length; idx++) {
-      final (location, number) = normalLocations[idx];
-      if (railsOn) {
-        final legIndex = railStartIsCurrent ? idx : idx - 1;
-        if (legIndex >= 0 && legIndex < railLegDetails.length) {
-          final from = idx == 0
-              ? (railStartIsCurrent ? railOrigin() : null)
-              : allNormal[idx - 1];
-          if (from != null) {
-            widgets.add(LegRail(
-              key: ValueKey('rail_${from.id}_${location.id}'),
-              legIndex: legIndex,
-              legData: railLegDetails[legIndex],
-              from: from,
-              to: location,
-            ));
+    // Drag to reorder inside the day (flow plan, step 3), for members who
+    // can edit; off while searching (the list then hides stops).
+    final canReorder = query.isEmpty &&
+        (ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false);
+    final selectedDay = ref.watch(selectedDateProvider);
+    final shownOrder = [
+      for (final l in rows) l.id,
+      for (final l in locations)
+        if (l.isSkipped) l.id,
+    ];
+
+    // The day's stops, done ones in place. Rails key off the POSITION in
+    // the unfiltered list (numbering shifts when the start stop leads it,
+    // so `number` no longer equals position).
+    for (var idx = 0; idx < visibleRows.length; idx++) {
+      final location = visibleRows[idx];
+      final handle = canReorder
+          ? StopDragHandle<LocationModel>(data: location, label: location.name)
+          : null;
+      final Widget card;
+      if (location.isDone) {
+        card = OptimizedLocationCard(
+          key: ValueKey('done_${location.id}'),
+          location: location,
+          number: -2,
+          scrollController: scrollController,
+          sheetController: sheetController,
+          onLocationTap: onLocationTap,
+          tripId: _mapTripId,
+          day: selectedDay,
+          trailing: handle,
+        );
+      } else {
+        final pos = allNormal.indexWhere((l) => l.id == location.id);
+        if (railsOn) {
+          final legIndex = railStartIsCurrent ? pos : pos - 1;
+          if (legIndex >= 0 && legIndex < railLegDetails.length) {
+            final from = pos == 0
+                ? (railStartIsCurrent ? railOrigin() : null)
+                : allNormal[pos - 1];
+            if (from != null) {
+              widgets.add(LegRail(
+                key: ValueKey('rail_${from.id}_${location.id}'),
+                legIndex: legIndex,
+                legData: railLegDetails[legIndex],
+                from: from,
+                to: location,
+              ));
+            }
           }
         }
-      }
-      widgets.add(
-        OptimizedLocationCard(
+        card = OptimizedLocationCard(
           key: ValueKey(location.id),
           location: location,
-          number: number,
+          number: numberOf[location.id] ?? pos + 1,
           // A visit order only exists once the day is optimized.
           showNumber: railRouteActive,
           scrollController: scrollController,
           sheetController: sheetController,
           onLocationTap: onLocationTap,
           tripId: _mapTripId,
-          day: ref.watch(selectedDateProvider),
-        ),
-      );
+          day: selectedDay,
+          trailing: handle,
+        );
+      }
+      widgets.add(StopReorderTarget<LocationModel>(
+        key: ValueKey('reorder_${location.id}'),
+        enabled: canReorder,
+        index: idx,
+        indexOf: (d) => visibleRows.indexWhere((l) => l.id == d.id),
+        onMove: (d, {required after}) => _reorderOnMap(shownOrder, d, location,
+            after: after, day: selectedDay),
+        child: card,
+      ));
     }
 
     // The loop-home rail + a quiet terminal row: the day ends where it
@@ -1809,44 +1864,6 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
       }
     }
 
-    // Done locations section
-    if (doneLocations.isNotEmpty) {
-      widgets.add(
-        Padding(
-          padding: const EdgeInsets.only(top: 24.0, bottom: 8.0, left: 4.0),
-          child: Row(
-            children: [
-              const Icon(Icons.check_circle_outline,
-                  color: Colors.green, size: 20),
-              const SizedBox(width: 8),
-              Text(
-                'Done',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(color: Colors.green),
-              ),
-            ],
-          ),
-        ),
-      );
-
-      for (final location in doneLocations) {
-        widgets.add(
-          OptimizedLocationCard(
-            key: ValueKey('done_${location.id}'),
-            location: location,
-            number: -2,
-            scrollController: scrollController,
-            sheetController: sheetController,
-            onLocationTap: onLocationTap,
-            tripId: _mapTripId,
-            day: ref.watch(selectedDateProvider),
-          ),
-        );
-      }
-    }
-
     // Skipped locations section
     if (skippedLocations.isNotEmpty) {
       widgets.add(
@@ -1887,6 +1904,41 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     }
 
     return widgets;
+  }
+
+  /// A stop dropped on another stop of the day in the map's list: the
+  /// day's order changes for everyone on the trip, and a routed day is
+  /// drawn again along it.
+  Future<void> _reorderOnMap(
+    List<String> shown,
+    LocationModel moved,
+    LocationModel target, {
+    required bool after,
+    required DateTime day,
+  }) async {
+    final tripId = ref.read(realtimeActiveTripProvider).valueOrNull?.id;
+    if (tripId == null) return;
+    final repo = ref.read(dayPlanRepositoryProvider);
+    final saved = await saveDayReorder(
+      repo,
+      tripId: tripId,
+      day: day,
+      shown: shown,
+      movedId: moved.id,
+      targetId: target.id,
+      after: after,
+      screen: 'map',
+    );
+    if (saved == null || !mounted) return;
+    AppToast.success(
+      context,
+      'Moved ${moved.name}',
+      // Long enough to reach Undo (the 2 s default is gone first).
+      duration: const Duration(seconds: 6),
+      actionLabel: 'Undo',
+      onAction: () =>
+          undoDayOrder(repo, tripId: tripId, day: day, source: 'reorder_toast'),
+    );
   }
 
   /// Filter field for the plan list. Scope follows the active tab: the

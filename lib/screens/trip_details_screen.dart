@@ -60,6 +60,8 @@ import 'package:voyza/widgets/static_glow.dart';
 import 'package:voyza/widgets/rotating_globe_background.dart';
 import '../models/day_plan.dart';
 import '../providers/day_plan_provider.dart';
+import '../services/day_order_actions.dart';
+import '../widgets/stop_reorder_target.dart';
 import '../services/analytics_service.dart';
 
 class TripDetailsScreen extends ConsumerStatefulWidget {
@@ -2549,6 +2551,16 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     // [locations] arrives in the day's saved order (see
     // _buildLocationsList), the same order the map shows.
     final displayLocations = locations;
+    // A routed day numbers its stops the way the map does; a day that is
+    // not a route has no numbers.
+    final plan = (ref.watch(dayPlansProvider(widget.trip.id)).valueOrNull ??
+        const <String, DayPlan>{})[dayPlanKey(day)];
+    final numbers = plan != null && plan.routed
+        ? routeNumbers([
+            for (final l in displayLocations)
+              if (!l.isDone && !l.isSkipped) l.id,
+          ], plan.startRef)
+        : null;
 
     return Padding(
       padding: const EdgeInsets.only(top: 16, left: 16, right: 16),
@@ -2738,12 +2750,31 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                       // displayLocations everywhere (card, index, group) so
                       // the detail sheet's swipe-through order matches the
                       // screen.
-                      itemBuilder: (context, index) => _buildLocationCard(
-                        displayLocations[index],
-                        index,
-                        displayLocations,
-                        day: day,
-                        hasWriteAccess: hasWriteAccess,
+                      itemBuilder: (context, index) =>
+                          StopReorderTarget<SavedLocation>(
+                        // Drag inside the day (flow plan, step 3). Off while
+                        // searching: the list then hides stops.
+                        enabled: hasWriteAccess &&
+                            !_selectionMode &&
+                            _searchQuery.isEmpty,
+                        index: index,
+                        indexOf: (d) =>
+                            displayLocations.indexWhere((l) => l.id == d.id),
+                        onMove: (d, {required after}) => _reorderInDay(
+                          day,
+                          displayLocations,
+                          moved: d,
+                          target: displayLocations[index],
+                          after: after,
+                        ),
+                        child: _buildLocationCard(
+                          displayLocations[index],
+                          index,
+                          displayLocations,
+                          day: day,
+                          hasWriteAccess: hasWriteAccess,
+                          routeNumber: numbers?[displayLocations[index].id],
+                        ),
                       ),
                     ),
                 ],
@@ -2914,7 +2945,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Drop on a day',
+                        'Drop on a stop or a day',
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: theme.colorScheme.primary,
                           fontWeight: FontWeight.w600,
@@ -3054,6 +3085,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     List<SavedLocation> dateGroup, {
     required bool hasWriteAccess,
     DateTime? day,
+    int? routeNumber,
   }) {
     String coordAddress(SavedLocation l) =>
         '${l.lat.toStringAsFixed(5)}, ${l.lng.toStringAsFixed(5)}';
@@ -3061,8 +3093,8 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     return OptimizedLocationCard(
       key: ValueKey('${day?.toIso8601String() ?? 'bucket'}_${location.id}'),
       location: location.toLocationModel(address: coordAddress(location)),
-      number: index + 1,
-      showNumber: false,
+      number: routeNumber ?? index + 1,
+      showNumber: routeNumber != null,
       scrollController: _listScrollController,
       sheetController: null,
       onLocationTap: null,
@@ -3080,6 +3112,39 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       ],
       beforeAction: _ensureMapTrip,
       onMapPressed: () => _showOnMap(location, day),
+    );
+  }
+
+  /// A stop dropped on another stop of the same day: the day's order
+  /// changes for everyone on the trip, and the map follows.
+  Future<void> _reorderInDay(
+    DateTime day,
+    List<SavedLocation> shown, {
+    required SavedLocation moved,
+    required SavedLocation target,
+    required bool after,
+  }) async {
+    final repo = ref.read(dayPlanRepositoryProvider);
+    final tripId = widget.trip.id;
+    final saved = await saveDayReorder(
+      repo,
+      tripId: tripId,
+      day: day,
+      shown: [for (final l in shown) l.id],
+      movedId: moved.id,
+      targetId: target.id,
+      after: after,
+      screen: 'trip_page',
+    );
+    if (saved == null || !mounted) return;
+    AppToast.success(
+      context,
+      'Moved ${moved.name}',
+      // Long enough to reach Undo (the 2 s default is gone first).
+      duration: const Duration(seconds: 6),
+      actionLabel: 'Undo',
+      onAction: () =>
+          undoDayOrder(repo, tripId: tripId, day: day, source: 'reorder_toast'),
     );
   }
 
@@ -3127,7 +3192,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         ),
       ),
       child: Tooltip(
-        message: 'Drag to another day',
+        message: 'Drag to change the order or the day',
         child: MouseRegion(
           cursor: SystemMouseCursors.grab,
           child: Padding(

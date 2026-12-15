@@ -338,6 +338,15 @@ class AnalyticsService {
   void mapTripSwitched(String source) =>
       _fire('map_trip_switched', {'source': source});
 
+  /// A stop was dragged to a new place inside its day. [screen] = trip_page
+  /// or map; [routed] = the day was a route.
+  void dayReordered({required String screen, required bool routed}) =>
+      _fire('day_reordered', {'screen': screen, 'routed': routed ? 1 : 0});
+
+  /// A day's order change was undone.
+  void dayOrderUndone(String source) =>
+      _fire('day_order_undone', {'source': source});
+
   /// The trip was exported. [format] = pdf or csv (route cards have their
   /// own events).
   void tripExported(String format) =>

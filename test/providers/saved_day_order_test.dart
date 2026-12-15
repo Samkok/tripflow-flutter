@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voyza/models/day_plan.dart';
+import 'package:voyza/services/day_order_actions.dart';
 import 'package:voyza/models/saved_location.dart';
 import 'package:voyza/providers/day_plan_provider.dart';
 import 'package:voyza/models/trip.dart';
@@ -194,6 +195,34 @@ void main() {
 
     expect(h.drawn, ['c', 'a', 'b']);
     expect(h.state.optimizedRoute, isNotEmpty);
+  });
+
+  test('a stop dragged on a routed day: the route follows, Undo too', () async {
+    final h = _Harness();
+    await h.repo.save(DayPlan(
+        tripId: 'kyoto',
+        day: _day,
+        stopOrder: const ['a', 'b', 'c'],
+        routed: true));
+    h.rows.add([_row('a', 9), _row('b', 10), _row('c', 11)]);
+    await h.settle();
+    expect(h.drawn, ['a', 'b', 'c']);
+
+    await saveDayReorder(h.repo,
+        tripId: 'kyoto',
+        day: _day,
+        shown: const ['a', 'b', 'c'],
+        movedId: 'a',
+        targetId: 'c',
+        after: true,
+        screen: 'test');
+    await h.settle();
+    expect(h.drawn, ['b', 'c', 'a']);
+    expect(h.state.optimizedRoute, isNotEmpty);
+
+    await undoDayOrder(h.repo, tripId: 'kyoto', day: _day, source: 'test');
+    await h.settle();
+    expect(h.drawn, ['a', 'b', 'c']);
   });
 
   test('a place added to a routed day joins at the end', () async {

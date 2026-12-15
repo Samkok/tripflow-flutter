@@ -77,6 +77,8 @@ class DayPlan {
     Object? previousOrder = _keep,
     Object? previousRouted = _keep,
     DateTime? day,
+    Object? updatedBy = _keep,
+    DateTime? updatedAt,
   }) =>
       DayPlan(
         tripId: tripId,
@@ -98,8 +100,8 @@ class DayPlan {
         previousRouted: previousRouted == _keep
             ? this.previousRouted
             : previousRouted as bool?,
-        updatedBy: updatedBy,
-        updatedAt: updatedAt,
+        updatedBy: updatedBy == _keep ? this.updatedBy : updatedBy as String?,
+        updatedAt: updatedAt ?? this.updatedAt,
       );
 
   /// A new order for the day. The order it replaces is kept for Undo.
@@ -221,4 +223,61 @@ List<T> orderByPlan<T>(
     ...listed,
     ...added.where((t) => !position.containsKey(id(t))),
   ];
+}
+
+/// [order] with [id] moved next to [targetId]: just after it when
+/// [after], else just before. Unknown ids leave it as it is.
+List<String> moveNextTo(List<String> order, String id, String targetId,
+    {required bool after}) {
+  if (id == targetId || !order.contains(id) || !order.contains(targetId)) {
+    return List<String>.from(order);
+  }
+  final next = List<String>.from(order)..remove(id);
+  final at = next.indexOf(targetId) + (after ? 1 : 0);
+  return next..insert(at, id);
+}
+
+/// The plan after a stop was dragged inside its day (flow plan, step 3).
+/// [shown] is the day's order as the person saw it and [next] the order
+/// they made; [shown] is kept for Undo. A routed day stays routed: its
+/// numbers and line follow the new order. The start needs no change: a day
+/// that starts at one of its own stops starts at the first one still to
+/// visit, so a stop dragged to the top becomes the start.
+DayPlan reorderedPlan({
+  DayPlan? old,
+  required String tripId,
+  required DateTime day,
+  required List<String> shown,
+  required List<String> next,
+}) =>
+    (old ?? DayPlan(tripId: tripId, day: day))
+        .withOrder(next, routed: old?.routed ?? false)
+        .copyWith(previousOrder: shown);
+
+/// Undo: the previous order and route state come back, and the order they
+/// replace becomes the one Undo restores next. Null when there is nothing
+/// to undo.
+DayPlan? undonePlan(DayPlan plan) {
+  final previous = plan.previousOrder;
+  if (previous == null) return null;
+  return plan.copyWith(
+    stopOrder: previous,
+    routed: plan.previousRouted ?? plan.routed,
+    previousOrder: plan.stopOrder,
+    previousRouted: plan.routed,
+  );
+}
+
+/// The numbers a routed day's stops carry on the map. [remaining] are the
+/// stops still to visit, in order. A day that starts at one of them starts
+/// at the first (0, drawn as the start flag), then 1, 2, …; a day that
+/// starts from the person's location or from a stop already visited
+/// numbers every remaining stop from 1.
+Map<String, int> routeNumbers(List<String> remaining, String? startRef) {
+  final fromElsewhere = startRef == 'current_location' ||
+      (startRef != null && !remaining.contains(startRef));
+  return {
+    for (var i = 0; i < remaining.length; i++)
+      remaining[i]: fromElsewhere ? i + 1 : i,
+  };
 }

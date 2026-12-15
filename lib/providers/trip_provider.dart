@@ -1143,40 +1143,6 @@ class TripNotifier extends StateNotifier<TripState> {
     }
   }
 
-  Future<void> reorderLocation(int oldIndex, int newIndex) async {
-    // Permission check at function level
-    final hasAccess = await _hasWriteAccess();
-    if (!hasAccess) {
-      debugPrint(
-          'reorderLocation: Permission denied - user does not have write access');
-      return;
-    }
-
-    final updatedLocations = List<LocationModel>.from(state.pinnedLocations);
-
-    // Adjust newIndex if it's greater than oldIndex (due to removal)
-    if (newIndex > oldIndex) {
-      newIndex -= 1;
-    }
-
-    // Remove item from old position and insert at new position
-    final item = updatedLocations.removeAt(oldIndex);
-    updatedLocations.insert(newIndex, item);
-
-    // Clear optimized route data when locations are reordered
-    state = state.copyWith(
-      pinnedLocations: updatedLocations,
-      optimizedRoute: [],
-      optimizedLocationsForSelectedDate: [],
-      isRoutePreview: false, // Clear optimized list
-      legPolylines: [],
-      legDetails: [],
-      totalTravelTime: Duration.zero,
-      totalDistance: 0.0,
-    );
-    selectLeg(null); // Clear selected leg
-  }
-
   Future<void> updateLocationName(String locationId, String newName) async {
     // Permission check at function level
     final hasAccess = await _hasWriteAccess();
