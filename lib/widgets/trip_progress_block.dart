@@ -81,6 +81,8 @@ class TripProgressBlock extends ConsumerWidget {
     final next = _nextStopToday(trip, places, plans, at);
     final String label;
     final VoidCallback action;
+    // OPTIMIZE DAY n is drawn in that day's colour, like its route.
+    Color? dayColor;
     String? line = p.nextLine;
     if (next != null) {
       line = 'Next: ${next.name}';
@@ -100,8 +102,10 @@ class TripProgressBlock extends ConsumerWidget {
           action = onSortIntoDays;
         case TripNextStep.optimizeDay:
           final d = p.firstUnordered!;
-          label = 'OPTIMIZE DAY ${p.dayNumbers[d]}';
+          final n = p.dayNumbers[d] ?? 1;
+          label = 'OPTIMIZE DAY $n';
           action = () => onOptimizeDay(d);
+          dayColor = lines.day(n - 1);
         case TripNextStep.ready:
         case TripNextStep.today:
         case TripNextStep.finished:
@@ -131,7 +135,13 @@ class TripProgressBlock extends ConsumerWidget {
                 child: FilledButton(
                   key: const ValueKey('trip-next-button'),
                   onPressed: action,
-                  child: Text(label, style: LinesType.button(lines.surface)),
+                  style: dayColor == null
+                      ? null
+                      : FilledButton.styleFrom(backgroundColor: dayColor),
+                  child: Text(label,
+                      style: LinesType.button(dayColor == null
+                          ? lines.surface
+                          : lines.onDay(dayColor))),
                 ),
               ),
             ),

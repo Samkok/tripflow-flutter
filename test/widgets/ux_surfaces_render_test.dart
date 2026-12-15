@@ -42,7 +42,6 @@ import 'package:voyza/widgets/optimized_location_card.dart';
 import 'package:voyza/services/places_gateway.dart';
 import 'package:voyza/services/places_service.dart';
 import 'package:voyza/widgets/add_place_sheet.dart';
-import 'package:voyza/widgets/add_trip_fab.dart';
 import 'package:voyza/widgets/buddy_nudge_row.dart';
 import 'package:voyza/services/social_auth_service.dart';
 import 'package:voyza/widgets/getting_started_card.dart';
@@ -68,22 +67,6 @@ typedef Surface = ({
 
 /// Registered surfaces. Later phases add theirs here.
 final surfaces = <String, Surface>{
-  // The floating Add trip button, closed and with its menu open, where the
-  // Trips tab puts it: 16 px above the floating tab bar (~117 px tall on a
-  // phone with a home indicator).
-  'add-trip-fab': (
-    build: (_) => Stack(
-          children: [
-            Positioned(
-              right: 16,
-              bottom: 133,
-              child: AddTripFab(onNewTrip: () {}, onCopyTrip: () {}),
-            ),
-          ],
-        ),
-    overrides: const [],
-    scaffold: true,
-  ),
   // Sign in / Sign up: Continue with Apple / Google above the email form
   // (2026-11-29). Forced on: the real buttons wait for the client IDs.
   // Getting started as one card (concept B, 2026-11-29): the empty Trips
@@ -198,24 +181,6 @@ final surfaces = <String, Surface>{
             ),
           ),
         ),
-    overrides: const [],
-    scaffold: true,
-  ),
-  'add-trip-menu': (
-    build: (context) {
-      final screen = MediaQuery.sizeOf(context);
-      const pill = Size(136, 56);
-      return Stack(
-        children: [
-          const Positioned.fill(child: ColoredBox(color: Color(0x73000000))),
-          AddTripMenu(
-            anchor: Rect.fromLTWH(screen.width - 16 - pill.width,
-                screen.height - 133 - pill.height, pill.width, pill.height),
-            animation: kAlwaysCompleteAnimation,
-          ),
-        ],
-      );
-    },
     overrides: const [],
     scaffold: true,
   ),

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voyza/main.dart' show SharedPrefsCache;
 
+import '../core/lines.dart';
 import '../providers/auth_provider.dart';
 import '../providers/user_trip_provider.dart';
 import '../screens/login_screen.dart';
@@ -47,65 +48,65 @@ class _SaveTripsAccountCardState extends ConsumerState<SaveTripsAccountCard> {
         userTripsProvider.select((a) => a.valueOrNull?.isNotEmpty ?? false));
     if (!hasTrip) return const SizedBox.shrink();
 
-    final theme = Theme.of(context);
-    final muted = theme.colorScheme.onSurfaceVariant;
+    // A quiet row in the Lines look, above the list (board App-01).
+    final p = LinesPalette.of(context);
+    final link = TextButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      minimumSize: const Size(0, 36),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       child: Container(
-        padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+        key: const Key('save-trips-account-row'),
+        padding: const EdgeInsets.fromLTRB(14, 10, 4, 4),
         decoration: BoxDecoration(
-          color: theme.cardColor.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: theme.dividerColor.withValues(alpha: 0.5)),
+          color: p.pale,
+          borderRadius: BorderRadius.circular(4),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.cloud_upload_outlined,
-                    color: theme.colorScheme.primary),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Save your trips with an account',
-                          style: theme.textTheme.titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 2),
-                      Text('They stay on this phone until you do.',
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: muted)),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Dismiss',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: _dismiss,
-                  icon: Icon(Icons.close_rounded, size: 18, color: muted),
-                ),
-              ],
-            ),
             Padding(
-              padding: const EdgeInsets.only(left: 36),
-              child: Wrap(
-                spacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              padding: const EdgeInsets.only(top: 2),
+              child: Icon(Icons.cloud_upload_outlined, size: 22, color: p.ink),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  FilledButton.tonal(
-                    onPressed: () => _push(const SignupScreen()),
-                    child: const Text('Create account'),
-                  ),
-                  TextButton(
-                    onPressed: () => _push(const LoginScreen()),
-                    child: const Text('Sign in'),
+                  Text('Save your trips with an account',
+                      style: LinesType.body(p.ink,
+                          size: 15, weight: FontWeight.w600)),
+                  Text('They stay on this phone until you do.',
+                      style: LinesType.body(p.quiet, size: 13)),
+                  // Wraps under a large text size rather than overflowing.
+                  Wrap(
+                    spacing: 12,
+                    children: [
+                      TextButton(
+                        style: link,
+                        onPressed: () => _push(const SignupScreen()),
+                        child: Text('Create account',
+                            style: LinesType.button(p.ink, size: 15)),
+                      ),
+                      TextButton(
+                        style: link,
+                        onPressed: () => _push(const LoginScreen()),
+                        child: Text('Sign in',
+                            style: LinesType.button(p.quiet, size: 15)),
+                      ),
+                    ],
                   ),
                 ],
               ),
+            ),
+            IconButton(
+              tooltip: 'Dismiss',
+              visualDensity: VisualDensity.compact,
+              onPressed: _dismiss,
+              icon: Icon(Icons.close_rounded, size: 18, color: p.quiet),
             ),
           ],
         ),
