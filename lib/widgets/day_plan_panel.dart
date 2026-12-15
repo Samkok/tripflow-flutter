@@ -669,7 +669,8 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
                                 .generateOptimizedRoute(
                                     startLocationId: id,
                                     finalLocationId: _selectedFinalId,
-                                    selectedDate: selectedDate);
+                                    selectedDate: selectedDate,
+                                    screen: 'map');
                           },
                     style: FilledButton.styleFrom(
                       backgroundColor: theme.colorScheme.primary,

@@ -11,12 +11,12 @@ import 'package:geolocator/geolocator.dart';
 import '../models/location_model.dart';
 import '../models/day_plan.dart';
 import '../models/day_route_summary.dart';
+import '../models/optimize_result.dart';
 import '../repositories/day_route_summary_store.dart';
 import 'day_plan_provider.dart';
 import '../utils/routing_place_id.dart';
 import '../models/trip_model.dart';
 import '../models/trip.dart';
-import '../services/google_maps_service.dart';
 import '../services/leg_mode_prefs.dart';
 import '../utils/unvisited_places.dart';
 import '../services/multi_modal_router.dart';
@@ -458,7 +458,7 @@ class TripNotifier extends StateNotifier<TripState> {
 
   /// Saves the order Optimize just produced as the day's plan (owners and
   /// editors; guests on the phone). The order it replaces is kept for Undo.
-  Future<void> _saveOptimizedOrder({
+  Future<DayPlan?> _saveOptimizedOrder({
     required DateTime day,
     required String tripId,
     required List<LocationModel> drawn,
@@ -510,6 +510,7 @@ class TripNotifier extends StateNotifier<TripState> {
     _drawnRouteFor = '$tripId|${plan.key}';
     await repo.save(plan);
     await _rememberDayRoute(day, plan, remaining, legs);
+    return plan;
   }
 
   /// Keeps a drawn day's travel numbers on this phone, so the trip page can
@@ -2079,7 +2080,8 @@ class TripNotifier extends StateNotifier<TripState> {
   Future<void> generateOptimizedRoute(
       {String? startLocationId,
       String? finalLocationId,
-      required DateTime selectedDate}) async {
+      required DateTime selectedDate,
+      String? screen}) async {
     // OPTIMIZATION: Cancel previous route generation debounce if it exists
     _routeOptimizationDebounceTimer?.cancel();
 
@@ -2096,14 +2098,18 @@ class TripNotifier extends StateNotifier<TripState> {
         startLocationId: startLocationId,
         finalLocationId: finalLocationId,
         selectedDate: selectedDate,
+        screen: screen,
       );
     });
   }
 
+  /// [screen] ('map' or 'trip') asks for the result card there; re-runs
+  /// from the timing fixes pass none.
   Future<void> _performRouteOptimization({
     String? startLocationId,
     String? finalLocationId,
     required DateTime selectedDate,
+    String? screen,
   }) async {
     // Filter locations to only include those active on the selected date.
     // Multi-day stays (e.g. an accommodation set to span the whole trip)
@@ -2188,30 +2194,86 @@ class TripNotifier extends StateNotifier<TripState> {
         return;
       }
 
-      // ── "Time saved" baseline ────────────────────────────────────────────
-      // Route the SAME stops in the user's ORIGINAL order (our optimizer does
-      // the reordering below; Google only routes along it). The delta between
-      // this baseline and the optimized route is the product's story kernel:
-      // "saved you ~1h 40m of backtracking." Runs concurrently with the
-      // clustering + main route call and NEVER blocks the reveal — on any
-      // failure the delta is simply zero (= not shown).
-      final originalOrder = List<LocationModel>.from(locationsToOptimize);
-      Future<Duration?> baselineTravelFuture = Future.value(null);
-      if (originalOrder.length >= 2) {
-        baselineTravelFuture = GoogleMapsService.getOptimizedRouteDetails(
+      // How the day is routed: read once, used by both routes below.
+      final routingTripId = locationsForDate.first.tripId ?? 'no_trip';
+      final travelProfile = await LegModePrefs.travelProfile(routingTripId);
+      final legOverrides = await LegModePrefs.overridesForTrip(routingTripId);
+      final prefMaxWalk = await LegModePrefs.maxWalkMeters();
+      // Loop home: when the day STARTS at its accommodation, that stop was
+      // pulled out of the optimize list — without this, the plan just
+      // ended at the last sight. The router appends a routed return leg.
+      // (An accommodation elsewhere in the list is already pinned as the
+      // day's destination — no return leg needed there.)
+      // "Return to accommodation" (per-trip, default ON): the day ends at
+      // the hotel. OFF = open-ended day — no loop-home leg, and an in-list
+      // accommodation is routed as an ordinary stop.
+      final returnToAcc =
+          await LegModePrefs.returnToAccommodation(routingTripId);
+      LocationModel? returnAccommodation;
+      final dayAccommodations =
+          locationsForDate.where((l) => l.isAccommodation).toList();
+      if (returnToAcc &&
+          dayAccommodations.isNotEmpty &&
+          effectiveStartLocationId == dayAccommodations.first.id) {
+        returnAccommodation = dayAccommodations.first;
+      }
+
+      // ── The traveller's own order, for the comparison ──────────────────
+      // The same stops from the same start, in the order the day shows,
+      // routed exactly as a saved order is (flow plan, step 3): same style,
+      // same ride home, no reordering. The two routes then differ by the
+      // order alone, which is what "compared with your order" claims. Runs
+      // alongside Optimize and never holds it up; on failure the card shows
+      // the new route alone and no time saved is claimed.
+      final savedTripId = locationsForDate.first.tripId;
+      final shownPlan = savedTripId == null
+          ? null
+          : await _ref
+              .read(dayPlanRepositoryProvider)
+              .get(savedTripId, selectedDate);
+      final shownIds = orderByPlan(
+        allLocations.where((l) => l.isActiveOnDate(selectedDate)).toList(),
+        id: (l) => l.id,
+        addedAt: (l) => l.addedAt,
+        plan: shownPlan,
+      ).map((l) => l.id).toList();
+      final startIsStop =
+          locationsForDate.any((l) => l.id == effectiveStartLocationId);
+      // The day's start comes first, as a saved order starts at its first
+      // stop still to visit.
+      final yourOrder = [
+        if (startIsStop) effectiveStartLocationId,
+        ...shownIds.where((id) => id != effectiveStartLocationId),
+      ];
+      final yourStops = [
+        for (final id in yourOrder)
+          ...locationsToOptimize.where((l) => l.id == id),
+      ];
+      final originalOrder = yourStops;
+      Future<List<Map<String, dynamic>>> yourLegsFuture =
+          Future.value(const []);
+      if (yourStops.length >= 2) {
+        yourLegsFuture = MultiModalRouter.routeItinerary(
           origin: startPoint,
           originPlaceId: startPlaceId,
-          destination: originalOrder.last,
-          waypoints: originalOrder.sublist(0, originalOrder.length - 1),
-          optimizeWaypoints: false,
-        ).timeout(const Duration(seconds: 20)).then<Duration?>((res) {
-          final legs = res['legDetails'] as List<Map<String, dynamic>>;
-          if (legs.isEmpty) return null;
-          return legs.fold<Duration>(
-              Duration.zero, (sum, leg) => sum + (leg['duration'] as Duration));
-        }).catchError((Object e) {
-          debugPrint('Baseline (original-order) route call failed: $e');
-          return null;
+          originId: effectiveStartLocationId.isEmpty
+              ? 'start'
+              : effectiveStartLocationId,
+          orderedStops: yourStops,
+          profile: travelProfile,
+          departureAnchor: _ref.read(effectiveTripStartTimeProvider),
+          legModeOverrides: legOverrides,
+          maxWalkMeters: prefMaxWalk.toDouble(),
+          returnTo: returnAccommodation,
+          endAtAccommodation: returnToAcc,
+          keepOrder: true,
+        )
+            .timeout(const Duration(seconds: 45))
+            .then<List<Map<String, dynamic>>>((r) =>
+                r['legDetails'] as List<Map<String, dynamic>>? ?? const [])
+            .catchError((Object e) {
+          debugPrint('Route along your order failed: $e');
+          return const <Map<String, dynamic>>[];
         });
       }
 
@@ -2304,28 +2366,6 @@ class TripNotifier extends StateNotifier<TripState> {
       // per-leg overrides + failure cascades). Longer timeout than the old
       // single call: transit legs are fetched sequentially so departure
       // times can chain off cumulative arrival + stay.
-      final routingTripId = locationsForDate.first.tripId ?? 'no_trip';
-      final travelProfile = await LegModePrefs.travelProfile(routingTripId);
-      final legOverrides = await LegModePrefs.overridesForTrip(routingTripId);
-      final prefMaxWalk = await LegModePrefs.maxWalkMeters();
-      // Loop home: when the day STARTS at its accommodation, that stop was
-      // pulled out of the optimize list — without this, the plan just
-      // ended at the last sight. The router appends a routed return leg.
-      // (An accommodation elsewhere in the list is already pinned as the
-      // day's destination — no return leg needed there.)
-      // "Return to accommodation" (per-trip, default ON): the day ends at
-      // the hotel. OFF = open-ended day — no loop-home leg, and an in-list
-      // accommodation is routed as an ordinary stop.
-      final returnToAcc =
-          await LegModePrefs.returnToAccommodation(routingTripId);
-      LocationModel? returnAccommodation;
-      final dayAccommodations =
-          locationsForDate.where((l) => l.isAccommodation).toList();
-      if (returnToAcc &&
-          dayAccommodations.isNotEmpty &&
-          effectiveStartLocationId == dayAccommodations.first.id) {
-        returnAccommodation = dayAccommodations.first;
-      }
       // The user's "end the day at" stop — honored only if it's actually
       // one of today's routed stops (not the start anchor, not dropped).
       final finalId = finalLocationId != null &&
@@ -2432,17 +2472,25 @@ class TripNotifier extends StateNotifier<TripState> {
       final totalDistance = legDetails.fold(0.0,
           (sum, leg) => sum + ((leg['distance'] as num?)?.toDouble() ?? 0.0));
 
-      // Resolve the baseline and derive the saved-time delta. Compare pure
-      // travel legs on both sides (stay durations are identical either way).
-      // Clamp at zero: the greedy optimizer can occasionally lose to the
-      // user's own order — never show a negative "saving."
+      // Set against the traveller's own order. Pure travel on both sides
+      // (the stays are the same stops either way). The saving is clamped
+      // at zero: the optimizer can lose to a good hand-made order, and the
+      // card says so instead of claiming a negative saving.
       final optimizedTravel = legDetails.fold<Duration>(
           Duration.zero, (sum, leg) => sum + (leg['duration'] as Duration));
+      final drawnIds = finalOptimizedLocationsForDate.map((l) => l.id).toList();
+      final sameOrder =
+          listEquals(drawnIds, yourOrder.where(drawnIds.contains).toList());
+      final yourLegs =
+          sameOrder ? const <Map<String, dynamic>>[] : await yourLegsFuture;
+      final yourSummary =
+          yourLegs.isEmpty ? null : DayRouteSummary.fromLegs('', yourLegs);
       var timeSaved = Duration.zero;
-      final baselineTravel = await baselineTravelFuture;
-      if (baselineTravel != null && legDetails.isNotEmpty) {
-        final delta = baselineTravel - optimizedTravel;
-        if (!delta.isNegative) timeSaved = delta;
+      if (yourSummary != null && legDetails.isNotEmpty) {
+        // Whole minutes, as both travel times are shown.
+        final minutes =
+            yourSummary.travel.inMinutes - optimizedTravel.inMinutes;
+        if (minutes > 0) timeSaved = Duration(minutes: minutes);
       }
 
       state = state.copyWith(
@@ -2461,9 +2509,10 @@ class TripNotifier extends StateNotifier<TripState> {
       _ref.read(zoomToFitRouteTrigger.notifier).update((state) => state + 1);
 
       // The result becomes the day's saved order (flow plan, step 2).
-      final savedTripId = locationsForDate.first.tripId;
       if (state.optimizedRoute.isNotEmpty && savedTripId != null) {
         if (await _hasWriteAccess()) {
+          final optimizedDistance = legDetails.fold<double>(0.0,
+              (sum, leg) => sum + ((leg['distance'] as num?)?.toDouble() ?? 0));
           unawaited(_saveOptimizedOrder(
             day: selectedDate,
             tripId: savedTripId,
@@ -2479,7 +2528,21 @@ class TripNotifier extends StateNotifier<TripState> {
                       legOverrides['${leg['fromId']}>${leg['toId']}']!,
             },
             legs: legDetails,
-          ));
+          ).then((saved) {
+            if (saved == null || screen == null || !mounted) return;
+            _ref.read(optimizeResultProvider.notifier).state = OptimizeResult(
+              tripId: savedTripId,
+              day: selectedDate,
+              screen: screen,
+              savedOrder: saved.stopOrder,
+              yourOrder: yourOrder,
+              travel: optimizedTravel,
+              distanceMeters: optimizedDistance.round(),
+              yourTravel: yourSummary?.travel,
+              yourDistanceMeters: yourSummary?.distanceMeters,
+              sameOrder: sameOrder,
+            );
+          }));
         } else {
           // View-only: this route stays on this phone; the shared order is
           // not drawn over it until something changes.
@@ -2933,6 +2996,10 @@ final tripProvider = StateNotifierProvider<TripNotifier, TripState>((ref) {
 
 // A simple provider to track the loading state of route generation
 final isGeneratingRouteProvider = StateProvider<bool>((ref) => false);
+
+/// The last Optimize, for the card that follows it (flow plan, step 3).
+/// Cleared when the traveller picks a route or closes the card.
+final optimizeResultProvider = StateProvider<OptimizeResult?>((ref) => null);
 
 /// Set (to the offending stop count) when an optimize attempt was refused
 /// because the day exceeds [MultiModalRouter.maxRoutableStopsPerDay].

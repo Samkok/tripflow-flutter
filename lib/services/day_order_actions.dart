@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/day_plan.dart';
+import '../models/optimize_result.dart';
 import '../repositories/day_plan_repository.dart';
 import 'analytics_service.dart';
 
@@ -45,5 +46,21 @@ Future<bool> undoDayOrder(
   if (undone == null) return false;
   await repo.save(undone);
   AnalyticsService.instance.dayOrderUndone(source);
+  return true;
+}
+
+/// "Keep my order" on the card after Optimize: the day goes back to the
+/// order it had, its start first, and stays a route, so its numbers and
+/// line follow that order. The route Optimize found is kept for Undo.
+/// False when the day has no plan any more.
+Future<bool> keepYourOrder(
+    DayPlanRepository repo, OptimizeResult result) async {
+  final plan = await repo.get(result.tripId, result.day);
+  if (plan == null) return false;
+  await repo.save(plan.withOrder(result.yourOrder, routed: true));
+  AnalyticsService.instance.optimizeChoice(
+      choice: 'your_order',
+      screen: result.screen,
+      minutesSaved: result.saved.inMinutes);
   return true;
 }

@@ -7,8 +7,10 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:voyza/main.dart' show SharedPrefsCache;
 import 'package:voyza/models/day_plan.dart';
 import 'package:voyza/models/day_route_summary.dart';
+import 'package:voyza/models/optimize_result.dart';
 import 'package:voyza/repositories/day_route_summary_store.dart';
 import 'package:voyza/services/day_order_actions.dart';
 import 'package:voyza/models/saved_location.dart';
@@ -132,8 +134,10 @@ void main() {
   setUpAll(() {
     dotenv.testLoad(fileInput: 'GOOGLE_DIRECTIONS_API_KEY=test-key');
   });
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    // Optimize reads its settings through the app's cache.
+    SharedPrefsCache.debugSetInstance(await SharedPreferences.getInstance());
     routes = _EchoRoutes();
     GoogleMapsService.dioForTesting.httpClientAdapter = routes;
   });
@@ -255,6 +259,61 @@ void main() {
     s = await kept();
     expect(s?.key, dayRouteKey(plan, const ['c', 'b']));
     expect(s?.travel, const Duration(minutes: 10));
+  });
+
+  Future<OptimizeResult> optimize(_Harness h, {required String start}) async {
+    h.container.read(tripProvider.notifier).generateOptimizedRoute(
+        startLocationId: start, selectedDate: _day, screen: 'map');
+    for (var i = 0; i < 100; i++) {
+      final r = h.container.read(optimizeResultProvider);
+      if (r != null) return r;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    fail('Optimize gave no result');
+  }
+
+  test('Optimize is set against the order the day had; Keep my order',
+      () async {
+    final h = _Harness();
+    await h.repo.save(
+        DayPlan(tripId: 'kyoto', day: _day, stopOrder: const ['c', 'a', 'b']));
+    h.rows.add([_row('a', 9), _row('b', 10), _row('c', 11)]);
+    await h.settle();
+
+    final r = await optimize(h, start: 'a');
+    await h.settle();
+    final saved = await h.repo.get('kyoto', _day);
+    expect(saved?.routed, isTrue);
+    expect(r.savedOrder, saved?.stopOrder);
+    expect(r.yourOrder, ['a', 'c', 'b'],
+        reason: 'the order the day showed, its start first');
+    expect(r.sameOrder, isFalse);
+    expect(r.yourTravel, const Duration(minutes: 20),
+        reason: 'your order routed too: two 10-minute legs');
+    expect(r.yourDistanceMeters, 1000);
+    expect(r.travel, const Duration(minutes: 20));
+    expect(r.headline, 'About the same as your order');
+    expect(h.state.timeSaved, Duration.zero);
+
+    expect(await keepYourOrder(h.repo, r), isTrue);
+    await h.settle();
+    final kept = await h.repo.get('kyoto', _day);
+    expect(kept?.stopOrder, ['a', 'c', 'b']);
+    expect(kept?.routed, isTrue, reason: 'still a route, numbers and line');
+    expect(kept?.previousOrder, r.savedOrder, reason: 'Undo brings it back');
+    expect(h.drawn, ['a', 'c', 'b']);
+    expect(h.state.optimizedRoute, isNotEmpty);
+  });
+
+  test('Optimize that keeps the order claims no saving', () async {
+    final h = _Harness();
+    h.rows.add([_row('a', 9), _row('b', 10), _row('c', 11)]);
+    await h.settle();
+
+    final r = await optimize(h, start: 'a');
+    expect(r.sameOrder, isTrue, reason: 'a, b, c lie in a line from a');
+    expect(r.hasComparison, isFalse);
+    expect(r.headline, 'Your order is already the best route');
   });
 
   test('a place added to a routed day joins at the end', () async {

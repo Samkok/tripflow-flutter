@@ -347,6 +347,18 @@ class AnalyticsService {
   void dayOrderUndone(String source) =>
       _fire('day_order_undone', {'source': source});
 
+  /// The card after Optimize was answered. [choice] = route (kept the new
+  /// route), your_order (went back to the traveller's order) or closed.
+  void optimizeChoice(
+          {required String choice,
+          required String screen,
+          required int minutesSaved}) =>
+      _fire('optimize_choice', {
+        'choice': choice,
+        'screen': screen,
+        'minutes_saved': minutesSaved,
+      });
+
   /// The trip was exported. [format] = pdf or csv (route cards have their
   /// own events).
   void tripExported(String format) =>

@@ -33,6 +33,7 @@ import '../core/theme.dart';
 import 'leg_rail.dart';
 import 'unvisited_places_sheet.dart';
 import 'optimized_location_card.dart';
+import 'optimize_result_card.dart';
 import 'static_glow.dart';
 import '../utils/search_text.dart';
 
@@ -1708,6 +1709,25 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     // builder is only reached when something matches.
 
     final widgets = <Widget>[...leftovers];
+
+    // The card after Optimize, above the stops it put in order (flow plan,
+    // step 3). It hides itself unless the last Optimize was pressed here,
+    // for this day, and the day still has that order.
+    final cardTripId =
+        ref.watch(realtimeActiveTripProvider.select((t) => t.valueOrNull?.id));
+    final cardTimes = _dayTimes(ref);
+    if (cardTripId != null &&
+        cardTimes != null &&
+        !ref.watch(allDaysModeProvider)) {
+      widgets.add(OptimizeResultCard(
+        tripId: cardTripId,
+        day: ref.watch(selectedDateProvider),
+        screen: 'map',
+        stays: cardTimes.stays,
+        startMinute: cardTimes.startMinute,
+        margin: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+      ));
+    }
 
     // ── Multi-modal timeline rails ─────────────────────────────────────
     // Between consecutive stop cards, the travel segment that connects
