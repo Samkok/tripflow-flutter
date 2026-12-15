@@ -457,6 +457,11 @@ class MultiModalRouter {
     // ends wherever the route does. (Callers also withhold [returnTo] when
     // OFF, so start-at-hotel days get no return leg either.)
     bool endAtAccommodation = true,
+    // A saved order (flow plan, step 2): route the stops exactly as given.
+    // No travel-time reordering, no far-point or accommodation ending:
+    // the order already says where the day ends. Loop home ([returnTo])
+    // still appends the ride back.
+    bool keepOrder = false,
     void Function(int done, int total)? onLegProgress,
   }) async {
     // The walk-always shortcut LOWERS with a small max-walk preference but
@@ -508,12 +513,12 @@ class MultiModalRouter {
     // comes first in that sequence is the TSP destination; the rest are
     // appended as extra legs and resolved by the same per-leg ladder.
     LocationModel? finalStop;
-    if (finalStopId != null) {
+    if (finalStopId != null && !keepOrder) {
       final i = stops.indexWhere((s) => s.id == finalStopId);
       if (i != -1) finalStop = stops.removeAt(i);
     }
     LocationModel? endAcc;
-    if (endAtAccommodation) {
+    if (endAtAccommodation && !keepOrder) {
       // Hotel-change day with two accommodations: the one farther from the
       // start is where the night is spent.
       var bestIdx = -1;
@@ -573,7 +578,7 @@ class MultiModalRouter {
     // pins an explicit end; with a final stop the day is an open path to it
     // and the loop-home block appends the ride home afterwards.
     final closedTour = loopHome && pinnedDest == null;
-    if (!loopHome && pinnedDest == null && stops.length >= 2) {
+    if (!keepOrder && !loopHome && pinnedDest == null && stops.length >= 2) {
       var destIdx = 0;
       var destScore = double.negativeInfinity;
       for (var i = 0; i < stops.length; i++) {
@@ -587,7 +592,7 @@ class MultiModalRouter {
       stops.add(chosen);
     }
 
-    if (stops.length > 2 || (closedTour && stops.length == 2)) {
+    if (!keepOrder && (stops.length > 2 || (closedTour && stops.length == 2))) {
       // Closed tour: destination = home and EVERY stop is a free
       // intermediate, so Google solves the loop. Open day: the last stop
       // (final / accommodation / far point) is the pinned destination.

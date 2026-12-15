@@ -58,6 +58,8 @@ import 'package:voyza/services/trip_day_service.dart';
 import 'package:voyza/services/trip_rollover_service.dart';
 import 'package:voyza/widgets/static_glow.dart';
 import 'package:voyza/widgets/rotating_globe_background.dart';
+import '../models/day_plan.dart';
+import '../providers/day_plan_provider.dart';
 import '../services/analytics_service.dart';
 
 class TripDetailsScreen extends ConsumerStatefulWidget {
@@ -216,14 +218,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
   // expanded by default. (Previously this tracked expanded ids, so the
   // default was collapsed — flipping the polarity here is the whole
   // change needed to show photos out of the box.)
-
-  /// Days the user flipped to OLDEST added first with the header's sort
-  /// toggle, keyed by the day's normalized midnight. Every other day shows
-  /// the newest added place first, so what was just added is the first card
-  /// under the header. Session-only view state, deliberately not persisted
-  /// — like the photo collapse set — and it never writes to the locations
-  /// themselves.
-  final Set<DateTime> _oldestFirstDays = {};
 
   /// Per-day fold state the user set by tapping a header (true = folded).
   /// Days without an entry use the default: folded when the day is already
@@ -1489,12 +1483,21 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       }
     }
 
-    // Newest added first in every list on the page: what was just added is
-    // the first card under its header. A day's header can flip that day to
-    // oldest first.
+    // "To sort" shows the newest added first: what was just added is the
+    // first card. Each day shows its saved order (flow plan, step 2), the
+    // same one the map uses, or the order its places were added, oldest
+    // first.
     unscheduled.sort(newestAddedFirst);
-    for (final group in groupedByDay.values) {
-      group.sort(newestAddedFirst);
+    final dayPlans =
+        ref.watch(dayPlansProvider(widget.trip.id)).valueOrNull ?? const {};
+    for (final entry in groupedByDay.entries) {
+      final ordered = orderByPlan(entry.value,
+          id: (l) => l.id,
+          addedAt: (l) => l.createdAt,
+          plan: dayPlans[dayPlanKey(entry.key)]);
+      entry.value
+        ..clear()
+        ..addAll(ordered);
     }
 
     final allDates = _buildAllDates(locations);
@@ -2543,13 +2546,9 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     final folded = foldable && (_dayFoldOverrides[day] ?? foldedByDefault);
     void toggleFold() => setState(() => _dayFoldOverrides[day] = !folded);
 
-    // [locations] arrives newest added first (see _buildLocationsList); the
-    // header's toggle flips this day to oldest first and back. Both orders
-    // read createdAt — the exact value the card prints as "Added …", so the
-    // order is verifiable on screen. View-only: nothing is written.
-    final oldestFirst = _oldestFirstDays.contains(day);
-    final displayLocations =
-        oldestFirst ? locations.reversed.toList() : locations;
+    // [locations] arrives in the day's saved order (see
+    // _buildLocationsList), the same order the map shows.
+    final displayLocations = locations;
 
     return Padding(
       padding: const EdgeInsets.only(top: 16, left: 16, right: 16),
@@ -2696,36 +2695,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        // Order of this day's cards by when they were
-                        // ADDED: newest first (the default — a place just
-                        // added is the first card) or oldest first. The
-                        // arrow points the way the dates run; it lights up
-                        // when the day is off the default.
-                        if (locations.length > 1 && !folded)
-                          IconButton(
-                            onPressed: () => setState(() {
-                              if (!_oldestFirstDays.remove(day)) {
-                                _oldestFirstDays.add(day);
-                              }
-                            }),
-                            icon: Icon(
-                              oldestFirst
-                                  ? Icons.arrow_upward_rounded
-                                  : Icons.arrow_downward_rounded,
-                              color: oldestFirst
-                                  ? theme.colorScheme.primary
-                                  : theme.textTheme.bodyMedium?.color
-                                      ?.withValues(alpha: 0.45),
-                            ),
-                            iconSize: 22,
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                                minWidth: 40, minHeight: 32),
-                            tooltip: oldestFirst
-                                ? 'Oldest added first — tap for newest first'
-                                : 'Newest added first — tap for oldest first',
-                          ),
                         // Per-day quick-add: adds a place already scheduled
                         // to THIS day, so empty gap days can be filled
                         // directly (past days too).

@@ -2144,7 +2144,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                     .routeCleared(preview: isPreview);
                                 ref
                                     .read(tripProvider.notifier)
-                                    .clearOptimizedRoute();
+                                    .clearRouteByUser();
                               },
                             ),
                         ];

@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import '../models/saved_location.dart';
 import '../models/trip.dart';
 import '../providers/auth_provider.dart';
+import '../providers/day_plan_provider.dart';
 import '../providers/location_provider.dart';
 import '../providers/user_trip_provider.dart';
 import '../utils/fingerprint_utils.dart';
@@ -31,13 +32,19 @@ class TripDatesService {
     final oldEnd = dayKey(trip.endDate ?? oldStart);
     final span = daySpanDays(oldStart, oldEnd).clamp(0, 1 << 20);
     final newEnd = shiftTripDay(newStart, span);
+    // Saved day orders move with their days (the server moves its rows in
+    // set_trip_dates; this keeps the phone copy in step).
+    final plans = ref.read(dayPlanRepositoryProvider);
 
     if (ref.read(currentUserIdProvider) != null) {
       await trips.setTripDatesRemote(trip.id, newStart);
+      await plans.shiftDays(trip.id, daySpanDays(oldStart, newStart));
+      await plans.refresh(trip.id);
       // The rows moved server-side; bring the cache up to date now rather
       // than waiting for the realtime echo.
       await locations.fetchRemoteLocations();
     } else {
+      await plans.shiftDays(trip.id, daySpanDays(oldStart, newStart));
       await locations.shiftTripDaysLocally(
           trip.id, daySpanDays(oldStart, newStart));
       await trips.updateTrip(
@@ -78,11 +85,15 @@ class TripDatesService {
     final oldEnd = dayKey(trip.endDate ?? latest ?? oldStart);
     final span = daySpanDays(oldStart, oldEnd).clamp(0, 1 << 20);
     final newEnd = shiftTripDay(anchor, span);
+    final plans = ref.read(dayPlanRepositoryProvider);
 
     if (ref.read(currentUserIdProvider) != null) {
       await trips.clearTripDatesRemote(trip.id);
+      await plans.shiftDays(trip.id, daySpanDays(oldStart, anchor));
+      await plans.refresh(trip.id);
       await locations.fetchRemoteLocations();
     } else {
+      await plans.shiftDays(trip.id, daySpanDays(oldStart, anchor));
       await locations.shiftTripDaysLocally(
           trip.id, daySpanDays(oldStart, anchor));
       await trips.updateTrip(

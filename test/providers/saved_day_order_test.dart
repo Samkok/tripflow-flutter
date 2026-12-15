@@ -1,0 +1,226 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:voyza/models/day_plan.dart';
+import 'package:voyza/models/saved_location.dart';
+import 'package:voyza/providers/day_plan_provider.dart';
+import 'package:voyza/models/trip.dart';
+import 'package:voyza/providers/trip_collaborator_provider.dart';
+import 'package:voyza/providers/location_provider.dart';
+import 'package:voyza/providers/map_ui_state_provider.dart';
+import 'package:voyza/providers/trip_listener_provider.dart';
+import 'package:voyza/providers/trip_provider.dart';
+import 'package:voyza/providers/trip_simulation_provider.dart';
+import 'package:voyza/repositories/day_plan_repository.dart';
+import 'package:voyza/repositories/location_repository.dart';
+import 'package:voyza/services/google_maps_service.dart';
+
+/// Build step 2 of the flow plan: a day's saved order is what the map
+/// shows, and it survives opening the app, Done and adding a place.
+
+const _poly = '_p~iF~ps|U_ulLnnqC_mqNvxq`@';
+
+class _EchoRoutes implements HttpClientAdapter {
+  int calls = 0;
+  @override
+  Future<ResponseBody> fetch(RequestOptions options,
+      Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
+    calls++;
+    final body = Map<String, dynamic>.from(options.data as Map);
+    final hops = ((body['intermediates'] as List?)?.length ?? 0) + 1;
+    return ResponseBody.fromString(
+      jsonEncode({
+        'routes': [
+          {
+            'legs': [
+              for (var i = 0; i < hops; i++)
+                {
+                  'duration': '600s',
+                  'distanceMeters': 500,
+                  'polyline': {'encodedPolyline': _poly},
+                }
+            ],
+          }
+        ],
+      }),
+      200,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _NoopLocations extends Fake implements LocationRepository {
+  @override
+  Future<void> updateLocation(String id, Map<String, dynamic> updates) async {}
+}
+
+final _day = DateTime(2027, 4, 10);
+
+SavedLocation _row(String id, int addedHour, {bool done = false}) =>
+    SavedLocation(
+      id: id,
+      userId: 'guest',
+      name: id,
+      lat: 35.0 + addedHour * 0.001,
+      lng: 135.76,
+      createdAt: DateTime(2027, 1, 1, addedHour),
+      fingerprint: id,
+      scheduledDate: _day,
+      tripId: 'kyoto',
+      isDone: done,
+    );
+
+class _Harness {
+  _Harness() {
+    addTearDown(rows.close);
+    addTearDown(container.dispose);
+    // Starts the notifier and its listeners.
+    container.read(tripProvider);
+    container.listen(mapTripDayPlansProvider, (_, __) {});
+  }
+
+  final rows = StreamController<List<SavedLocation>>.broadcast();
+  final repo = DayPlanRepository(client: () => null, currentUserId: () => null);
+  late final container = ProviderContainer(overrides: [
+    realtimeActiveTripProvider.overrideWith((ref) => Stream.value(Trip(
+          id: 'kyoto',
+          userId: 'guest',
+          name: 'Kyoto',
+          createdAt: DateTime(2027),
+          updatedAt: DateTime(2027),
+        ))),
+    isTripOwnerProvider.overrideWith((ref, id) async => true),
+    filteredLocationsForMapProvider.overrideWith((ref) => rows.stream),
+    locationRepositoryProvider.overrideWithValue(_NoopLocations()),
+    dayPlanRepositoryProvider.overrideWithValue(repo),
+    selectedDateProvider.overrideWith((ref) => _day),
+    effectiveTripStartTimeProvider
+        .overrideWith((ref) => DateTime(2027, 4, 10, 9)),
+  ]);
+
+  TripState get state => container.read(tripProvider);
+  List<String> get drawn =>
+      [for (final l in state.optimizedLocationsForSelectedDate) l.id];
+  List<String> get listed =>
+      [for (final l in container.read(locationsForSelectedDateProvider)) l.id];
+
+  Future<void> settle() async {
+    for (var i = 0; i < 6; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    }
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late _EchoRoutes routes;
+
+  setUpAll(() {
+    dotenv.testLoad(fileInput: 'GOOGLE_DIRECTIONS_API_KEY=test-key');
+  });
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    routes = _EchoRoutes();
+    GoogleMapsService.dioForTesting.httpClientAdapter = routes;
+  });
+
+  test('opening the map draws a routed day along its saved order', () async {
+    final h = _Harness();
+    await h.repo.save(DayPlan(
+        tripId: 'kyoto',
+        day: _day,
+        stopOrder: const ['c', 'a', 'b'],
+        routed: true));
+    h.rows.add([_row('a', 9), _row('b', 10), _row('c', 11)]);
+    await h.settle();
+
+    expect(h.drawn, ['c', 'a', 'b'], reason: 'the saved order, not a new one');
+    expect(h.state.optimizedRoute, isNotEmpty);
+    expect(h.listed.take(3), ['c', 'a', 'b']);
+  });
+
+  test('Done keeps the route and the order; the line skips the done stop',
+      () async {
+    final h = _Harness();
+    await h.repo.save(DayPlan(
+        tripId: 'kyoto',
+        day: _day,
+        stopOrder: const ['c', 'a', 'b'],
+        routed: true));
+    h.rows.add([_row('a', 9), _row('b', 10), _row('c', 11)]);
+    await h.settle();
+    expect(h.drawn, ['c', 'a', 'b']);
+
+    h.rows.add([_row('a', 9, done: true), _row('b', 10), _row('c', 11)]);
+    // The old line stays up while the new one is fetched.
+    await Future<void>.delayed(Duration.zero);
+    expect(h.state.optimizedRoute, isNotEmpty);
+    await h.settle();
+
+    expect(h.drawn, ['c', 'b']);
+    expect(h.state.optimizedRoute, isNotEmpty);
+    expect((await h.repo.get('kyoto', _day))?.stopOrder, ['c', 'a', 'b'],
+        reason: 'Done changes nothing in the saved order');
+  });
+
+  test('a place added to a routed day joins at the end', () async {
+    final h = _Harness();
+    await h.repo.save(DayPlan(
+        tripId: 'kyoto',
+        day: _day,
+        stopOrder: const ['c', 'a', 'b'],
+        routed: true));
+    h.rows.add([_row('a', 9), _row('b', 10), _row('c', 11)]);
+    await h.settle();
+
+    h.rows.add([_row('a', 9), _row('b', 10), _row('c', 11), _row('d', 8)]);
+    await h.settle();
+
+    expect(h.drawn, ['c', 'a', 'b', 'd'],
+        reason: 'added since the order was saved, so last');
+  });
+
+  test('a day that is not a route lists in the saved order, no line', () async {
+    final h = _Harness();
+    await h.repo.save(
+        DayPlan(tripId: 'kyoto', day: _day, stopOrder: const ['b', 'c', 'a']));
+    h.rows.add([_row('a', 9), _row('b', 10), _row('c', 11)]);
+    await h.settle();
+
+    expect(h.state.optimizedRoute, isEmpty);
+    expect(h.listed, ['b', 'c', 'a']);
+    expect(routes.calls, 0, reason: 'nothing to fetch without a route');
+  });
+
+  test('"Clear route" un-routes the day and keeps its order', () async {
+    final h = _Harness();
+    await h.repo.save(DayPlan(
+        tripId: 'kyoto',
+        day: _day,
+        stopOrder: const ['c', 'a', 'b'],
+        routed: true));
+    h.rows.add([_row('a', 9), _row('b', 10), _row('c', 11)]);
+    await h.settle();
+
+    await h.container.read(tripProvider.notifier).clearRouteByUser();
+    await h.settle();
+
+    final plan = await h.repo.get('kyoto', _day);
+    expect(plan?.routed, isFalse);
+    expect(plan?.stopOrder, ['c', 'a', 'b']);
+    expect(plan?.previousRouted, isTrue, reason: 'Undo can bring it back');
+    expect(h.state.optimizedRoute, isEmpty);
+    expect(h.listed, ['c', 'a', 'b']);
+  });
+}

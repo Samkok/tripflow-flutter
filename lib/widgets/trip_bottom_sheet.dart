@@ -12,6 +12,8 @@ import 'package:voyza/providers/all_days_route_provider.dart';
 import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:voyza/providers/trip_day_labeler_provider.dart';
 import 'package:voyza/widgets/trip_day_picker.dart';
+import '../models/day_plan.dart';
+import '../providers/day_plan_provider.dart';
 import '../providers/trip_listener_provider.dart';
 import '../providers/trip_provider.dart';
 import '../providers/trip_simulation_provider.dart';
@@ -1607,8 +1609,14 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     // list never reflows under the thumb. Once a route exists the list
     // follows the route order — sorting would break the map ↔ list
     // numbering.
+    // A saved order (flow plan, step 2) wins over the added order.
+    final dayPlan = ref.watch(selectedDayPlanProvider);
     if (!railRouteActive) {
-      allNormal.sort((a, b) => a.addedAt.compareTo(b.addedAt));
+      final ordered = orderByPlan(allNormal,
+          id: (l) => l.id, addedAt: (l) => l.addedAt, plan: dayPlan);
+      allNormal
+        ..clear()
+        ..addAll(ordered);
     }
 
     // When the route starts AT a stop, that stop is the anchor, not stop #1
@@ -1693,6 +1701,12 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
             if (railRouteActive)
               Text(
                 'Route order',
+                style: theme.textTheme.labelSmall
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              )
+            else if (dayPlan != null && dayPlan.stopOrder.isNotEmpty)
+              Text(
+                'Saved order',
                 style: theme.textTheme.labelSmall
                     ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
               )
