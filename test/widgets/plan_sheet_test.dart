@@ -67,27 +67,39 @@ Future<void> _open(
 }
 
 void main() {
-  testWidgets('opens on Whole trip when asked, with the Auto-plan body',
+  testWidgets('Sort into days is its own sheet, with the Auto-plan body',
       (tester) async {
     await _open(tester, initial: PlanScope.trip);
-    expect(find.text('Plan'), findsOneWidget);
-    expect(find.text('Whole trip'), findsOneWidget);
+    expect(find.text('Sort into days'), findsOneWidget);
+    // The word "Plan" as a name, and the day/trip switch, are gone.
+    expect(find.text('Plan'), findsNothing);
+    expect(find.text('This day'), findsNothing);
     expect(find.text('Arrival and departure'), findsOneWidget);
     expect(find.text('TRAVEL STYLE'), findsNothing);
   });
 
-  testWidgets('This day shows the day planner with Optimize ready',
+  testWidgets('Optimize asks start and end; the rest is behind More options',
       (tester) async {
-    await _open(tester, initial: PlanScope.trip);
-    await tester.tap(find.text('This day'));
-    await tester.pumpAndSettle();
-    expect(find.text('TRAVEL STYLE'), findsOneWidget);
+    await _open(tester);
+    // Named after the day (an undated trip says "Day 1").
+    expect(find.textContaining('Optimize '), findsOneWidget);
+    expect(find.text('Whole trip'), findsNothing);
     expect(find.text('Optimize'), findsOneWidget);
     expect(find.text('Arrival and departure'), findsNothing);
-    // A first optimize folds the start/end tiles behind one line.
+    // Start and end come filled in, folded into one line.
     expect(find.text('Starts at Place 0 · Ends where the route does'),
         findsOneWidget);
     expect(find.text('ACTIVE STOPS'), findsNothing);
+    // Start time, travel style and max walk wait behind More options,
+    // summed up in one line.
+    expect(find.text('TRAVEL STYLE'), findsNothing);
+    expect(find.text('More options'), findsOneWidget);
+    expect(find.textContaining('Starts now · Auto'), findsOneWidget);
+    await tester.tap(find.text('More options'));
+    await tester.pumpAndSettle();
+    expect(find.text('TRAVEL STYLE'), findsOneWidget);
+    expect(find.text('MAX WALK BETWEEN STOPS'), findsOneWidget);
+    expect(find.text('Start at'), findsOneWidget);
     await tester.tap(find.text('Start and end'));
     await tester.pumpAndSettle();
     expect(find.text('ACTIVE STOPS'), findsOneWidget);

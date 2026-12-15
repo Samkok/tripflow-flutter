@@ -46,22 +46,31 @@ class OptimizeResultCard extends ConsumerWidget {
   /// The trip page's "See it on the map".
   final VoidCallback? onSeeOnMap;
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  /// The result the card shows for this screen, trip and day; null when
+  /// it hides. The day's Optimize button hides while it shows.
+  static OptimizeResult? showing(WidgetRef ref,
+      {required String tripId, required DateTime day, required String screen}) {
     final result = ref.watch(optimizeResultProvider);
     if (result == null ||
         result.screen != screen ||
         result.tripId != tripId ||
         dayPlanKey(result.day) != dayPlanKey(day)) {
-      return const SizedBox.shrink();
+      return null;
     }
     final plan =
         ref.watch(dayPlansProvider(tripId)).valueOrNull?[dayPlanKey(day)];
     if (plan == null ||
         !plan.routed ||
         !_sameOrder(plan.stopOrder, result.savedOrder)) {
-      return const SizedBox.shrink();
+      return null;
     }
+    return result;
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final result = showing(ref, tripId: tripId, day: day, screen: screen);
+    if (result == null) return const SizedBox.shrink();
     return _CardBody(
       result: result,
       stays: stays,

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/all_days_route_provider.dart';
+import '../providers/map_ui_state_provider.dart';
+import '../providers/trip_day_labeler_provider.dart';
 import '../providers/trip_provider.dart';
 import 'auto_plan_sheet.dart';
 import 'day_plan_panel.dart';
@@ -14,27 +16,33 @@ enum PlanScope { day, trip }
 /// then Optimize) and "Whole trip" (Auto-plan: cities, order, days). One
 /// door from the plan sheet's Plan button and the trip page; the engines
 /// behind each segment are untouched.
+/// Optimize for the map's day ([PlanScope.day]) or Sort into days for the
+/// whole trip ([PlanScope.trip]): two separate sheets since the flow plan's
+/// step 3, each named after what it does. [screen] ('map' or 'trip') is
+/// where the card after Optimize shows.
 Future<void> showPlanSheet(BuildContext context,
-    {PlanScope initial = PlanScope.day}) {
+    {PlanScope initial = PlanScope.day, String screen = 'map'}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (_) => PlanSheet(initial: initial),
+    builder: (_) => PlanSheet(initial: initial, screen: screen),
   );
 }
 
 class PlanSheet extends ConsumerStatefulWidget {
-  const PlanSheet({super.key, this.initial = PlanScope.day});
+  const PlanSheet(
+      {super.key, this.initial = PlanScope.day, this.screen = 'map'});
 
   final PlanScope initial;
+  final String screen;
 
   @override
   ConsumerState<PlanSheet> createState() => _PlanSheetState();
 }
 
 class _PlanSheetState extends ConsumerState<PlanSheet> {
-  late PlanScope _scope = widget.initial;
+  late final PlanScope _scope = widget.initial;
   bool _tripBusy = false;
 
   @override
@@ -77,12 +85,18 @@ class _PlanSheetState extends ConsumerState<PlanSheet> {
               padding: const EdgeInsets.fromLTRB(20, 14, 8, 4),
               child: Row(
                 children: [
-                  Icon(Icons.route_rounded,
-                      color: theme.colorScheme.primary, size: 22),
+                  Icon(
+                      _scope == PlanScope.day
+                          ? Icons.route_rounded
+                          : Icons.auto_awesome_rounded,
+                      color: theme.colorScheme.primary,
+                      size: 22),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Plan',
+                      _scope == PlanScope.day
+                          ? 'Optimize ${ref.watch(activeTripDayLabelerProvider)(ref.watch(selectedDateProvider))}'
+                          : 'Sort into days',
                       style: theme.textTheme.titleLarge
                           ?.copyWith(fontWeight: FontWeight.w800),
                     ),
@@ -92,26 +106,6 @@ class _PlanSheetState extends ConsumerState<PlanSheet> {
                     icon: const Icon(Icons.close_rounded),
                   ),
                 ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
-              child: SegmentedButton<PlanScope>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(
-                    value: PlanScope.day,
-                    icon: Icon(Icons.today_rounded, size: 18),
-                    label: Text('This day'),
-                  ),
-                  ButtonSegment(
-                    value: PlanScope.trip,
-                    icon: Icon(Icons.auto_awesome_rounded, size: 18),
-                    label: Text('Whole trip'),
-                  ),
-                ],
-                selected: {_scope},
-                onSelectionChanged: (s) => setState(() => _scope = s.first),
               ),
             ),
             _statusStrip(theme),
@@ -174,6 +168,7 @@ class _PlanSheetState extends ConsumerState<PlanSheet> {
       key: ValueKey(isReoptimizing),
       scrollController: scrollController,
       isReoptimizing: isReoptimizing,
+      screen: widget.screen,
     );
   }
 

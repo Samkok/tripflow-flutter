@@ -71,10 +71,11 @@ void main() {
         reason: 'past midnight wraps round');
   });
 
-  test('the start: the day\'s own, else the session\'s, else now', () {
+  test('the start: this session\'s pick, else the day\'s saved one, else now',
+      () {
     final now = DateTime(2027, 4, 10, 11, 5);
-    expect(dayStartMinute(planStart: 480, sessionStart: 600, now: now), 480);
-    expect(dayStartMinute(sessionStart: 600, now: now), 600);
+    expect(dayStartMinute(planStart: 480, sessionStart: 600, now: now), 600);
+    expect(dayStartMinute(planStart: 480, now: now), 480);
     expect(dayStartMinute(now: now), 665);
   });
 }

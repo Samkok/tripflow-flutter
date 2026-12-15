@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../services/timing_simulation.dart';
+import 'day_plan_provider.dart';
 import 'map_ui_state_provider.dart';
 import 'trip_provider.dart';
 import 'trip_day_labeler_provider.dart';
@@ -21,13 +22,21 @@ final tripStartTimeOverrideProvider = StateProvider<TimeOfDay?>((ref) => null);
 /// not a rounded now). If they want a different anchor they pick one
 /// explicitly (writes [tripStartTimeOverrideProvider]); the Start-at card's
 /// "Reset to now" clears the override back to this default.
+///
+/// A day's saved start (its plan's start_minute, flow plan step 3) comes
+/// between the two: an editor's pick is saved there, so it is remembered
+/// and shared; the session override is what a view-only member picks.
 final effectiveTripStartTimeProvider = Provider<DateTime>((ref) {
   final selectedDate = ref.watch(selectedDateProvider);
   final override = ref.watch(tripStartTimeOverrideProvider);
+  final saved =
+      ref.watch(selectedDayPlanProvider.select((p) => p?.startMinute));
 
   final TimeOfDay resolved;
   if (override != null) {
     resolved = override;
+  } else if (saved != null) {
+    resolved = TimeOfDay(hour: saved ~/ 60, minute: saved % 60);
   } else {
     final now = DateTime.now();
     resolved = TimeOfDay(hour: now.hour, minute: now.minute);

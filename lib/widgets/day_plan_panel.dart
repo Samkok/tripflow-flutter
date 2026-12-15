@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:voyza/providers/map_ui_state_provider.dart';
+import '../utils/trip_times.dart';
+import '../providers/day_plan_provider.dart';
 import '../providers/trip_listener_provider.dart';
 import '../providers/trip_provider.dart';
 import '../providers/trip_simulation_provider.dart';
@@ -23,11 +25,16 @@ class DayPlanPanel extends ConsumerStatefulWidget {
     super.key,
     required this.scrollController,
     required this.isReoptimizing,
+    this.screen = 'map',
   });
 
   /// The host sheet's controller, so the list drags the sheet.
   final ScrollController scrollController;
   final bool isReoptimizing;
+
+  /// Where Optimize was pressed, 'map' or 'trip': the card after it shows
+  /// there.
+  final String screen;
 
   @override
   ConsumerState<DayPlanPanel> createState() => _DayPlanPanelState();
@@ -65,10 +72,26 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
   /// traveller's tolerance, not the trip's), fed into the routing ladder.
   double _maxWalkMeters = LegModePrefs.defaultMaxWalkMeters.toDouble();
 
-  /// The start/end tiles fold away on a first optimize (the auto-picked
-  /// start is right most of the time, and Optimize is one tap away) and
-  /// open on a re-optimize, when changing them is the point.
-  late bool _startEndOpen = widget.isReoptimizing;
+  /// Where the day starts and ends comes filled in, one line with a tap
+  /// to change it (flow plan, step 3): the picked start is right most of
+  /// the time.
+  bool _startEndOpen = false;
+
+  /// Start time, travel style and max walk sit behind "More options". All
+  /// three are remembered: the style per trip and the walk on this phone,
+  /// the start time in the day's plan.
+  bool _moreOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // "Now" is read once and kept; planning starts from the real now.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ref.read(tripStartTimeOverrideProvider) == null) {
+        ref.invalidate(effectiveTripStartTimeProvider);
+      }
+    });
+  }
 
   Future<void> _loadTravelProfile(String tripId) async {
     if (_profileLoaded) return;
@@ -353,43 +376,11 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
     final showStartEnd = _startEndOpen || _selectedStartId == null;
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              widget.isReoptimizing
-                  ? 'Pick where the new route should begin.'
-                  : 'Set the start time and travel style, then optimize.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-        ),
         Expanded(
           child: ListView(
             controller: scrollController,
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
             children: [
-              _buildStartAtCard(context),
-              const SizedBox(height: 16),
-              // Travel style: which mode anchors the whole route.
-              // Loose locations (no active trip) optimize with the SAME
-              // machinery under the 'no_trip' sentinel — the exact key
-              // the optimizer reads (`tripId ?? 'no_trip'` in
-              // trip_provider) — so the picker shows either way instead
-              // of silently locking tripless users to the defaults.
-              Builder(builder: (context) {
-                final tripId =
-                    ref.watch(realtimeActiveTripProvider).valueOrNull?.id ??
-                        'no_trip';
-                _loadTravelProfile(tripId);
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: _buildTravelStyleRow(context, tripId),
-                );
-              }),
               if (!showStartEnd)
                 _startEndSummary(context, start: startName, end: endPhrase)
               else ...[
@@ -627,6 +618,8 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
                   );
                 }),
               ],
+              const SizedBox(height: 12),
+              _buildMoreOptions(context),
             ],
           ),
         ),
@@ -670,7 +663,7 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
                                     startLocationId: id,
                                     finalLocationId: _selectedFinalId,
                                     selectedDate: selectedDate,
-                                    screen: 'map');
+                                    screen: widget.screen);
                           },
                     style: FilledButton.styleFrom(
                       backgroundColor: theme.colorScheme.primary,
@@ -723,14 +716,94 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
     );
   }
 
+  /// "More options": one line saying what the three are set to, a tap to
+  /// open them.
+  Widget _buildMoreOptions(BuildContext context) {
+    final theme = Theme.of(context);
+    final tripId =
+        ref.watch(realtimeActiveTripProvider).valueOrNull?.id ?? 'no_trip';
+    _loadTravelProfile(tripId);
+    final picked = _pickedStartMinute();
+    const styles = {
+      'auto': 'Auto',
+      'walk': 'Walking city',
+      'transit': 'Public transport',
+      'drive': 'Road trip',
+    };
+    final summary = [
+      picked == null
+          ? 'Starts now'
+          : 'Starts ${formatMinuteOfDay(context, picked)}',
+      styles[_travelProfile] ?? 'Auto',
+      if (_travelProfile != 'walk') 'walks up to $_maxWalkLabel',
+    ].join(' · ');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          key: const Key('optimize-more-options'),
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => setState(() => _moreOpen = !_moreOpen),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+            child: Row(
+              children: [
+                Icon(Icons.tune_rounded,
+                    size: 18, color: theme.colorScheme.primary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('More options',
+                          style: theme.textTheme.bodyMedium
+                              ?.copyWith(fontWeight: FontWeight.w700)),
+                      if (!_moreOpen)
+                        Text(summary,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant)),
+                    ],
+                  ),
+                ),
+                Icon(
+                    _moreOpen
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    color: theme.colorScheme.onSurfaceVariant),
+              ],
+            ),
+          ),
+        ),
+        if (_moreOpen) ...[
+          const SizedBox(height: 6),
+          _buildStartAtCard(context),
+          const SizedBox(height: 16),
+          // Travel style: which mode anchors the whole route. Loose
+          // locations (no active trip) optimize with the SAME machinery
+          // under the 'no_trip' sentinel — the exact key the optimizer
+          // reads (`tripId ?? 'no_trip'` in trip_provider) — so the picker
+          // shows either way.
+          _buildTravelStyleRow(context, tripId),
+        ],
+      ],
+    );
+  }
+
+  /// The day's start as picked (this session's pick, else the one saved in
+  /// the day's plan); null when it starts now.
+  int? _pickedStartMinute() {
+    final session = ref.watch(tripStartTimeOverrideProvider);
+    if (session != null) return session.hour * 60 + session.minute;
+    return ref.watch(selectedDayPlanProvider)?.startMinute;
+  }
+
   Widget _buildStartAtCard(BuildContext context) {
     final theme = Theme.of(context);
     final start = ref.watch(effectiveTripStartTimeProvider);
-    // Only an explicit user pick needs a way back: with no override the
-    // card already follows the live clock, so Reset would be a no-op.
-    final hasOverride = ref.watch(tripStartTimeOverrideProvider) != null;
+    // Only a pick needs a way back: without one the day starts now.
+    final hasOverride = _pickedStartMinute() != null;
     final timeLabel =
-        '${start.hour.toString().padLeft(2, '0')}:${start.minute.toString().padLeft(2, '0')}';
+        formatMinuteOfDay(context, start.hour * 60 + start.minute);
 
     return InkWell(
       borderRadius: BorderRadius.circular(14),
@@ -741,7 +814,10 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
           helpText: 'Start at',
         );
         if (picked == null) return;
-        ref.read(tripStartTimeOverrideProvider.notifier).state = picked;
+        // Saved in the day's plan for editors: remembered and shared.
+        await ref
+            .read(tripProvider.notifier)
+            .setDayStart(picked.hour * 60 + picked.minute);
         if (mounted) setState(() {});
       },
       child: Container(
@@ -789,8 +865,8 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
             ),
             if (hasOverride) ...[
               TextButton.icon(
-                onPressed: () {
-                  ref.read(tripStartTimeOverrideProvider.notifier).state = null;
+                onPressed: () async {
+                  await ref.read(tripProvider.notifier).setDayStart(null);
                   if (mounted) setState(() {});
                 },
                 icon: const Icon(Icons.restore_rounded, size: 16),

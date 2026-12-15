@@ -34,6 +34,8 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:voyza/widgets/add_place_sheet.dart';
 import 'package:voyza/widgets/optimized_location_card.dart';
+import 'package:voyza/widgets/optimize_day_button.dart';
+import 'package:voyza/widgets/optimize_result_card.dart';
 import 'package:voyza/widgets/place_selection_actions.dart';
 import 'package:voyza/services/csv_service.dart';
 import 'package:voyza/utils/location_order.dart';
@@ -60,6 +62,7 @@ import 'package:voyza/widgets/static_glow.dart';
 import 'package:voyza/widgets/rotating_globe_background.dart';
 import '../models/day_plan.dart';
 import '../models/day_route_summary.dart';
+import '../providers/all_days_route_provider.dart';
 import '../providers/trip_simulation_provider.dart';
 import '../repositories/day_route_summary_store.dart';
 import '../providers/day_plan_provider.dart';
@@ -786,7 +789,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                       final needsAttention = isMapTrip &&
                           ref.watch(tripNeedsPlanAttentionProvider);
                       return IconButton(
-                        tooltip: 'Plan',
+                        tooltip: 'Sort into days',
                         onPressed: _openAutoPlan,
                         icon: Stack(
                           clipBehavior: Clip.none,
@@ -2354,7 +2357,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                             onPressed: _openAutoPlan,
                             icon: const Icon(Icons.auto_awesome_rounded,
                                 size: 15),
-                            label: const Text('Plan'),
+                            label: const Text('Sort into days'),
                             style: TextButton.styleFrom(
                               foregroundColor: amber,
                               visualDensity: VisualDensity.compact,
@@ -2783,6 +2786,9 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                         ),
                       ),
                     ),
+                  if (locations.isNotEmpty && _searchQuery.isEmpty)
+                    ..._optimizeUnderDay(day, displayLocations, plan,
+                        hasWriteAccess: hasWriteAccess, isPast: isPast),
                 ],
               ],
             ),
@@ -2790,6 +2796,80 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         },
       ),
     );
+  }
+
+  /// Under a day's stops: "Optimize Day 3", and after it the card that
+  /// compares with the order the day had, with "See it on the map" (flow
+  /// plan, step 3). While the card shows it stands in for the button. Not
+  /// on a past day, and not for view-only members.
+  List<Widget> _optimizeUnderDay(
+    DateTime day,
+    List<SavedLocation> stops,
+    DayPlan? plan, {
+    required bool hasWriteAccess,
+    required bool isPast,
+  }) {
+    if (!hasWriteAccess || isPast) return const [];
+    final remaining = [
+      for (final l in stops)
+        if (!l.isDone && !l.isSkipped) l,
+    ];
+    final tripId = widget.trip.id;
+    final shown = OptimizeResultCard.showing(ref,
+        tripId: tripId, day: day, screen: 'trip');
+    if (shown != null) {
+      final session = ref.watch(tripStartTimeOverrideProvider);
+      return [
+        OptimizeResultCard(
+          tripId: tripId,
+          day: day,
+          screen: 'trip',
+          stays: Duration(
+              seconds: remaining
+                  .where((l) => !l.isAccommodation)
+                  .fold<int>(0, (sum, l) => sum + l.stayDuration)),
+          startMinute: dayStartMinute(
+            planStart: plan?.startMinute,
+            sessionStart:
+                session == null ? null : session.hour * 60 + session.minute,
+            now: DateTime.now(),
+          ),
+          onSeeOnMap: () => _seeDayOnMap(day),
+          margin: const EdgeInsets.only(top: 12),
+        ),
+      ];
+    }
+    return [
+      OptimizeDayButton(
+        day: day,
+        dayLabel: _labeler(day),
+        stopCount: remaining.where((l) => !l.isAccommodation).length,
+        routed: plan?.routed ?? false,
+        onPressed: () => _optimizeDay(day),
+      ),
+    ];
+  }
+
+  /// Optimize from the trip page: the planner works on the map trip and
+  /// the map's day, so this trip and this day become them first (the map
+  /// then shows the same day when "See it on the map" is pressed). The
+  /// list here reorders in place.
+  Future<void> _optimizeDay(DateTime day) async {
+    await _ensureMapTrip();
+    if (!mounted) return;
+    ref.read(allDaysModeProvider.notifier).state = false;
+    ref.read(selectedDateProvider.notifier).state = day;
+    showPlanSheet(context, initial: PlanScope.day, screen: 'trip');
+  }
+
+  /// The card's "See it on the map": this trip on the Map tab, on the day
+  /// just optimized.
+  Future<void> _seeDayOnMap(DateTime day) async {
+    await openTripOnMap(ref, _trip);
+    if (!mounted) return;
+    ref.read(allDaysModeProvider.notifier).state = false;
+    ref.read(selectedDateProvider.notifier).state = day;
+    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   /// "1h 12m travel · ends 4:30 PM" under a routed day's heading, the same

@@ -116,9 +116,10 @@ int dayEndMinute({
 }) =>
     (startMinute + (travel + stays).inMinutes) % (24 * 60);
 
-/// When a day starts, in minutes after midnight: the day's own start time,
-/// else the one picked for the map this session, else now (the app's
-/// default, the same the map's arrival times use).
+/// When a day starts, in minutes after midnight, in the order the map's
+/// arrival times use: a time picked on this phone this session (only a
+/// view-only member's pick stays there; an editor's is saved in the plan),
+/// else the day's saved start, else now.
 int dayStartMinute(
         {int? planStart, int? sessionStart, required DateTime now}) =>
-    planStart ?? sessionStart ?? now.hour * 60 + now.minute;
+    sessionStart ?? planStart ?? now.hour * 60 + now.minute;

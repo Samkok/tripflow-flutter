@@ -33,6 +33,7 @@ import '../core/theme.dart';
 import 'leg_rail.dart';
 import 'unvisited_places_sheet.dart';
 import 'optimized_location_card.dart';
+import 'optimize_day_button.dart';
 import 'optimize_result_card.dart';
 import 'static_glow.dart';
 import '../utils/search_text.dart';
@@ -855,9 +856,9 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
             //   },
             // ),
             // Clear route lives on the map, in its button column.
-            // The one planning verb — ALWAYS rendered (disabled at 0 places)
-            // so brand-new users see the goal from the start. Opens the Plan sheet
-            // on this day (or the whole trip while All days is on).
+            // A day's "Optimize" sits under its stops (flow plan, step 3),
+            // so the header keeps only what has no day: "Sort into days"
+            // while All days is on, and a past day's route.
             Consumer(builder: (context, ref, _) {
               final isGenerating = ref.watch(isGeneratingRouteProvider);
               final count = ref.watch(
@@ -876,43 +877,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                 return _viewRouteButton(context, ref, primaryColor);
               }
 
-              // Goal-gradient nudge: below [ahaThreshold] stops we coach
-              // toward the "aha" instead of offering a trivial optimize.
-              const ahaThreshold = TripBottomSheet.ahaThreshold;
-              if (!isPastDate &&
-                  !allDaysMode &&
-                  count > 0 &&
-                  count < ahaThreshold &&
-                  !hasOptimizedRoute &&
-                  !isGenerating) {
-                final remaining = ahaThreshold - count;
-                return Container(
-                  decoration: BoxDecoration(
-                    color: primaryColor.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(12),
-                    border:
-                        Border.all(color: primaryColor.withValues(alpha: 0.30)),
-                  ),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.add_location_alt_rounded,
-                          color: primaryColor, size: 18),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Add $remaining more to optimize',
-                        style: TextStyle(
-                          color: primaryColor,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }
+              if (!allDaysMode) return const SizedBox.shrink();
 
               final canTap =
                   (hasLocations || allDaysMode) && !isGenerating && !isPastDate;
@@ -937,9 +902,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                   color: Colors.transparent,
                   child: InkWell(
                     onTap: canTap
-                        ? () => showPlanSheet(context,
-                            initial:
-                                allDaysMode ? PlanScope.trip : PlanScope.day)
+                        ? () => showPlanSheet(context, initial: PlanScope.trip)
                         : null,
                     borderRadius: BorderRadius.circular(24),
                     child: Padding(
@@ -986,7 +949,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                             ),
                           const SizedBox(width: 8),
                           Text(
-                            isGenerating ? 'Optimizing…' : 'Plan',
+                            isGenerating ? 'Sorting…' : 'Sort into days',
                             style: const TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.bold,
@@ -1710,25 +1673,6 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
 
     final widgets = <Widget>[...leftovers];
 
-    // The card after Optimize, above the stops it put in order (flow plan,
-    // step 3). It hides itself unless the last Optimize was pressed here,
-    // for this day, and the day still has that order.
-    final cardTripId =
-        ref.watch(realtimeActiveTripProvider.select((t) => t.valueOrNull?.id));
-    final cardTimes = _dayTimes(ref);
-    if (cardTripId != null &&
-        cardTimes != null &&
-        !ref.watch(allDaysModeProvider)) {
-      widgets.add(OptimizeResultCard(
-        tripId: cardTripId,
-        day: ref.watch(selectedDateProvider),
-        screen: 'map',
-        stays: cardTimes.stays,
-        startMinute: cardTimes.startMinute,
-        margin: const EdgeInsets.fromLTRB(4, 0, 4, 10),
-      ));
-    }
-
     // ── Multi-modal timeline rails ─────────────────────────────────────
     // Between consecutive stop cards, the travel segment that connects
     // them (walk dashes / transit bar in the line's color / drive). Rails
@@ -1924,6 +1868,15 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
       }
     }
 
+    // Under the day's stops: "Optimize Day 3", and after it the card that
+    // compares with the order the day had (flow plan, step 3). The card
+    // hides itself unless the last Optimize was pressed here, for this
+    // day, and the day still has that order; while it shows it stands in
+    // for the button.
+    widgets.addAll(_optimizeUnderStops(context, ref,
+        stopCount: allNormal.where((l) => !l.isAccommodation).length,
+        searching: query.isNotEmpty));
+
     // Skipped locations section
     if (skippedLocations.isNotEmpty) {
       widgets.add(
@@ -1964,6 +1917,49 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     }
 
     return widgets;
+  }
+
+  List<Widget> _optimizeUnderStops(BuildContext context, WidgetRef ref,
+      {required int stopCount, required bool searching}) {
+    if (searching || ref.watch(allDaysModeProvider)) return const [];
+    final tripId =
+        ref.watch(realtimeActiveTripProvider.select((t) => t.valueOrNull?.id));
+    final day = ref.watch(selectedDateProvider);
+    final now = DateTime.now();
+    // A past day keeps its order; seeing its route again is in the header.
+    if (day.isBefore(DateTime(now.year, now.month, now.day))) return const [];
+    // View-only members cannot change the order (flow plan, step 3).
+    if (!(ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false)) {
+      return const [];
+    }
+    final out = <Widget>[];
+    final times = _dayTimes(ref);
+    var cardShown = false;
+    if (tripId != null && times != null) {
+      cardShown = OptimizeResultCard.showing(ref,
+              tripId: tripId, day: day, screen: 'map') !=
+          null;
+      out.add(OptimizeResultCard(
+        tripId: tripId,
+        day: day,
+        screen: 'map',
+        stays: times.stays,
+        startMinute: times.startMinute,
+        margin: const EdgeInsets.fromLTRB(4, 14, 4, 0),
+      ));
+    }
+    if (!cardShown) {
+      final plan = ref.watch(selectedDayPlanProvider);
+      out.add(OptimizeDayButton(
+        day: day,
+        dayLabel: ref.watch(activeTripDayLabelerProvider)(day),
+        stopCount: stopCount,
+        routed: plan?.routed ?? false,
+        margin: const EdgeInsets.fromLTRB(4, 16, 4, 0),
+        onPressed: () => showPlanSheet(context, initial: PlanScope.day),
+      ));
+    }
+    return out;
   }
 
   /// A stop dropped on another stop of the day in the map's list: the

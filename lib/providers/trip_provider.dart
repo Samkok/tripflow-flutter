@@ -2,6 +2,7 @@ import 'dart:developer';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show TimeOfDay;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,7 +22,8 @@ import '../services/leg_mode_prefs.dart';
 import '../utils/unvisited_places.dart';
 import '../services/multi_modal_router.dart';
 import '../services/places_service.dart';
-import 'trip_simulation_provider.dart' show effectiveTripStartTimeProvider;
+import 'trip_simulation_provider.dart'
+    show effectiveTripStartTimeProvider, tripStartTimeOverrideProvider;
 import '../services/analytics_service.dart';
 import 'subscription_provider.dart';
 import '../services/review_prompt_service.dart';
@@ -549,6 +551,31 @@ class TripNotifier extends StateNotifier<TripState> {
     } else {
       _hiddenRouteKey = _savedRouteKey(plan, _remainingInOrder(day, plan));
     }
+  }
+
+  /// When the map's day starts (flow plan, step 3); null = now. An
+  /// editor's pick is saved in the day's plan, so it is remembered and
+  /// every phone times the day from it (arrival times and when the day
+  /// ends follow at once; the legs keep the departure they were fetched
+  /// with until the next Optimize). Anyone else's pick lasts for this
+  /// session.
+  Future<void> setDayStart(int? minute) async {
+    final trip = _ref.read(realtimeActiveTripProvider).valueOrNull;
+    final override = _ref.read(tripStartTimeOverrideProvider.notifier);
+    if (trip != null && await _hasWriteAccess()) {
+      final day = _ref.read(selectedDateProvider);
+      final repo = _ref.read(dayPlanRepositoryProvider);
+      final old = await repo.get(trip.id, day);
+      if (old == null ? minute != null : old.startMinute != minute) {
+        await repo.save((old ?? DayPlan(tripId: trip.id, day: day))
+            .copyWith(startMinute: minute));
+      }
+      override.state = null;
+      return;
+    }
+    override.state = minute == null
+        ? null
+        : TimeOfDay(hour: minute ~/ 60, minute: minute % 60);
   }
 
   /// Keeps the day's plan in step with a travel mode picked for one leg.
