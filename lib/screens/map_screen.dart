@@ -61,10 +61,15 @@ import '../providers/arrival_radius_provider.dart';
 import '../providers/zoom_fit_settings_provider.dart';
 import '../utils/countries.dart';
 import '../widgets/app_toast.dart';
+import '../models/saved_location.dart';
+import '../utils/trip_progress.dart';
+import '../widgets/trip_ready_sheet.dart';
+import '../services/celebrations_prefs.dart';
+import 'plan_together_screen.dart';
+import 'trip_details_screen.dart';
 import '../widgets/getting_started_card.dart';
 import '../services/analytics_service.dart';
 import '../services/first_run_coordinator.dart';
-import '../widgets/celebration_dialogs.dart';
 import '../widgets/map_widget.dart';
 import '../widgets/plan_sheet.dart';
 import '../widgets/trip_bottom_sheet.dart';
@@ -1570,9 +1575,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
         if (prefs.getBool(shownKey) ?? false) return;
         if (!mounted || !context.mounted) return;
 
-        final places = ref
-            .read(tripProvider)
-            .pinnedLocations
+        final pinned = ref.read(tripProvider).pinnedLocations;
+        final places = pinned
             .where((l) => l.scheduledDate != null && !l.isSkipped)
             .toList();
         if (places.length < 3) return;
@@ -1585,28 +1589,45 @@ class _MapScreenState extends ConsumerState<MapScreen>
             .length;
         final saved =
             await TimeSavedLedgerService.instance.totalForTrip(trip.id);
-        final archetype =
-            RouteShareCardService.instance.planArchetype(places, days);
-        final roast = RouteShareCardService.instance.planRoastLine(trip.id);
+        final rows = ref.read(savedLocationsProvider).valueOrNull ??
+            const <SavedLocation>[];
+        final plans = ref.read(dayPlansProvider(trip.id)).valueOrNull ??
+            const <String, DayPlan>{};
+        final progress = tripProgressOf(trip, rows, plans, DateTime.now());
 
         await prefs.setBool(shownKey, true);
         if (!mounted || !context.mounted) return;
         AnalyticsService.instance.planCardShown();
-        await showPlanCardDialog(
+        // Celebrations off: the moment is one quiet line.
+        if (!await CelebrationsPrefs.isOn()) {
+          if (!mounted || !context.mounted) return;
+          AppToast.success(context, tripReadyToast(trip.name));
+          return;
+        }
+        if (!mounted || !context.mounted) return;
+        final door = await showTripReadySheet(
           context,
           tripName: trip.name,
-          archetype: archetype,
-          days: days,
-          places: places.length,
-          timeSaved: saved,
-          roastLine: roast,
-          // Share the realistic map card (real route + markers) carrying the
-          // identity headline + roast — not the abstract silhouette.
-          onShare: (roastEnabled) => _shareRouteMapImage(
-            archetype: archetype,
-            roastLine: roastEnabled ? roast : null,
-          ),
+          progress: progress,
+          saved: saved,
         );
+        if (door == null || !mounted || !context.mounted) return;
+        AnalyticsService.instance.tripReadyDoor(door.name);
+        switch (door) {
+          case TripReadyDoor.sharePlan:
+            // The realistic map card (real route + markers) with the
+            // plan's headline.
+            await _shareRouteMapImage(
+              archetype:
+                  RouteShareCardService.instance.planArchetype(places, days),
+            );
+          case TripReadyDoor.planTogether:
+            await openPlanTogether(context, ref, trip);
+          case TripReadyDoor.export:
+            await Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => TripDetailsScreen(trip: trip, openExport: true),
+            ));
+        }
       });
     });
 

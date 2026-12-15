@@ -162,6 +162,16 @@ class AnalyticsService {
   /// with places has an optimized route).
   void planCardShown() => _fire('plan_card_shown');
 
+  /// A door on the trip-ready sheet (build step 8): share_plan,
+  /// plan_together or export.
+  void tripReadyDoor(String door) => _fire('trip_ready_door', {
+        'door': switch (door) {
+          'sharePlan' => 'share_plan',
+          'planTogether' => 'plan_together',
+          _ => door,
+        }
+      });
+
   /// The Plan Card was shared (the pre-trip social-currency artifact).
   /// Organic — never imported into Google Ads.
   void planCardShared() => _fire('plan_card_shared');

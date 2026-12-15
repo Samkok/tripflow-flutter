@@ -2881,11 +2881,11 @@ class TripNotifier extends StateNotifier<TripState> {
     }
   }
 
-  /// Plan-complete detector for the Plan Card (authed active-trip flow only —
-  /// the public itinerary link is the card's gift). Records the just-optimized
-  /// day in a per-trip SharedPrefs set; when the set covers every day that has
-  /// unskipped places, bumps [planCardReadyTrigger] (map_screen owns the
-  /// shown-once flag, mirroring the celebration pattern).
+  /// Trip-ready detector (flow plan step 8, the trip-ready moment; guests
+  /// too, through their local active trip). Records the just-optimized day
+  /// in a per-trip SharedPrefs set; when the set covers every day with two
+  /// or more places, bumps [planCardReadyTrigger] (map_screen owns the
+  /// shown-once flag and shows the trip-ready sheet).
   Future<void> _maybeSignalPlanComplete(DateTime selectedDate) async {
     try {
       final trip = _ref.read(realtimeActiveTripProvider).valueOrNull;
@@ -2899,15 +2899,23 @@ class TripNotifier extends StateNotifier<TripState> {
         ..add(dayIso);
       await prefs.setStringList(key, done.toList());
 
-      final tripDays = state.pinnedLocations
-          .where((l) => l.scheduledDate != null && !l.isSkipped)
-          .map((l) {
+      // The days that need a route: two or more places to visit. A day
+      // with one place is already in order (the trip card's rule,
+      // tripProgressOf).
+      final perDay = <String, int>{};
+      for (final l in state.pinnedLocations) {
+        if (l.scheduledDate == null || l.isSkipped || l.isAccommodation) {
+          continue;
+        }
         final d = l.scheduledDate!;
-        return DateTime(d.year, d.month, d.day)
-            .toIso8601String()
-            .split('T')
-            .first;
-      }).toSet();
+        final iso =
+            DateTime(d.year, d.month, d.day).toIso8601String().split('T').first;
+        perDay[iso] = (perDay[iso] ?? 0) + 1;
+      }
+      final tripDays = {
+        for (final e in perDay.entries)
+          if (e.value >= 2) e.key
+      };
       if (tripDays.isEmpty || !done.containsAll(tripDays)) return;
 
       _ref.read(planCardReadyTrigger.notifier).update((s) => s + 1);

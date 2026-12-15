@@ -88,11 +88,16 @@ class TripDetailsScreen extends ConsumerStatefulWidget {
   /// trip.
   final DateTime? initialDay;
 
+  /// When true (the trip-ready moment's Export), the page opens with the
+  /// Export sheet up.
+  final bool openExport;
+
   const TripDetailsScreen({
     super.key,
     required this.trip,
     this.initialLocationId,
     this.initialDay,
+    this.openExport = false,
   });
 
   @override
@@ -335,6 +340,11 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       // once its row is in (the remote refresh above may still be running).
       if (widget.initialLocationId != null) {
         _maybeOpenInitialLocation();
+      }
+      if (widget.openExport) {
+        Future.delayed(const Duration(milliseconds: 350), () {
+          if (mounted) _openExport();
+        });
       }
     });
   }
