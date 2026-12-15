@@ -37,9 +37,16 @@ class AppToast {
   static const Duration _defaultDuration = Duration(seconds: 2);
 
   static void success(BuildContext context, String message,
-          {Duration? duration, String? actionLabel, VoidCallback? onAction}) =>
+          {Duration? duration,
+          String? actionLabel,
+          VoidCallback? onAction,
+          String? secondLabel,
+          VoidCallback? onSecond}) =>
       _show(context, ToastKind.success, message, duration,
-          actionLabel: actionLabel, onAction: onAction);
+          actionLabel: actionLabel,
+          onAction: onAction,
+          secondLabel: secondLabel,
+          onSecond: onSecond);
 
   static void error(BuildContext context, String message,
       {Duration? duration, String? actionLabel, VoidCallback? onAction}) {
@@ -80,6 +87,7 @@ class AppToast {
   /// [actionLabel]/[onAction] add an inline text action (e.g. "Undo")
   /// between the message and the close button; tapping it runs the
   /// callback and dismisses the toast. Pair it with a longer [duration].
+  /// [secondLabel]/[onSecond] add a second one after it ("Change", "Undo").
   static void _show(
     BuildContext context,
     ToastKind kind,
@@ -87,6 +95,8 @@ class AppToast {
     Duration? duration, {
     String? actionLabel,
     VoidCallback? onAction,
+    String? secondLabel,
+    VoidCallback? onSecond,
   }) {
     // The root navigator's own context (kept to toast after a sheet has
     // closed) has its overlay below it, not above: take the navigator's.
@@ -107,6 +117,8 @@ class AppToast {
         message: message,
         actionLabel: actionLabel,
         onAction: onAction,
+        secondLabel: secondLabel,
+        onSecond: onSecond,
         duration: duration ?? _defaultDuration,
         onRemove: () {
           if (identical(_currentEntry, entry)) {
@@ -132,6 +144,8 @@ class _AppToast extends StatefulWidget {
   final String message;
   final String? actionLabel;
   final VoidCallback? onAction;
+  final String? secondLabel;
+  final VoidCallback? onSecond;
   final Duration duration;
   final VoidCallback onRemove;
   final void Function(_AppToastState state) onMounted;
@@ -141,6 +155,8 @@ class _AppToast extends StatefulWidget {
     required this.message,
     this.actionLabel,
     this.onAction,
+    this.secondLabel,
+    this.onSecond,
     required this.duration,
     required this.onRemove,
     required this.onMounted,
@@ -277,25 +293,29 @@ class _AppToastState extends State<_AppToast>
                             ),
                           ),
                         ),
-                        if (widget.actionLabel != null) ...[
-                          const SizedBox(width: 6),
-                          TextButton(
-                            onPressed: () {
-                              widget.onAction?.call();
-                              startReverse();
-                            },
-                            style: TextButton.styleFrom(
-                              foregroundColor: theme.colorScheme.primary,
-                              visualDensity: VisualDensity.compact,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 10),
-                              minimumSize: const Size(0, 32),
-                              textStyle: theme.textTheme.labelLarge
-                                  ?.copyWith(fontWeight: FontWeight.w800),
+                        for (final (label, action) in [
+                          (widget.actionLabel, widget.onAction),
+                          (widget.secondLabel, widget.onSecond),
+                        ])
+                          if (label != null) ...[
+                            const SizedBox(width: 6),
+                            TextButton(
+                              onPressed: () {
+                                action?.call();
+                                startReverse();
+                              },
+                              style: TextButton.styleFrom(
+                                foregroundColor: theme.colorScheme.primary,
+                                visualDensity: VisualDensity.compact,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 10),
+                                minimumSize: const Size(0, 32),
+                                textStyle: theme.textTheme.labelLarge
+                                    ?.copyWith(fontWeight: FontWeight.w800),
+                              ),
+                              child: Text(label),
                             ),
-                            child: Text(widget.actionLabel!),
-                          ),
-                        ],
+                          ],
                         const SizedBox(width: 4),
                         IconButton(
                           tooltip: 'Dismiss',

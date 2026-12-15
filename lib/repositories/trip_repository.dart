@@ -283,6 +283,7 @@ class TripRepository {
     int? totalDurationMinutes,
     String? countryCode,
     bool clearCountryCode = false,
+    List<String>? extraCountryCodes,
     bool clearDates = false,
     bool? autoRollUnvisited,
     bool? datesTbd,
@@ -310,6 +311,10 @@ class TripRepository {
           'country_code': null
         else if (countryCode != null)
           'country_code': countryCode.toUpperCase(),
+        if (extraCountryCodes != null)
+          'extra_country_codes': [
+            for (final c in extraCountryCodes) c.toUpperCase(),
+          ],
         if (autoRollUnvisited != null) 'auto_roll_unvisited': autoRollUnvisited,
         if (datesTbd != null) 'dates_tbd': datesTbd,
         if (clearArrivalMinute)

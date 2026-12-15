@@ -8,62 +8,6 @@ import 'app_toast.dart';
 /// The first-trip modal is deliberately light; the checklist's completion
 /// celebration is the big moment.
 
-/// Light congrats modal after the user's very first trip is created.
-/// Points them at the next step: true when "Add places" was tapped (the
-/// caller opens Add place), false when dismissed.
-Future<bool> showFirstTripCelebration(BuildContext context) async {
-  final add = await showDialog<bool>(
-    context: context,
-    builder: (ctx) {
-      final theme = Theme.of(ctx);
-      return Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('🎉', style: TextStyle(fontSize: 44)),
-              const SizedBox(height: 12),
-              Text(
-                'Your first trip is ready!',
-                style: theme.textTheme.titleLarge
-                    ?.copyWith(fontWeight: FontWeight.bold),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Now the fun part: add the places you want to visit.',
-                style: theme.textTheme.bodyMedium
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () => Navigator.of(ctx).pop(true),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  child: const Text(
-                    'Add places',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    },
-  );
-  return add ?? false;
-}
-
 /// Post-trip prompt — shown once per trip in the T+1..T+3 window after it
 /// ends. The trip is done; the ask is to PUBLISH it so others can copy it
 /// by code. [onPublish] performs the publish and returns the share code;

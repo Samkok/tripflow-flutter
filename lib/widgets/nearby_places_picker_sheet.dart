@@ -363,6 +363,46 @@ class _NearbyPlacesPickerSheetState extends State<NearbyPlacesPickerSheet> {
 
   bool get _canSearchText => widget.onSearchText != null;
 
+  /// The category chips (flow plan 4.3, "Nearby gets a visible button on
+  /// the map with category chips"): each one is a ready-made search, the
+  /// same as typing its word — the loaded list filters at once and Google
+  /// is asked for that kind of place around the same point.
+  static const _categories = [
+    ('Food', 'restaurant'),
+    ('Cafés', 'cafe'),
+    ('Sights', 'tourist attraction'),
+    ('Museums', 'museum'),
+    ('Parks', 'park'),
+    ('Shops', 'shopping'),
+  ];
+
+  Widget _buildCategories() {
+    return SizedBox(
+      height: 44,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+        children: [
+          for (final (label, query) in _categories)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                key: ValueKey('nearby-category-$query'),
+                label: Text(label),
+                selected: _query == query,
+                visualDensity: VisualDensity.compact,
+                onSelected: (on) {
+                  final q = on ? query : '';
+                  _searchController.text = q;
+                  _onQueryChanged(q);
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   /// Typing filters the loaded list at once and, after a short pause, asks
   /// Google for that name around the press point (see
   /// [NearbyPlacesPickerSheet.onSearchText]).
@@ -538,6 +578,7 @@ class _NearbyPlacesPickerSheetState extends State<NearbyPlacesPickerSheet> {
                 ),
               ),
             ),
+          if (_canSearchText && _error == null) _buildCategories(),
           if (_loading || _searching)
             const LinearProgressIndicator(minHeight: 2)
           else

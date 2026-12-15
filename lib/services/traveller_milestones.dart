@@ -22,6 +22,18 @@ abstract final class TravellerMilestones {
   static const _kOpenedPrefix = 'trip_days_opened_';
   static const _kOnTripFired = 'on_trip_traveller_fired';
 
+  /// Whether this install has made a route (any successful Optimize since
+  /// the milestone was added).
+  static Future<bool> hasMadeRoute() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_kFirstRouteSeen) ?? false;
+    } catch (e) {
+      debugPrint('TravellerMilestones.hasMadeRoute: $e');
+      return false;
+    }
+  }
+
   /// Call after every successful Optimize.
   static Future<void> routeMade() async {
     try {

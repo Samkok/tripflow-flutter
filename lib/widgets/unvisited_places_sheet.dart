@@ -172,7 +172,7 @@ class _UnvisitedPlacesSheetState extends ConsumerState<UnvisitedPlacesSheet> {
                       title: Text(p.name,
                           maxLines: 1, overflow: TextOverflow.ellipsis),
                       subtitle: Text(day == null
-                          ? 'Unscheduled'
+                          ? 'To sort'
                           : label(day, pattern: 'EEE, MMM d')),
                       secondary: Icon(Icons.place_outlined,
                           color: theme.colorScheme.onSurfaceVariant),

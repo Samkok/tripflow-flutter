@@ -12,6 +12,7 @@ import '../widgets/add_place_sheet.dart';
 import '../widgets/map_poi_sheet.dart';
 import '../services/map_poi_taps.dart';
 import 'package:voyza/core/haptics.dart';
+import 'package:voyza/core/lines.dart';
 import 'package:voyza/widgets/static_glow.dart';
 import 'package:voyza/widgets/clear_route_button.dart';
 import 'package:voyza/widgets/route_leg_sheet.dart';
@@ -1056,6 +1057,31 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
+  /// The map's Nearby button: the add sheet on Nearby, looking around the
+  /// middle of what the map shows ("search this area").
+  Future<void> _openNearbyHere() async {
+    final hasWriteAccess =
+        await ref.read(hasActiveTripWriteAccessProvider.future);
+    if (!mounted) return;
+    if (!hasWriteAccess) {
+      AppToast.warning(
+        context,
+        'You don\'t have permission to add places to this trip.',
+      );
+      return;
+    }
+    AppHaptics.tick();
+    final center = ref.read(mapCameraTargetProvider);
+    showAddPlaceSheet(
+      context,
+      trip: ref.read(realtimeActiveTripProvider).valueOrNull,
+      day: ref.read(selectedDateProvider),
+      initial: AddPlaceSegment.nearby,
+      nearbyCenter: center,
+      nearbyCenterLabel: center == null ? null : 'this area of the map',
+    );
+  }
+
   Future<void> _onMapLongPress(LatLng coordinates) async {
     // Check if user has write access to the active trip
     final hasWriteAccess =
@@ -1863,85 +1889,25 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Fake search bar — opens the add-place sheet
-                          // instead of focusing an inline TextField, which
-                          // caused keyboard-driven layout shifts on this
-                          // screen (the map "pulled down" on focus). The
-                          // chrome (rounded, translucent, blurred, search
-                          // icon, hint) still reads as a search bar.
+                          // "Add a place" (flow plan 4.3): a search bar that
+                          // opens the add sheet instead of focusing an inline
+                          // TextField, which caused keyboard-driven layout
+                          // shifts on this screen (the map "pulled down" on
+                          // focus). Next to it the visible Nearby button; the
+                          // long hold on the map stays as its shortcut.
                           Expanded(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(30),
-                              child: BackdropFilter(
-                                filter: ImageFilter.blur(
-                                    sigmaX: 10.0, sigmaY: 10.0),
-                                child: Material(
-                                  color: Colors.transparent,
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(30),
-                                    onTap: () => showAddPlaceSheet(
-                                      context,
-                                      trip: ref
-                                          .read(realtimeActiveTripProvider)
-                                          .valueOrNull,
-                                      day: ref.read(selectedDateProvider),
-                                    ),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 16, vertical: 14),
-                                      decoration: BoxDecoration(
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .surface
-                                            .withValues(alpha: 0.92),
-                                        borderRadius: BorderRadius.circular(30),
-                                        border: Border.all(
-                                          color: Theme.of(context)
-                                              .dividerColor
-                                              .withValues(alpha: 0.2),
-                                          width: 1.5,
-                                        ),
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: Colors.black
-                                                .withValues(alpha: 0.15),
-                                            blurRadius: 20,
-                                            offset: const Offset(0, 5),
-                                          ),
-                                        ],
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          Icon(
-                                            Icons.search,
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .onSurface,
-                                          ),
-                                          const SizedBox(width: 12),
-                                          Expanded(
-                                            child: Text(
-                                              'Search for places...',
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .titleMedium
-                                                  ?.copyWith(
-                                                    color: Theme.of(context)
-                                                        .colorScheme
-                                                        .onSurfaceVariant,
-                                                  ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                            child: _MapAddBar(
+                              onTap: () => showAddPlaceSheet(
+                                context,
+                                trip: ref
+                                    .read(realtimeActiveTripProvider)
+                                    .valueOrNull,
+                                day: ref.read(selectedDateProvider),
                               ),
                             ),
                           ),
+                          const SizedBox(width: 8),
+                          _MapNearbyButton(onTap: _openNearbyHere),
                         ],
                       ),
                       // Under the search bar: the refresh icon (right) keeps
@@ -4039,6 +4005,78 @@ class _DayPickerSheetState extends ConsumerState<_DayPickerSheet> {
               ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The map's "Add a place" bar (Lines map mockup): white, a 2 px ink
+/// frame, the search icon and the name. Opens the add sheet.
+class _MapAddBar extends StatelessWidget {
+  const _MapAddBar({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = LinesPalette.of(context);
+    return Material(
+      color: lines.surface,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: lines.ink, width: 2),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: InkWell(
+        key: const ValueKey('map-add-place'),
+        borderRadius: BorderRadius.circular(4),
+        onTap: onTap,
+        child: SizedBox(
+          height: 44,
+          child: Row(
+            children: [
+              const SizedBox(width: 12),
+              Icon(Icons.search, size: 22, color: lines.ink),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Add a place',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: LinesType.body(lines.quiet,
+                      size: 15, weight: FontWeight.w500),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "NEARBY" next to the add bar: the ink-filled button of the mockup.
+class _MapNearbyButton extends StatelessWidget {
+  const _MapNearbyButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = LinesPalette.of(context);
+    return Material(
+      color: lines.ink,
+      borderRadius: BorderRadius.circular(4),
+      child: InkWell(
+        key: const ValueKey('map-nearby'),
+        borderRadius: BorderRadius.circular(4),
+        onTap: onTap,
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          alignment: Alignment.center,
+          child:
+              Text('NEARBY', style: LinesType.button(lines.surface, size: 18)),
         ),
       ),
     );

@@ -21,23 +21,30 @@ void main() {
         isFalse);
   });
 
-  test('the first-trip consent fires once, on empty → non-empty, when armed',
-      () {
-    bool ask(
-            {bool armed = true,
-            bool wasEmpty = true,
-            bool isNonEmpty = true,
-            bool alreadyAsked = false}) =>
-        FirstRunCoordinator.shouldAskConsentOnTrips(
-            armed: armed,
-            wasEmpty: wasEmpty,
-            isNonEmpty: isNonEmpty,
-            alreadyAsked: alreadyAsked);
+  test('consent at startup only with a trip and a route made', () {
+    bool ask({bool hasTrip = true, bool hasMadeRoute = true}) =>
+        FirstRunCoordinator.shouldAskConsentAtStartup(
+            hasTrip: hasTrip, hasMadeRoute: hasMadeRoute);
     expect(ask(), isTrue);
-    expect(ask(armed: false), isFalse, reason: 'startup already asked');
-    expect(ask(wasEmpty: false), isFalse, reason: 'not the first trip');
-    expect(ask(isNonEmpty: false), isFalse);
-    expect(ask(alreadyAsked: true), isFalse);
+    expect(ask(hasMadeRoute: false), isFalse,
+        reason: 'never on the way to the first route');
+    expect(ask(hasTrip: false), isFalse);
+  });
+
+  test('the waiting consent comes after a route, once a session', () {
+    expect(
+        FirstRunCoordinator.shouldAskConsentAfterRoute(
+            armed: true, alreadyAsked: false),
+        isTrue);
+    expect(
+        FirstRunCoordinator.shouldAskConsentAfterRoute(
+            armed: false, alreadyAsked: false),
+        isFalse,
+        reason: 'startup already asked');
+    expect(
+        FirstRunCoordinator.shouldAskConsentAfterRoute(
+            armed: true, alreadyAsked: true),
+        isFalse);
   });
 
   test('reset clears the session facts', () {

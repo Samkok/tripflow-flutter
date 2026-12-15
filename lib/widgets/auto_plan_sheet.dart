@@ -497,7 +497,7 @@ class _AutoPlanPanelState extends ConsumerState<AutoPlanPanel> {
           AppToast.success(
             rootCtx,
             'Days planned — ${result.moved} moved'
-            '${buckets > 0 ? ', $buckets to Unscheduled' : ''}'
+            '${buckets > 0 ? ', $buckets left in To sort' : ''}'
             '${days > 0 ? ', $days ${days == 1 ? 'day' : 'days'} optimized' : ''}'
             '${missed > 0 ? '; $missed could not be optimized' : ''}.',
             duration: const Duration(seconds: 8),
@@ -764,7 +764,7 @@ class _DayCard extends StatelessWidget {
                         ),
                         child: Text(
                           oldDayById[id] == null
-                              ? 'was Unscheduled'
+                              ? 'was in To sort'
                               : isOnTbdAnchor(oldDayById[id]!) &&
                                       tripStart != null
                                   ? 'was ${tripDayLabel(tripStart!, oldDayById[id]!)}'
@@ -828,7 +828,7 @@ class _OverflowSection extends StatelessWidget {
               Expanded(
                 child: Text(
                   "${ids.length} ${ids.length == 1 ? "place doesn't" : "places don't"} "
-                  'fit — they\'ll wait in Unscheduled',
+                  'fit — they\'ll wait in To sort',
                   style: theme.textTheme.titleSmall
                       ?.copyWith(color: amber, fontWeight: FontWeight.w700),
                 ),

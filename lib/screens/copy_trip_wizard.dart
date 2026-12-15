@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../models/trip.dart';
 import '../providers/auth_provider.dart';
 import '../providers/user_trip_provider.dart';
 import '../repositories/trip_repository.dart';
@@ -16,7 +17,40 @@ import '../services/supabase_service.dart';
 import '../providers/subscription_provider.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/rotating_globe_background.dart';
+import '../widgets/sign_up_required_sheet.dart';
 import 'paywall_screen.dart';
+import 'trip_details_screen.dart';
+
+/// "Copy a trip with a code", from any door. [source]: which button (a
+/// TripEntrySource), for analytics. Guests are asked to sign in first:
+/// a copy belongs to an account. [replace]: the wizard takes the place of
+/// the screen that opened it (the new-trip form), so Back from the copied
+/// trip returns to where the form was opened from.
+void openCopyTripWizard(
+  BuildContext context,
+  WidgetRef ref,
+  String source, {
+  bool replace = false,
+}) {
+  AnalyticsService.instance.copyTripTapped(source);
+  if (ref.read(currentUserIdProvider) == null) {
+    showSignUpRequiredSheet(
+      context,
+      icon: Icons.content_paste_go_rounded,
+      title: 'Sign in to copy a trip',
+      message: 'Trip codes attach the copy to an account. Sign in (or '
+          'create one free) and paste the code — the whole trip becomes '
+          'yours in seconds.',
+    );
+    return;
+  }
+  final route = MaterialPageRoute<void>(builder: (_) => const CopyTripWizard());
+  if (replace) {
+    Navigator.of(context).pushReplacement(route);
+  } else {
+    Navigator.of(context).push(route);
+  }
+}
 
 /// Lifetime trip copies used (server truth from user_profiles). Free users
 /// get exactly one; the counter survives trip deletion by design.
@@ -190,13 +224,28 @@ class _CopyTripWizardState extends ConsumerState<CopyTripWizard> {
       }
       ref.invalidate(userTripsProvider);
       ref.invalidate(tripCopiesUsedProvider);
+      // The copy opens straight away (flow plan 4.3). If it cannot be
+      // read back yet, the wizard closes onto the trip list as before.
+      Trip? copy;
+      try {
+        copy = await trips.getTripById(newTripId);
+      } catch (e) {
+        debugPrint('CopyTripWizard: reading the copy back failed: $e');
+      }
       if (!mounted) return;
-      Navigator.of(context).pop();
-      AppToast.success(
-          context,
-          undated
-              ? 'Trip copied — set its dates whenever you know them'
-              : "Trip copied — it's yours now!");
+      final message = undated
+          ? 'Trip copied — set its dates whenever you know them'
+          : "Trip copied — it's yours now!";
+      if (copy == null) {
+        Navigator.of(context).pop();
+        AppToast.success(context, message);
+        return;
+      }
+      final opened = copy;
+      Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+        builder: (_) => TripDetailsScreen(trip: opened),
+      ));
+      AppToast.success(context, message);
     } on TripCodeException catch (e) {
       if (!mounted) return;
       switch (e.error) {
@@ -426,7 +475,7 @@ class _CopyTripWizardState extends ConsumerState<CopyTripWizard> {
               if (byDay.containsKey(null)) ...[
                 Padding(
                   padding: const EdgeInsets.only(top: 10, bottom: 6),
-                  child: Text('Unscheduled',
+                  child: Text('To sort',
                       style: theme.textTheme.labelLarge?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                           fontWeight: FontWeight.w700)),

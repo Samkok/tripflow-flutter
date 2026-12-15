@@ -19,9 +19,7 @@ import 'package:voyza/widgets/collaborators_sheet.dart';
 import 'package:voyza/widgets/sign_up_required_sheet.dart';
 import 'package:voyza/providers/onboarding_checklist_provider.dart';
 import 'package:voyza/widgets/onboarding_checklist.dart';
-import 'package:voyza/services/onboarding_service.dart';
 import 'package:voyza/models/location_model.dart';
-import 'package:voyza/widgets/celebration_dialogs.dart';
 import 'package:voyza/widgets/location_detail_sheet.dart';
 import 'package:voyza/providers/day_distribution_provider.dart';
 import 'package:voyza/widgets/buddy_nudge_row.dart';
@@ -78,12 +76,6 @@ import '../services/analytics_service.dart';
 class TripDetailsScreen extends ConsumerStatefulWidget {
   final Trip trip;
 
-  /// True only when pushed right after the user created their very first
-  /// trip (see trip_screen._createTrip). Shows the one-time congrats modal
-  /// on arrival — celebrating here, where the next action (adding places)
-  /// lives, instead of on the screen being left behind.
-  final bool celebrateFirstTrip;
-
   /// When set (notification tap: "X added a place"), the screen opens that
   /// location's detail sheet as soon as its data has loaded.
   final String? initialLocationId;
@@ -91,7 +83,6 @@ class TripDetailsScreen extends ConsumerStatefulWidget {
   const TripDetailsScreen({
     super.key,
     required this.trip,
-    this.celebrateFirstTrip = false,
     this.initialLocationId,
   });
 
@@ -381,69 +372,19 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     }
   }
 
-  /// Getting started, step 2 → 3: two places are in, so offer the map
-  /// (where Optimize is offered next). After the "Added …" message, which
-  /// it replaces.
-  void _offerMapAfterPlaces() {
-    final c = ref.read(checklistProvider);
-    if (c.isDone(ChecklistStep.activateTrip) &&
-        c.isDone(ChecklistStep.optimizeRoute)) {
+  /// A trip just created (any door: the new-trip form always asks) or the
+  /// getting-started card's "Add places" step opens with "Add a place" up.
+  /// No dialog comes first (flow plan 4.4: none before the first route).
+  Future<void> _startFirstSteps() async {
+    if (ref.read(checklistGuideRequestProvider) !=
+        ChecklistGuide.addLocations) {
       return;
     }
-    Future<void>.delayed(const Duration(milliseconds: 700), () {
-      if (!mounted) return;
-      AppToast.success(
-        context,
-        'Two places in. Next: see them on the map.',
-        duration: const Duration(seconds: 6),
-        actionLabel: 'Open map',
-        onAction: () {
-          if (!mounted) return;
-          // Set before leaving: the map offers Optimize once it's up.
-          ref.read(checklistGuideRequestProvider.notifier).state =
-              ChecklistGuide.suggestOptimize;
-          unawaited(_openOnMap());
-        },
-      );
-    });
-  }
-
-  /// Getting started, in order so nothing stacks: the one-time first-trip
-  /// congrats (signed in), then Add place when the getting-started card
-  /// asked for it (its "Add places" step, or a trip just created from it),
-  /// or when the congrats' own "Add places" was tapped.
-  Future<void> _startFirstSteps() async {
-    var addPlaces = false;
-    if (ref.read(checklistGuideRequestProvider) ==
-        ChecklistGuide.addLocations) {
-      ref.read(checklistGuideRequestProvider.notifier).state = null;
-      addPlaces = true;
-    }
-    // One-time "first trip" congrats. Double-gated: the caller only sets
-    // the flag on a genuine first creation, and the per-user prefs flag
-    // makes it impossible to repeat (e.g. delete-and-recreate).
-    if (widget.celebrateFirstTrip) {
-      final answer = await _maybeCelebrateFirstTrip();
-      // Shown: its button decides (it used to only close the dialog).
-      if (answer != null) addPlaces = answer;
-    }
-    if (!addPlaces) return;
+    ref.read(checklistGuideRequestProvider.notifier).state = null;
     await Future<void>.delayed(const Duration(milliseconds: 350));
-    if (mounted) _showAddLocationDialog();
-  }
-
-  /// Null when the congrats was not shown; else whether "Add places" was
-  /// tapped.
-  Future<bool?> _maybeCelebrateFirstTrip() async {
-    final userId = ref.read(currentUserIdProvider);
-    if (userId == null) return null;
-    final service = OnboardingService.instance;
-    if (await service.hasCelebrated(userId, OnboardingMilestone.firstTrip)) {
-      return null;
-    }
-    await service.markCelebrated(userId, OnboardingMilestone.firstTrip);
-    if (!mounted) return null;
-    return await showFirstTripCelebration(context);
+    // On a day, not in "To sort": the first places go straight onto Day 1,
+    // so "See them on the map" and Optimize follow (flow plan 4.4).
+    if (mounted) _showAddLocationForDate(_defaultAddDay());
   }
 
   @override
@@ -479,12 +420,12 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
   /// The map button: this trip on the Map tab, on the day that matters —
   /// today while the trip is underway, day one otherwise. The map draws one
   /// trip at a time, so this becomes it.
-  Future<void> _openOnMap() async {
+  Future<void> _openOnMap({DateTime? day}) async {
     if (_openingMap) return;
     final trip = _trip;
     setState(() => _openingMap = true);
     try {
-      await openTripOnMap(ref, trip);
+      await openTripOnMap(ref, trip, day: day);
       if (!mounted) return;
       // Back to the home screen, which is switching to its Map tab.
       Navigator.of(context).popUntil((route) => route.isFirst);
@@ -642,15 +583,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
   Widget build(BuildContext context) {
     // Initialize collaborator realtime listener (handles permission updates and removal)
     ref.watch(collaboratorRealtimeInitProvider);
-
-    // Getting started, step 2 → 3: the second place just went in.
-    ref.listen<bool>(
-      checklistProvider
-          .select((c) => c.isDone(ChecklistStep.addLocations) && !c.skipped),
-      (prev, next) {
-        if (prev == false && next) _offerMapAfterPlaces();
-      },
-    );
 
     // Check if current user is the owner
     final isOwnerAsync = ref.watch(isTripOwnerProvider(widget.trip.id));
@@ -894,7 +826,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                             heroTag: 'fab_add_location',
                             onPressed: () => _showAddLocationDialog(),
                             icon: const Icon(Icons.add_location_alt_outlined),
-                            label: const Text('Add Location'),
+                            label: const Text('Add a place'),
                             backgroundColor:
                                 Theme.of(context).colorScheme.primary,
                             foregroundColor:
@@ -957,7 +889,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
             tooltip: 'Open on map',
             emphasized: true,
             busy: _openingMap,
-            onPressed: _openOnMap,
+            onPressed: () => _openOnMap(),
           ),
           if (canShare) ...[
             const SizedBox(width: 8),
@@ -2310,7 +2242,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                             const SizedBox(width: 6),
                             Flexible(
                               child: Text(
-                                'Unscheduled',
+                                'To sort',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelLarge?.copyWith(
@@ -2520,7 +2452,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         {'scheduled_date': null},
       );
       if (!mounted) return;
-      AppToast.info(context, '"${location.name}" moved to Unscheduled.');
+      AppToast.info(context, '"${location.name}" moved to To sort.');
     } catch (e) {
       debugPrint('moveLocationToUnscheduled failed: $e');
       if (!mounted) return;
@@ -3402,10 +3334,23 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     return now;
   }
 
-  void _showAddLocationDialog() =>
-      showAddPlaceSheet(context, trip: _trip, day: _defaultAddDay());
+  /// The page's "Add a place": started from the trip, places go to "To
+  /// sort" (flow plan 4.3); the chip on the sheet can pick a day instead.
+  void _showAddLocationDialog() => showAddPlaceSheet(context,
+      trip: _trip, day: null, onSeeOnMap: _seeAddedOnMap);
 
   /// A day's "+" and the empty-day placeholder: the place lands on [day].
-  void _showAddLocationForDate(DateTime day) =>
-      showAddPlaceSheet(context, trip: _trip, day: day);
+  void _showAddLocationForDate(DateTime day) => showAddPlaceSheet(context,
+      trip: _trip, day: day, onSeeOnMap: _seeAddedOnMap);
+
+  /// The add sheet's "See them on the map": the Map tab on the day the
+  /// places went to. In the first session the map then offers Optimize.
+  void _seeAddedOnMap(DateTime day) {
+    final c = ref.read(checklistProvider);
+    if (!c.skipped && !c.isDone(ChecklistStep.optimizeRoute)) {
+      ref.read(checklistGuideRequestProvider.notifier).state =
+          ChecklistGuide.suggestOptimize;
+    }
+    unawaited(_openOnMap(day: day));
+  }
 }

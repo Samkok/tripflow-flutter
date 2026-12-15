@@ -125,24 +125,6 @@ Future<_H> _open(
   return (repo: repo, trips: trips, google: google);
 }
 
-/// The tag step after the add: take the suggestion.
-Future<void> _confirmTag(WidgetTester tester) async {
-  Finder button() {
-    final confirm = find.textContaining('Confirm');
-    return confirm.evaluate().isNotEmpty
-        ? confirm
-        : find.text('Add without a tag');
-  }
-
-  for (var i = 0; i < 30 && button().evaluate().isEmpty; i++) {
-    await tester.pump(const Duration(milliseconds: 100));
-  }
-  expect(button(), findsOneWidget, reason: 'the tag step should be showing');
-  await tester.pump(const Duration(milliseconds: 600));
-  await tester.tap(button());
-  await tester.pumpAndSettle();
-}
-
 Future<void> _settleToasts(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 6));
   await tester.pumpAndSettle();
@@ -178,7 +160,7 @@ void main() {
         reason: 'one Place Details request per tap, none on the add');
 
     await tester.tap(_addButton());
-    await _confirmTag(tester);
+    await tester.pumpAndSettle(); // no tag step: the tag comes from Google
 
     expect(h.repo.added, hasLength(1));
     final row = h.repo.added.single;

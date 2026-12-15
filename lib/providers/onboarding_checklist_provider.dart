@@ -23,10 +23,6 @@ enum ChecklistGuide { addLocations, optimizeRoute, suggestOptimize }
 final checklistGuideRequestProvider =
     StateProvider<ChecklistGuide?>((_) => null);
 
-/// Bumped once when the 4th step completes → MainScreen shows the
-/// celebration dialog.
-final checklistCelebrationTrigger = StateProvider<int>((_) => 0);
-
 class ChecklistState {
   final Set<ChecklistStep> done;
   final bool loaded;
@@ -187,12 +183,10 @@ class ChecklistNotifier extends StateNotifier<ChecklistState> {
         state = state.copyWith(celebrated: true);
         await prefs.setBool('checklist_celebrated_$uid', true);
         if (!silent) {
-          // The checklist celebration REPLACES the generic first-optimize
-          // one when they'd land on the same moment — two stacked dialogs
-          // is spam.
+          // No dialog for a finished checklist (flow plan: one reward, the
+          // result card). The generic first-optimize one stays retired.
           await OnboardingService.instance
               .markCelebrated(uid, OnboardingMilestone.firstOptimize);
-          _ref.read(checklistCelebrationTrigger.notifier).state++;
         }
       }
     } catch (e) {

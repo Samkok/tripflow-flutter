@@ -187,22 +187,16 @@ void main() {
         reason: 'still loading counts as none used');
   });
 
-  testWidgets(
-      'the add-place sheet asks at the door and stays shut when declined',
+  testWidgets('at the limit the sheet still opens, with the counter',
       (tester) async {
     final h = await _pump(tester, pro: false);
     await tester.tap(find.text('open'));
     await tester.pump(const Duration(milliseconds: 600));
-    expect(h.paywalls, hasLength(1));
-    expect(find.byType(AddPlaceSheet), findsNothing);
-  });
-
-  testWidgets('subscribing at the door opens the sheet', (tester) async {
-    final h = await _pump(tester, pro: false, buys: true);
-    await tester.tap(find.text('open'));
-    await tester.pump(const Duration(milliseconds: 600));
-    expect(h.paywalls, hasLength(1));
+    expect(h.paywalls, isEmpty,
+        reason: 'no paywall at the door; it comes on the add itself');
     expect(find.byType(AddPlaceSheet), findsOneWidget);
+    expect(
+        find.text('Free places used — the next one needs Pro'), findsOneWidget);
   });
 
   testWidgets('a view-only member is not sold Pro for a trip they cannot edit',

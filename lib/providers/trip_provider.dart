@@ -2832,6 +2832,9 @@ class TripNotifier extends StateNotifier<TripState> {
         if (!_ref.read(isProProvider)) {
           _ref.read(optimizeUpsellTriggerProvider.notifier).state++;
         }
+        // Whatever follows a route (privacy question, paywall) goes one at
+        // a time from here (MainScreen).
+        _ref.read(routeMadeTriggerProvider.notifier).state++;
         // Social currency: accrue the lifetime time-saved ledger. Keyed per
         // trip-day with a max policy, so re-optimizing never double-counts.
         if (timeSaved > Duration.zero) {
@@ -3264,6 +3267,10 @@ final isGeneratingRouteProvider = StateProvider<bool>((ref) => false);
 /// The last Optimize, for the card that follows it (flow plan, step 3).
 /// Cleared when the traveller picks a route or closes the card.
 final optimizeResultProvider = StateProvider<OptimizeResult?>((ref) => null);
+
+/// Bumped after every successful Optimize, for the prompts that follow a
+/// route (MainScreen runs them one at a time, after the result card).
+final routeMadeTriggerProvider = StateProvider<int>((ref) => 0);
 
 /// Set (to the offending stop count) when an optimize attempt was refused
 /// because the day exceeds [MultiModalRouter.maxRoutableStopsPerDay].

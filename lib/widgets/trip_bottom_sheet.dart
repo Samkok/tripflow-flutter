@@ -835,7 +835,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                               size: 13, color: amber),
                           const SizedBox(width: 5),
                           Text(
-                            'Unscheduled ($n)',
+                            'To sort ($n)',
                             style: Theme.of(context)
                                 .textTheme
                                 .labelSmall
@@ -2211,7 +2211,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                 title:
                     Text(l.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(l.scheduledDate == null
-                    ? 'Unscheduled'
+                    ? 'To sort'
                     : labeler(l.scheduledDate!)),
                 onTap: () {
                   final day = l.scheduledDate;

@@ -15,18 +15,17 @@ import 'package:voyza/screens/trip_screen.dart';
 import 'package:voyza/screens/map_screen.dart';
 import 'package:voyza/screens/settings_screen.dart';
 import 'package:voyza/core/measurement_config.dart';
-import 'package:voyza/models/trip.dart';
+import 'package:voyza/models/optimize_result.dart';
 import 'package:voyza/services/first_run_coordinator.dart';
 import 'package:voyza/services/analytics_service.dart';
 import 'package:voyza/services/anonymous_user_service.dart';
 import 'package:voyza/services/onboarding_service.dart';
 import 'package:voyza/providers/subscription_provider.dart';
 import 'package:voyza/screens/paywall_screen.dart';
+import 'package:voyza/providers/trip_provider.dart';
 import 'package:voyza/providers/user_trip_provider.dart';
 import 'package:voyza/widgets/analytics_consent_dialog.dart';
 import 'package:voyza/widgets/measurement_consent_dialog.dart';
-import 'package:voyza/providers/onboarding_checklist_provider.dart';
-import 'package:voyza/widgets/onboarding_checklist.dart';
 
 class MainScreen extends ConsumerStatefulWidget {
   const MainScreen({super.key});
@@ -97,8 +96,13 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       final firstRun = FirstRunCoordinator.instance;
       final hasTrip =
           ref.read(userTripsProvider).valueOrNull?.isNotEmpty ?? false;
+      // Flow plan 4.3: the privacy prompt is never on the way to the first
+      // route; until someone has made one it waits for it (see
+      // _runAfterRoute). Measurement stays off until it is answered.
+      final hasRoute = await TravellerMilestones.hasMadeRoute();
       if (mounted && context.mounted) {
-        if (hasTrip) {
+        if (FirstRunCoordinator.shouldAskConsentAtStartup(
+            hasTrip: hasTrip, hasMadeRoute: hasRoute)) {
           final shown = await _askConsent();
           firstRun.consentShown = firstRun.consentShown || shown;
         } else {
@@ -129,38 +133,71 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   /// Analytics names of the tabs, in [_widgetOptions] order.
   static const _tabNames = ['trips', 'map', 'settings'];
 
-  /// The checklist celebration while it is on screen, so the Optimize
-  /// paywall waits for it rather than stacking on top.
-  Future<void>? _celebration;
-  bool _upsellInFlight = false;
+  /// The prompts after a route, while they run (one run at a time).
+  Future<void>? _afterRoute;
 
-  /// Once per person, ~2 s after an Optimize by someone without Pro: the
-  /// paywall they can close, framed on what they just saw.
-  Future<void> _maybeShowOptimizeUpsell() async {
-    if (_upsellInFlight) return;
-    _upsellInFlight = true;
-    try {
-      final userId =
-          ref.read(currentUserIdProvider) ?? await AnonymousUserService.id;
-      final service = OnboardingService.instance;
-      if (await service.hasCelebrated(
-          userId, OnboardingMilestone.optimizeUpsell)) {
-        return;
-      }
-      await service.markCelebrated(userId, OnboardingMilestone.optimizeUpsell);
-      // Let the new route be seen first.
-      await Future.delayed(const Duration(seconds: 2));
-      final celebration = _celebration;
-      if (celebration != null) {
-        await celebration;
-        await Future.delayed(const Duration(milliseconds: 400));
-      }
-      if (!mounted || !context.mounted || ref.read(isProProvider)) return;
-      AnalyticsService.instance.paywallViewed('first_optimize');
-      await showPaywall(context, trigger: PaywallTrigger.firstOptimize);
-    } finally {
-      _upsellInFlight = false;
+  /// After a route (flow plan 4.3, "one thing at a time after the first
+  /// Optimize"; 4.4, no dialog before the first route): the result card is
+  /// answered first, then, one at a time, the privacy question if it was
+  /// waiting for the first route, then the paywall (free plan, once per
+  /// person). The paywall comes after the result, never over it.
+  void _onRouteMade() {
+    _afterRoute ??= _runAfterRoute().whenComplete(() => _afterRoute = null);
+  }
+
+  Future<void> _runAfterRoute() async {
+    // Let the new route be seen first.
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    await _untilResultCardAnswered();
+    if (!mounted || !context.mounted) return;
+
+    final firstRun = FirstRunCoordinator.instance;
+    if (FirstRunCoordinator.shouldAskConsentAfterRoute(
+        armed: firstRun.consentArmedForFirstTrip,
+        alreadyAsked: firstRun.firstTripConsentAsked)) {
+      firstRun.firstTripConsentAsked = true;
+      final shown = await _askConsent();
+      firstRun.consentShown = firstRun.consentShown || shown;
+      if (!mounted || !context.mounted) return;
+      if (shown) await Future<void>.delayed(const Duration(milliseconds: 500));
     }
+    if (!mounted || !context.mounted) return;
+    await _maybeShowOptimizeUpsell();
+  }
+
+  /// Waits while the card after Optimize is on screen (until "Keep this
+  /// route", "Keep my order", its close, or a change that takes it away).
+  Future<void> _untilResultCardAnswered() async {
+    if (ref.read(optimizeResultProvider) == null) return;
+    final answered = Completer<void>();
+    final sub =
+        ref.listenManual<OptimizeResult?>(optimizeResultProvider, (prev, next) {
+      if (next == null && !answered.isCompleted) answered.complete();
+    });
+    try {
+      await answered.future;
+    } finally {
+      sub.close();
+    }
+  }
+
+  /// Once per person, after a route by someone without Pro: the paywall
+  /// they can close, framed on what they just saw. Marked as shown only
+  /// when it is shown.
+  Future<void> _maybeShowOptimizeUpsell() async {
+    if (ref.read(isProProvider)) return;
+    final userId =
+        ref.read(currentUserIdProvider) ?? await AnonymousUserService.id;
+    final service = OnboardingService.instance;
+    if (await service.hasCelebrated(
+        userId, OnboardingMilestone.optimizeUpsell)) {
+      return;
+    }
+    if (!mounted || !context.mounted || ref.read(isProProvider)) return;
+    await service.markCelebrated(userId, OnboardingMilestone.optimizeUpsell);
+    AnalyticsService.instance.paywallViewed('first_optimize');
+    if (!mounted || !context.mounted) return;
+    await showPaywall(context, trigger: PaywallTrigger.firstOptimize);
   }
 
   /// The one-time measurement prompt for this build: consent in the EEA,
@@ -227,21 +264,12 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     // ensuring the realtime subscription is re-established after reconnects.
     ref.watch(syncManagerProvider);
 
-    // Checklist completed (4/4) → celebrate once, wherever the user is.
-    // MainScreen is always on stage, so a plain listen is safe here.
-    ref.listen<int>(checklistCelebrationTrigger, (prev, next) {
+    // A route was made: the prompts that follow it, one at a time (see
+    // _onRouteMade). The finished checklist has no dialog of its own any
+    // more: the result card is the reward (flow plan, section 2 row 9).
+    ref.listen<int>(routeMadeTriggerProvider, (prev, next) {
       if (next <= (prev ?? 0)) return;
-      Future.delayed(const Duration(milliseconds: 600), () {
-        if (!mounted || !context.mounted) return;
-        _celebration = showChecklistCompleteCelebration(context)
-            .whenComplete(() => _celebration = null);
-      });
-    });
-
-    // A free user's Optimize: show what Pro adds, once (see above).
-    ref.listen<int>(optimizeUpsellTriggerProvider, (prev, next) {
-      if (next <= (prev ?? 0)) return;
-      unawaited(_maybeShowOptimizeUpsell());
+      _onRouteMade();
     });
 
     // Analytics: which tab the person is on.
@@ -255,31 +283,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     // Consumed on show so nothing re-fires on rebuild.
     ref.listen<RolloverNotice?>(rolloverNoticeProvider, (prev, next) {
       if (next != null) _showRolloverNotice(next);
-    });
-
-    // The consent/notice that startup deferred (no trip then): ~0.6 s
-    // after the trips list turns non-empty, once per session. MainScreen
-    // is always on stage, so a plain listen is safe here.
-    ref.listen<AsyncValue<List<Trip>>>(userTripsProvider, (prev, next) {
-      final firstRun = FirstRunCoordinator.instance;
-      final wasEmpty = !(prev?.valueOrNull?.isNotEmpty ?? false);
-      final isNonEmpty = next.valueOrNull?.isNotEmpty ?? false;
-      if (!FirstRunCoordinator.shouldAskConsentOnTrips(
-        armed: firstRun.consentArmedForFirstTrip,
-        wasEmpty: wasEmpty,
-        isNonEmpty: isNonEmpty,
-        alreadyAsked: firstRun.firstTripConsentAsked,
-      )) {
-        return;
-      }
-      firstRun.firstTripConsentAsked = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        Future.delayed(const Duration(milliseconds: 600), () async {
-          if (!mounted || !context.mounted) return;
-          final shown = await _askConsent();
-          firstRun.consentShown = firstRun.consentShown || shown;
-        });
-      });
     });
 
     // One-shot tab-switch requests (e.g. trip activated → jump to Map).

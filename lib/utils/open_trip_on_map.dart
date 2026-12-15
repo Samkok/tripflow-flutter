@@ -49,10 +49,11 @@ Future<void> showNoTripOnMap(WidgetRef ref, {DateTime? now}) async {
 }
 
 /// [setMapTrip], then the landing day and the Map tab.
+/// [day]: open on that day instead of the one [mapLandingDayFor] picks.
 Future<void> openTripOnMap(WidgetRef ref, Trip trip,
-    {DateTime? now, String source = 'open_on_map'}) async {
+    {DateTime? now, String source = 'open_on_map', DateTime? day}) async {
   await setMapTrip(ref, trip, source: source);
-  requestMapForTrip(ref, trip, now: now);
+  requestMapForTrip(ref, trip, now: now, day: day);
 }
 
 /// For an action that goes through `TripNotifier` (every place mutation,
@@ -77,32 +78,54 @@ Future<void> ensureMapTrip(WidgetRef ref, Trip trip) async {
   }
 }
 
-/// Points the map at [trip]'s most useful day and asks the home screen for
-/// the Map tab. The trip must already be the one on the map.
-///
-/// An ONGOING trip (today inside its dates) lands on today, the day being
-/// lived; a trip that has not started, has ended, or has no end date lands
-/// on day one. A trip without a start date keeps whatever day the map had.
-void requestMapForTrip(WidgetRef ref, Trip trip, {DateTime? now}) {
-  final day = mapLandingDayFor(trip, now: now);
-  if (day != null) {
+/// Points the map at [trip]'s own day and asks the home screen for the Map
+/// tab. The trip must already be the one on the map. [day] wins when given
+/// ("See them on the map" hands over the day the places went to);
+/// otherwise [mapLandingDayFor] picks it from the trip's places. A trip
+/// without a start date keeps whatever day the map had.
+void requestMapForTrip(WidgetRef ref, Trip trip,
+    {DateTime? now, DateTime? day}) {
+  final landing = day != null
+      ? dayKey(day)
+      : mapLandingDayFor(trip, now: now, placeDays: _placeDaysOf(ref, trip.id));
+  if (landing != null) {
     ref.read(allDaysModeProvider.notifier).state = false;
-    ref.read(selectedDateProvider.notifier).state = day;
+    ref.read(selectedDateProvider.notifier).state = landing;
   }
   ref.read(mainTabRequestProvider.notifier).state = mapTabIndex;
 }
 
-/// The day the map should open on for [trip]; null when the trip has no
-/// start date.
-DateTime? mapLandingDayFor(Trip trip, {DateTime? now}) {
+/// The days of [tripId] that have at least one place planned on them.
+Set<DateTime> _placeDaysOf(WidgetRef ref, String tripId) {
+  final rows = ref.read(savedLocationsProvider).valueOrNull ?? const [];
+  return {
+    for (final r in rows)
+      if (r.tripId == tripId && r.scheduledDate != null)
+        dayKey(r.scheduledDate!),
+  };
+}
+
+/// The day the map opens on for [trip] (flow plan 4.3, "the map opens on
+/// the trip's own day"): today while the trip is underway; otherwise the
+/// first day of the trip with places on it ([placeDays]), so it never
+/// opens on an empty day when another has places; else day one. Null when
+/// the trip has no start date.
+DateTime? mapLandingDayFor(Trip trip,
+    {DateTime? now, Set<DateTime> placeDays = const {}}) {
   final start = trip.startDate;
   if (start == null) return null;
   final startDay = DateTime(start.year, start.month, start.day);
   final end = trip.endDate;
+  final endDay = end == null ? null : DateTime(end.year, end.month, end.day);
   final clock = now ?? DateTime.now();
   final today = DateTime(clock.year, clock.month, clock.day);
-  final ongoing = end != null &&
-      !today.isBefore(startDay) &&
-      !today.isAfter(DateTime(end.year, end.month, end.day));
-  return ongoing ? today : startDay;
+  final ongoing =
+      endDay != null && !today.isBefore(startDay) && !today.isAfter(endDay);
+  if (ongoing) return today;
+  final inTrip = [
+    for (final d in placeDays)
+      if (!d.isBefore(startDay) && (endDay == null || !d.isAfter(endDay)))
+        dayKey(d),
+  ]..sort();
+  return inTrip.isNotEmpty ? inTrip.first : startDay;
 }

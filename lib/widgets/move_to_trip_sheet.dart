@@ -243,7 +243,7 @@ class _MoveToTripSheetState extends ConsumerState<MoveToTripSheet> {
         ListTile(
           leading: Icon(Icons.inbox_outlined,
               color: theme.colorScheme.onSurfaceVariant),
-          title: const Text('Unscheduled'),
+          title: const Text('To sort'),
           subtitle: const Text('Decide the day later'),
           onTap: () => _move(target, null),
         ),

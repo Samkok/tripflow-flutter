@@ -34,7 +34,6 @@ import 'package:voyza/widgets/app_update_badge.dart';
 import 'package:voyza/widgets/promo_days_card.dart';
 import 'package:voyza/widgets/save_trips_account_card.dart';
 import 'package:voyza/widgets/route_spine.dart';
-import 'package:voyza/widgets/sign_up_required_sheet.dart';
 import 'package:voyza/screens/create_trip_screen.dart';
 import 'package:voyza/screens/copy_trip_wizard.dart';
 import 'package:voyza/widgets/rotating_globe_background.dart';
@@ -320,24 +319,8 @@ class _TripScreenState extends ConsumerState<TripScreen> {
   }
 
   /// [source]: which button (a TripEntrySource), for analytics.
-  void _openCopyTripWizard(String source) {
-    AnalyticsService.instance.copyTripTapped(source);
-    if (ref.read(currentUserIdProvider) == null) {
-      showSignUpRequiredSheet(
-        context,
-        icon: Icons.content_paste_go_rounded,
-        title: 'Sign in to copy a trip',
-        message: 'Trip codes attach the copy to an account. Sign in (or '
-            'create one free) and paste the code — the whole trip becomes '
-            'yours in seconds.',
-      );
-      return;
-    }
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const CopyTripWizard()),
-    );
-  }
+  void _openCopyTripWizard(String source) =>
+      openCopyTripWizard(context, ref, source);
 
   /// [source]: which button (a TripEntrySource); trip_created repeats it.
   void _openCreateTrip(String source) {

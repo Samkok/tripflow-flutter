@@ -235,7 +235,10 @@ Future<bool> assertLocationInTripCountry(
   // manual-coord paths (no place_id, no reverse-geocode hit) would be
   // unreachable. We only block on a *known* mismatch.
   if (locationCountryCode == null) return true;
-  if (locationCountryCode.toUpperCase() == tripCode.toUpperCase()) return true;
+  // Any country the trip goes to fits (its main one and those added).
+  if (trip.countryCodes.contains(locationCountryCode.toUpperCase())) {
+    return true;
+  }
 
   final tripCountry = findCountryByCode(tripCode);
   final locationCountry = findCountryByCode(locationCountryCode);
@@ -271,4 +274,55 @@ Future<bool> assertLocationInTripCountry(
     ),
   );
   return false;
+}
+
+/// The add path's country question (flow plan 4.3, "Add a place" rule 5).
+/// Returns true when the place may be added: no trip, a trip without a
+/// country, a place whose country is unknown, a country the trip already
+/// goes to, or "Add anyway" in the dialog. On "Add anyway" [onAddCountry]
+/// runs with the place's country (upper-case) before this returns, so the
+/// trip goes to that country too and the question is not asked again.
+Future<bool> confirmPlaceCountry(
+  BuildContext context,
+  Trip? trip,
+  String? placeCountryCode, {
+  Future<void> Function(String code)? onAddCountry,
+}) async {
+  if (trip == null || trip.countryCode == null) return true;
+  if (placeCountryCode == null || placeCountryCode.isEmpty) return true;
+  final code = placeCountryCode.toUpperCase();
+  if (trip.countryCodes.contains(code)) return true;
+
+  final place = findCountryByCode(code)?.name ?? code;
+  final tripCountries = [
+    for (final c in trip.countryCodes) findCountryByCode(c)?.name ?? c,
+  ];
+  final goes = tripCountries.length == 1
+      ? tripCountries.single
+      : '${tripCountries.sublist(0, tripCountries.length - 1).join(', ')} '
+          'and ${tripCountries.last}';
+  final add = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Add anyway?'),
+      content: Text(
+        'This place is in $place. "${trip.name}" goes to $goes. Adding it '
+        'adds $place to the trip.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('add-anyway'),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Add anyway'),
+        ),
+      ],
+    ),
+  );
+  if (add != true) return false;
+  await onAddCountry?.call(code);
+  return true;
 }

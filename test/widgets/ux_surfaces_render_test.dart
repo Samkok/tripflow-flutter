@@ -406,7 +406,6 @@ final surfaces = <String, Surface>{
   ),
   'create-trip-dated': (
     build: (_) => CreateTripScreen(
-          initialCountryCode: 'JP',
           initialDates: DateTimeRange(
               start: DateTime(2027, 3, 9), end: DateTime(2027, 3, 12)),
         ),

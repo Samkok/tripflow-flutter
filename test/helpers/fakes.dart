@@ -119,13 +119,37 @@ class FakePlacesGateway extends PlacesGateway {
     this.detailsById = const {},
     this.nearbyPlaces = const [],
     this.linkPlace,
+    this.destinationPredictions = const [],
+    this.sights = const [],
   });
 
   final List<PlacePrediction> predictions;
   final Map<String, PlaceDetails> detailsById;
   final List<NearbyPlace> nearbyPlaces;
   final PlaceDetails? linkPlace;
+
+  /// "Where to?" answers, filtered by the query like [predictions].
+  final List<PlacePrediction> destinationPredictions;
+
+  /// Suggested places for any destination.
+  final List<NearbyPlace> sights;
   final log = <String>[];
+
+  @override
+  Future<List<PlacePrediction>> destinations(String query) async {
+    log.add('destinations:$query');
+    final q = query.toLowerCase();
+    return destinationPredictions
+        .where((p) => p.mainText.toLowerCase().contains(q))
+        .toList();
+  }
+
+  @override
+  Future<List<NearbyPlace>> topSights(String destination, LatLng center,
+      {int limit = 8}) async {
+    log.add('sights:$destination');
+    return sights.take(limit).toList();
+  }
 
   @override
   Future<List<PlacePrediction>> searchPaginated(
