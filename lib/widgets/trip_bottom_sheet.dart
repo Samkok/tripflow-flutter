@@ -2355,10 +2355,14 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     // Rebuilt by the pins' minute clock; the time itself is read fresh, the
     // same the trip page reads.
     ref.watch(pinClockProvider);
+    final day = ref.watch(selectedDateProvider);
     final startMinute = dayStartMinute(
       planStart: plan?.startMinute,
       sessionStart: session == null ? null : session.hour * 60 + session.minute,
       now: DateTime.now(),
+      day: day,
+      arrivalStart: arrivalDayStart(
+          ref.watch(realtimeActiveTripProvider).valueOrNull, day),
     );
     // Waiting for stops held at a set time (flow plan, step 4) counts as
     // part of the day, as on the trip page.

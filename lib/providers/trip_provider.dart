@@ -37,6 +37,7 @@ import '../utils/isolate_utils.dart';
 import '../models/saved_location.dart';
 import 'location_provider.dart';
 import 'trip_listener_provider.dart';
+import '../utils/trip_times.dart';
 import '../utils/same_day_place_guard.dart';
 import '../utils/trip_dates.dart';
 import '../services/day_distribution/distribution_models.dart';
@@ -1544,11 +1545,15 @@ class TripNotifier extends StateNotifier<TripState> {
         final returnToAcc = await LegModePrefs.returnToAccommodation(tripId);
         // The start the day's heading and arrival times use.
         final session = _ref.read(tripStartTimeOverrideProvider);
+        final active = _ref.read(realtimeActiveTripProvider).valueOrNull;
         final startMinute = dayStartMinute(
           planStart: old?.startMinute,
           sessionStart:
               session == null ? null : session.hour * 60 + session.minute,
           now: DateTime.now(),
+          day: day,
+          arrivalStart:
+              arrivalDayStart(active?.id == tripId ? active : null, day),
         );
         final departure = DateTime(
             day.year, day.month, day.day, startMinute ~/ 60, startMinute % 60);

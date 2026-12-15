@@ -2321,6 +2321,8 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         sessionStart:
             session == null ? null : session.hour * 60 + session.minute,
         now: DateTime.now(),
+        day: day,
+        arrivalStart: arrivalDayStart(_trip, day),
       );
       final summary =
           (ref.watch(dayRouteSummariesProvider(tripId)).valueOrNull ??
@@ -2402,6 +2404,8 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       planStart: plan.startMinute,
       sessionStart: session == null ? null : session.hour * 60 + session.minute,
       now: DateTime.now(),
+      day: day,
+      arrivalStart: arrivalDayStart(_trip, day),
     );
     return dayRouteLine(
       travel: summary.travel,

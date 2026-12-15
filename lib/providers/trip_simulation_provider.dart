@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/day_route_summary.dart' show dayStartMinute;
 import '../models/stop_hold.dart';
 import '../services/timing_simulation.dart';
+import '../utils/trip_times.dart';
 import 'day_plan_provider.dart';
 import 'map_ui_state_provider.dart';
+import 'trip_listener_provider.dart';
 import 'trip_provider.dart';
 import 'trip_day_labeler_provider.dart';
 
@@ -33,22 +36,24 @@ final effectiveTripStartTimeProvider = Provider<DateTime>((ref) {
   final saved =
       ref.watch(selectedDayPlanProvider.select((p) => p?.startMinute));
 
-  final TimeOfDay resolved;
-  if (override != null) {
-    resolved = override;
-  } else if (saved != null) {
-    resolved = TimeOfDay(hour: saved ~/ 60, minute: saved % 60);
-  } else {
-    final now = DateTime.now();
-    resolved = TimeOfDay(hour: now.hour, minute: now.minute);
-  }
+  // The same start the day's heading and the trip page use: a future day
+  // starts when Auto-plan would start it, not at the current clock time.
+  final minute = dayStartMinute(
+    planStart: saved,
+    sessionStart:
+        override == null ? null : override.hour * 60 + override.minute,
+    now: DateTime.now(),
+    day: selectedDate,
+    arrivalStart: arrivalDayStart(
+        ref.watch(realtimeActiveTripProvider).valueOrNull, selectedDate),
+  );
 
   return DateTime(
     selectedDate.year,
     selectedDate.month,
     selectedDate.day,
-    resolved.hour,
-    resolved.minute,
+    minute ~/ 60,
+    minute % 60,
   );
 });
 

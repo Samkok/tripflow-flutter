@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voyza/models/day_plan.dart';
 import 'package:voyza/models/day_route_summary.dart';
+import 'package:voyza/services/day_distribution/distribution_constants.dart';
 
 /// Build step 3 of the flow plan: the day heading's travel time and end.
 void main() {
@@ -120,8 +121,35 @@ void main() {
   test('the start: this session\'s pick, else the day\'s saved one, else now',
       () {
     final now = DateTime(2027, 4, 10, 11, 5);
-    expect(dayStartMinute(planStart: 480, sessionStart: 600, now: now), 600);
-    expect(dayStartMinute(planStart: 480, now: now), 480);
-    expect(dayStartMinute(now: now), 665);
+    final today = DateTime(2027, 4, 10);
+    expect(
+        dayStartMinute(planStart: 480, sessionStart: 600, now: now, day: today),
+        600);
+    expect(dayStartMinute(planStart: 480, now: now, day: today), 480);
+    expect(dayStartMinute(now: now, day: today), 665);
+  });
+
+  test('a future day starts when Auto-plan starts it, not at the clock', () {
+    final now = DateTime(2027, 4, 10, 0, 24);
+    final later = DateTime(2027, 4, 12);
+    expect(dayStartMinute(now: now, day: later), kDayStartMinute);
+    expect(dayStartMinute(now: now, day: DateTime(2100, 1, 3)), kDayStartMinute,
+        reason: 'a trip without dates sits on the 2100 anchor');
+    expect(dayStartMinute(now: now, day: later, arrivalStart: 15 * 60), 15 * 60,
+        reason: 'the arrival day starts after the arrival');
+    expect(dayStartMinute(planStart: 7 * 60, now: now, day: later), 7 * 60,
+        reason: 'a saved start still wins');
+  });
+
+  test('today never starts before the arrival', () {
+    final today = DateTime(2027, 4, 10);
+    expect(
+        dayStartMinute(
+            now: DateTime(2027, 4, 10, 8), day: today, arrivalStart: 14 * 60),
+        14 * 60);
+    expect(
+        dayStartMinute(
+            now: DateTime(2027, 4, 10, 16), day: today, arrivalStart: 14 * 60),
+        16 * 60);
   });
 }

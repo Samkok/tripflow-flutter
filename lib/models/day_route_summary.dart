@@ -1,3 +1,4 @@
+import '../services/day_distribution/distribution_constants.dart';
 import 'day_plan.dart';
 
 /// What a day's drawn route adds up to (flow plan, build step 3): the
@@ -157,10 +158,26 @@ Duration setTimeWait({
   return Duration(seconds: waited);
 }
 
-/// When a day starts, in minutes after midnight, in the order the map's
+/// When [day] starts, in minutes after midnight, in the order the map's
 /// arrival times use: a time picked on this phone this session (only a
 /// view-only member's pick stays there; an editor's is saved in the plan),
-/// else the day's saved start, else now.
-int dayStartMinute(
-        {int? planStart, int? sessionStart, required DateTime now}) =>
-    sessionStart ?? planStart ?? now.hour * 60 + now.minute;
+/// else the day's saved start, else when the day would begin anyway:
+/// today now (never before [arrivalStart]); any other day, a trip without
+/// dates included, when Auto-plan starts it, [arrivalStart] on the arrival
+/// day and [kDayStartMinute] otherwise. A future day used to start at the
+/// current clock time ("ends 3:09 AM" for a day planned after midnight).
+int dayStartMinute({
+  int? planStart,
+  int? sessionStart,
+  required DateTime now,
+  required DateTime day,
+  int? arrivalStart,
+}) {
+  if (sessionStart != null) return sessionStart;
+  if (planStart != null) return planStart;
+  final isToday =
+      day.year == now.year && day.month == now.month && day.day == now.day;
+  if (!isToday) return arrivalStart ?? kDayStartMinute;
+  final clock = now.hour * 60 + now.minute;
+  return arrivalStart != null && arrivalStart > clock ? arrivalStart : clock;
+}
