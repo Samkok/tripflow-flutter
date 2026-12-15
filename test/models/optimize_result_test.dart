@@ -11,6 +11,7 @@ OptimizeResult _result({
       day: DateTime(2027, 4, 10),
       screen: 'map',
       savedOrder: const ['a', 'b', 'c'],
+      routeKey: 'k',
       yourOrder: const ['a', 'c', 'b'],
       travel: travel,
       distanceMeters: 18600,

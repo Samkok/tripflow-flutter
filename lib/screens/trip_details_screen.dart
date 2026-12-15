@@ -2845,6 +2845,8 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         dayLabel: _labeler(day),
         stopCount: remaining.where((l) => !l.isAccommodation).length,
         routed: plan?.routed ?? false,
+        joinedSince:
+            joinedSinceRouted(plan, [for (final l in remaining) l.id]).length,
         onPressed: () => _optimizeDay(day),
       ),
     ];

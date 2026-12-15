@@ -316,6 +316,32 @@ void main() {
     expect(r.headline, 'Your order is already the best route');
   });
 
+  test('the card belongs to the route Optimize drew, not to a later one',
+      () async {
+    final h = _Harness();
+    h.rows.add([_row('a', 9), _row('b', 10), _row('c', 11)]);
+    await h.settle();
+    final r = await optimize(h, start: 'a');
+    await h.settle();
+
+    Future<String?> latestKey() async {
+      final store = h.container.read(dayRouteSummaryStoreProvider);
+      final days = await store.watch('kyoto').first;
+      return days[dayPlanKey(_day)]?.key;
+    }
+
+    expect(await latestKey(), r.routeKey,
+        reason: 'right after Optimize the day shows its route');
+
+    h.rows.add([_row('a', 9), _row('b', 10), _row('c', 11), _row('d', 8)]);
+    await h.settle();
+    final plan = await h.repo.get('kyoto', _day);
+    expect(joinedSinceRouted(plan, h.drawn), ['d'],
+        reason: 'the new place waits at the end for Re-optimize');
+    expect(await latestKey(), isNot(r.routeKey),
+        reason: 'drawn again with d: the card would be out of date');
+  });
+
   test('a place added to a routed day joins at the end', () async {
     final h = _Harness();
     await h.repo.save(DayPlan(

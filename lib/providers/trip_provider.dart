@@ -460,7 +460,7 @@ class TripNotifier extends StateNotifier<TripState> {
 
   /// Saves the order Optimize just produced as the day's plan (owners and
   /// editors; guests on the phone). The order it replaces is kept for Undo.
-  Future<DayPlan?> _saveOptimizedOrder({
+  Future<({DayPlan plan, String routeKey})?> _saveOptimizedOrder({
     required DateTime day,
     required String tripId,
     required List<LocationModel> drawn,
@@ -512,7 +512,10 @@ class TripNotifier extends StateNotifier<TripState> {
     _drawnRouteFor = '$tripId|${plan.key}';
     await repo.save(plan);
     await _rememberDayRoute(day, plan, remaining, legs);
-    return plan;
+    return (
+      plan: plan,
+      routeKey: dayRouteKey(plan, remaining.map((l) => l.id)),
+    );
   }
 
   /// Keeps a drawn day's travel numbers on this phone, so the trip page can
@@ -2561,7 +2564,8 @@ class TripNotifier extends StateNotifier<TripState> {
               tripId: savedTripId,
               day: selectedDate,
               screen: screen,
-              savedOrder: saved.stopOrder,
+              savedOrder: saved.plan.stopOrder,
+              routeKey: saved.routeKey,
               yourOrder: yourOrder,
               travel: optimizedTravel,
               distanceMeters: optimizedDistance.round(),

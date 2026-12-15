@@ -73,4 +73,22 @@ void main() {
     expect(next.previousRouted, isFalse);
     expect(next.contentKey, isNot(plan.contentKey));
   });
+
+  group('joinedSinceRouted', () {
+    test('lists the places a routed day\'s order does not cover, in order', () {
+      final plan = DayPlan(
+          tripId: 't', day: day, stopOrder: const ['a', 'b'], routed: true);
+      expect(joinedSinceRouted(plan, ['a', 'c', 'b', 'd']), ['c', 'd']);
+      expect(joinedSinceRouted(plan, ['b', 'a']), isEmpty);
+    });
+
+    test('a day that is not a route has nothing to re-optimize', () {
+      expect(joinedSinceRouted(null, ['a']), isEmpty);
+      expect(
+          joinedSinceRouted(
+              DayPlan(tripId: 't', day: day, stopOrder: const ['a']),
+              ['a', 'b']),
+          isEmpty);
+    });
+  });
 }

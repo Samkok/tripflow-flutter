@@ -16,6 +16,12 @@ class OptimizeResult {
   /// the day still has it.
   final List<String> savedOrder;
 
+  /// [dayRouteKey] of the route Optimize drew: its plan and the stops it
+  /// covered. The card stays only while the day's latest route on this
+  /// phone is still that one, so a place ticked off, un-ticked or added
+  /// since takes it away (its numbers would be out of date).
+  final String routeKey;
+
   /// The order the day had, its start first: what "Keep my order" saves.
   final List<String> yourOrder;
 
@@ -36,6 +42,7 @@ class OptimizeResult {
     required this.day,
     required this.screen,
     required this.savedOrder,
+    required this.routeKey,
     required this.yourOrder,
     required this.travel,
     required this.distanceMeters,

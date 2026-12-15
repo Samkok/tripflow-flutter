@@ -7,6 +7,7 @@ import '../models/optimize_result.dart';
 import '../providers/day_plan_provider.dart';
 import '../providers/trip_provider.dart';
 import '../providers/trip_simulation_provider.dart';
+import '../repositories/day_route_summary_store.dart';
 import '../services/analytics_service.dart';
 import '../services/day_order_actions.dart';
 import '../utils/trip_times.dart';
@@ -64,6 +65,12 @@ class OptimizeResultCard extends ConsumerWidget {
         !_sameOrder(plan.stopOrder, result.savedOrder)) {
       return null;
     }
+    // The day was drawn again since (a place ticked off, un-ticked or
+    // added): the card's numbers no longer describe it.
+    final latest = ref
+        .watch(dayRouteSummariesProvider(tripId))
+        .valueOrNull?[dayPlanKey(day)];
+    if (latest == null || latest.key != result.routeKey) return null;
     return result;
   }
 

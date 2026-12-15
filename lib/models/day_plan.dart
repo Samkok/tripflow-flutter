@@ -225,6 +225,20 @@ List<T> orderByPlan<T>(
   ];
 }
 
+/// Places of a routed day that its saved order does not list: added to the
+/// day, or moved in from another, since it was last optimized, reordered
+/// or kept as it was. They wait at the end of the route, and the day's
+/// "Re-optimize" chip counts them (flow plan, step 3). [activeIds] are the
+/// day's places still to visit. Empty for a day that is not a route.
+List<String> joinedSinceRouted(DayPlan? plan, Iterable<String> activeIds) {
+  if (plan == null || !plan.routed) return const [];
+  final listed = plan.stopOrder.toSet();
+  return [
+    for (final id in activeIds)
+      if (!listed.contains(id)) id
+  ];
+}
+
 /// [order] with [id] moved next to [targetId]: just after it when
 /// [after], else just before. Unknown ids leave it as it is.
 List<String> moveNextTo(List<String> order, String id, String targetId,

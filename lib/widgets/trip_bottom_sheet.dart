@@ -1874,8 +1874,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     // day, and the day still has that order; while it shows it stands in
     // for the button.
     widgets.addAll(_optimizeUnderStops(context, ref,
-        stopCount: allNormal.where((l) => !l.isAccommodation).length,
-        searching: query.isNotEmpty));
+        stops: allNormal, searching: query.isNotEmpty));
 
     // Skipped locations section
     if (skippedLocations.isNotEmpty) {
@@ -1920,7 +1919,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
   }
 
   List<Widget> _optimizeUnderStops(BuildContext context, WidgetRef ref,
-      {required int stopCount, required bool searching}) {
+      {required List<LocationModel> stops, required bool searching}) {
     if (searching || ref.watch(allDaysModeProvider)) return const [];
     final tripId =
         ref.watch(realtimeActiveTripProvider.select((t) => t.valueOrNull?.id));
@@ -1953,8 +1952,10 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
       out.add(OptimizeDayButton(
         day: day,
         dayLabel: ref.watch(activeTripDayLabelerProvider)(day),
-        stopCount: stopCount,
+        stopCount: stops.where((l) => !l.isAccommodation).length,
         routed: plan?.routed ?? false,
+        joinedSince:
+            joinedSinceRouted(plan, [for (final l in stops) l.id]).length,
         margin: const EdgeInsets.fromLTRB(4, 16, 4, 0),
         onPressed: () => showPlanSheet(context, initial: PlanScope.day),
       ));
