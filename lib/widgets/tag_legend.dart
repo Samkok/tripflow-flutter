@@ -3,12 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:voyza/main.dart' show SharedPrefsCache;
 
 import '../providers/all_days_route_provider.dart';
+import '../providers/optimized_map_overlay_provider.dart';
 import '../providers/trip_provider.dart';
 import '../utils/place_tags.dart';
 import '../providers/unvisited_places_provider.dart';
 
-/// Colour key for the tagged pins on the single-day map: one row per tag
-/// present on the selected day, dot + label, no background — the text
+/// Colour key for the single-day map: one row per tag present on the
+/// selected day (dot + label), and an "Areas" row (a ring) while the day
+/// has areas drawn, no background — the text
 /// carries the same halo the pin names use so it reads over any tile.
 /// Collapsible (the chevron folds it to its title; the choice is
 /// remembered). Hidden in Entire-trip mode, where pins are coloured by
@@ -50,7 +52,8 @@ class _TagLegendState extends ConsumerState<TagLegend> {
         if (!l.isDone && !l.isSkipped)
           if (placeTagFromKey(l.tag) case final t?) t,
     };
-    if (present.isEmpty) return const SizedBox.shrink();
+    final hasAreas = ref.watch(mapAreasProvider).isNotEmpty;
+    if (present.isEmpty && !hasAreas) return const SizedBox.shrink();
     final tags = PlaceTag.values.where(present.contains).toList();
 
     final theme = Theme.of(context);
@@ -105,7 +108,7 @@ class _TagLegendState extends ConsumerState<TagLegend> {
                       shadows: halo,
                     ),
                     const SizedBox(width: 2),
-                    Text('Tags', style: rowStyle),
+                    Text(tags.isEmpty ? 'Key' : 'Tags', style: rowStyle),
                   ],
                 ),
               ),
@@ -134,6 +137,29 @@ class _TagLegendState extends ConsumerState<TagLegend> {
                     ],
                   ),
                 ),
+            if (!_collapsed && hasAreas)
+              Padding(
+                key: const ValueKey('legend-areas'),
+                padding: const EdgeInsets.only(top: 3, left: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 13,
+                      height: 13,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.blue.shade300.withValues(alpha: 0.25),
+                        border: Border.all(
+                            color: Colors.blue.shade300.withValues(alpha: 0.9),
+                            width: 2),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Text('Areas · tap one', style: rowStyle),
+                  ],
+                ),
+              ),
           ],
         ),
       ),

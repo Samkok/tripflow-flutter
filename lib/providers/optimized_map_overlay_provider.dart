@@ -546,7 +546,11 @@ class ZoneCacheKey {
   String toString() => 'ZoneCacheKey($locationIds, $threshold)';
 }
 
-final memoizedAutomaticZonesProvider = Provider<Set<Circle>>((ref) {
+/// The selected day's areas (flow plan 4.3, "Areas and Nearby"): groups of
+/// 2+ places close together. Empty while areas are switched off in Map
+/// settings.
+final mapAreasProvider = Provider<List<MapArea>>((ref) {
+  if (!ref.watch(showAreasProvider)) return const [];
   // Watch all locations and the selected date to filter them.
   final allLocations =
       ref.watch(tripProvider.select((state) => state.pinnedLocations));
@@ -585,16 +589,20 @@ final memoizedAutomaticZonesProvider = Provider<Set<Circle>>((ref) {
   // DEBUG: Uncomment to track zone computation
   // debugPrint('📏 Computing zones with key: $cacheKey');
 
-  if (locationsForDate.isEmpty) {
-    return {};
-  }
+  if (locationsForDate.isEmpty) return const [];
+  return ZoneUtils.areasFor(locationsForDate, threshold);
+});
 
-  final zones = ZoneUtils.getZoneCircles(locationsForDate, threshold);
+/// An area circle was tapped; MapScreen shows its card and clears this.
+final areaTapRequestProvider = StateProvider<MapArea?>((ref) => null);
 
-  // DEBUG: Uncomment to track zone generation
-  // debugPrint('🏞️ Generated ${zones.length} automatic zone circles');
-
-  return zones;
+final memoizedAutomaticZonesProvider = Provider<Set<Circle>>((ref) {
+  final areas = ref.watch(mapAreasProvider);
+  return {
+    for (final a in areas)
+      ZoneUtils.circleFor(a,
+          onTap: () => ref.read(areaTapRequestProvider.notifier).state = a),
+  };
 });
 
 final styledPolylinesProvider = Provider<Set<Polyline>>((ref) {

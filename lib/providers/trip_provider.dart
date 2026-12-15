@@ -2525,8 +2525,10 @@ class TripNotifier extends StateNotifier<TripState> {
         });
       }
 
-      // OPTIMIZATION: Run clustering on an isolate to prevent UI blocking
-      final proximityThreshold = _ref.read(proximityThresholdCommittedProvider);
+      // OPTIMIZATION: Run clustering on an isolate to prevent UI blocking.
+      // A fixed distance, not the Map settings one: that slider only
+      // changes the circles on the map (flow plan, "Areas and Nearby").
+      const proximityThreshold = kDefaultAreaDistanceMeters;
       final clusterResult = await IsolateUtils.clusterLocationsIsolate(
           locationsToOptimize, proximityThreshold);
 

@@ -150,6 +150,7 @@ Future<void> _moveOrCopySelectedToDay(
   required bool copy,
   required BuildContext promptContext,
   required bool followDay,
+  Set<String>? ids,
 }) async {
   // A copy creates new place rows: adds like any other, so they count
   // against the free places (one paywall for the whole selection).
@@ -180,7 +181,8 @@ Future<void> _moveOrCopySelectedToDay(
   );
   if (!allowed) return;
 
-  final selectedIds = ref.read(selectedLocationsProvider);
+  final Set<String> selectedIds =
+      ids ?? ref.read<Set<String>>(selectedLocationsProvider);
   // Captured before the write: landing on a previously-empty day
   // materializes a new trip day → ask about accommodation after.
   final dayKey = DateTime(newDate.year, newDate.month, newDate.day);
@@ -198,7 +200,7 @@ Future<void> _moveOrCopySelectedToDay(
   } else {
     await notifier.updateMultipleLocationsScheduledDate(allowedIds, newDate);
   }
-  clearPlaceSelection(ref);
+  if (ids == null) clearPlaceSelection(ref);
   if (followDay) ref.read(selectedDateProvider.notifier).state = newDate;
 
   if (dayWasEmpty && activeTrip != null && promptContext.mounted) {
@@ -215,6 +217,18 @@ Future<void> moveSelectedPlacesToDay(BuildContext context, WidgetRef ref,
         {required BuildContext promptContext, bool followDay = false}) =>
     _moveOrCopySelectedToDay(context, ref,
         copy: false, promptContext: promptContext, followDay: followDay);
+
+/// Move [ids] (not the selection) onto a day the user picks: an area's
+/// places still to sort ("Put these on one day").
+Future<void> movePlacesToDay(BuildContext context, WidgetRef ref,
+        {required Set<String> ids,
+        required BuildContext promptContext,
+        bool followDay = false}) =>
+    _moveOrCopySelectedToDay(context, ref,
+        copy: false,
+        promptContext: promptContext,
+        followDay: followDay,
+        ids: ids);
 
 Future<void> copySelectedPlacesToDay(BuildContext context, WidgetRef ref,
         {required BuildContext promptContext, bool followDay = false}) =>

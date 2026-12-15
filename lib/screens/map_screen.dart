@@ -14,6 +14,9 @@ import '../services/map_poi_taps.dart';
 import 'package:voyza/core/haptics.dart';
 import 'package:voyza/core/lines.dart';
 import 'package:voyza/models/optimize_result.dart';
+import 'package:voyza/widgets/place_selection_actions.dart';
+import 'package:voyza/utils/zone_utils.dart';
+import 'package:voyza/widgets/area_card_sheet.dart';
 import 'package:voyza/widgets/static_glow.dart';
 import 'package:voyza/widgets/clear_route_button.dart';
 import 'package:voyza/widgets/route_leg_sheet.dart';
@@ -1239,6 +1242,36 @@ class _MapScreenState extends ConsumerState<MapScreen>
     return _buildMapScreenContent(context);
   }
 
+  /// The area card (flow plan 4.3), then its choice on this screen's
+  /// context: Nearby inside the circle, or the area's places still to sort
+  /// onto one day.
+  Future<void> _openAreaCard(MapArea area) async {
+    if (!mounted) return;
+    final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
+    final action = await showAreaCardSheet(context, area: area, trip: trip);
+    if (!mounted || action == null) return;
+    switch (action) {
+      case AreaCardAction.findMore:
+        AppHaptics.light();
+        await showAddPlaceSheet(
+          context,
+          trip: trip,
+          day: ref.read(selectedDateProvider),
+          initial: AddPlaceSegment.nearby,
+          nearbyCenter: area.center,
+          nearbyCenterLabel: 'the middle of this area',
+          nearbyRadius: area.radius,
+        );
+      case AreaCardAction.putOnOneDay:
+        final ids = {
+          for (final l in area.places)
+            if (l.scheduledDate == null) l.id,
+        };
+        await movePlacesToDay(context, ref,
+            ids: ids, promptContext: context, followDay: true);
+    }
+  }
+
   /// Plan for the checklist's Optimize step, on a day that can be
   /// optimized: the day on screen when it holds two places or more, else
   /// the first day that does. Opening it on a day with fewer was a dead end
@@ -1354,6 +1387,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
       // restart them on return (see _syncSensorsToTabVisibility).
       _syncSensorsToTabVisibility(next == 1);
     });
+    // An area circle was tapped: its card, then what was picked on it.
+    ref.listen<MapArea?>(areaTapRequestProvider, (previous, next) {
+      if (next == null) return;
+      ref.read(areaTapRequestProvider.notifier).state = null;
+      unawaited(_openAreaCard(next));
+    });
+
     // A route made on the map: the result card (the reward) sits under the
     // day's stops, out of sight while the sheet is folded. Raise the sheet;
     // the card scrolls itself into view.

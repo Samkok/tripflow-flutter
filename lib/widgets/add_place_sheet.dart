@@ -51,6 +51,7 @@ Future<void> showAddPlaceSheet(
   AddPlaceSegment initial = AddPlaceSegment.search,
   LatLng? nearbyCenter,
   String? nearbyCenterLabel,
+  double? nearbyRadius,
   void Function(DateTime day)? onSeeOnMap,
 }) {
   return showModalBottomSheet<void>(
@@ -62,6 +63,7 @@ Future<void> showAddPlaceSheet(
       initial: initial,
       nearbyCenter: nearbyCenter,
       nearbyCenterLabel: nearbyCenterLabel,
+      nearbyRadius: nearbyRadius,
       onSeeOnMap: onSeeOnMap,
     ),
   );
@@ -83,6 +85,7 @@ class AddPlaceSheet extends ConsumerStatefulWidget {
     this.initial = AddPlaceSegment.search,
     this.nearbyCenter,
     this.nearbyCenterLabel,
+    this.nearbyRadius,
     this.onSeeOnMap,
   });
 
@@ -97,6 +100,10 @@ class AddPlaceSheet extends ConsumerStatefulWidget {
   /// middle of the map, else the device.
   final LatLng? nearbyCenter;
   final String? nearbyCenterLabel;
+
+  /// The Nearby radius for this opening (an area's circle), in metres;
+  /// null uses the remembered one. Not remembered itself.
+  final double? nearbyRadius;
 
   /// "See them on the map", with the day the last place went to.
   final void Function(DateTime day)? onSeeOnMap;
@@ -1184,7 +1191,10 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
       scrollController: scrollController,
       places: const [],
       loadOnOpen: true,
-      radiusMeters: ref.read(nearbyRadiusProvider).round(),
+      radiusMeters: (widget.nearbyRadius ??
+              ref.read<double>(nearbyRadiusProvider))
+          .clamp(NearbyRadiusNotifier.minRadius, NearbyRadiusNotifier.maxRadius)
+          .round(),
       aroundLabel: around.label,
       occupantsOnDay: _rowsOnDay().map(placeKeyOfSaved).toList(),
       // Apply in the picker: the new radius becomes the default next time.

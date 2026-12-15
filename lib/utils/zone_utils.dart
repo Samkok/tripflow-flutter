@@ -4,6 +4,57 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:geolocator/geolocator.dart';
 import '../models/location_model.dart';
 
+/// One area on the map (flow plan 4.3, "Areas and Nearby"): two or more
+/// of the day's places within the area distance of each other, drawn as a
+/// circle. [id] is the circle's id.
+class MapArea {
+  const MapArea({
+    required this.id,
+    required this.places,
+    required this.center,
+    required this.radius,
+  });
+
+  final String id;
+  final List<LocationModel> places;
+  final LatLng center;
+  final double radius;
+
+  /// The longest straight line between two of its places, in metres.
+  double get acrossMeters {
+    var best = 0.0;
+    for (var i = 0; i < places.length; i++) {
+      for (var j = i + 1; j < places.length; j++) {
+        final a = places[i].coordinates;
+        final b = places[j].coordinates;
+        final d = Geolocator.distanceBetween(
+            a.latitude, a.longitude, b.latitude, b.longitude);
+        if (d > best) best = d;
+      }
+    }
+    return best;
+  }
+
+  /// Minutes to walk across it: the straight line plus a third for the
+  /// streets, at 80 m a minute (about 4.8 km/h). At least one.
+  int get walkMinutesAcross => math.max(1, (acrossMeters * 1.3 / 80).round());
+
+  /// The place nearest its middle, to name it by ("Around Nijō Castle").
+  LocationModel get middlePlace {
+    var best = places.first;
+    var bestMeters = double.infinity;
+    for (final p in places) {
+      final d = Geolocator.distanceBetween(center.latitude, center.longitude,
+          p.coordinates.latitude, p.coordinates.longitude);
+      if (d < bestMeters) {
+        bestMeters = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+}
+
 class ZoneUtils {
   // A palette of distinct, visually appealing colors for the zones.
   static final List<Color> _zoneColors = [
@@ -14,6 +65,43 @@ class ZoneUtils {
     Colors.teal.shade300,
     Colors.pink.shade300,
   ];
+
+  /// The areas among [locations]: groups of 2+ places within
+  /// [proximityThreshold] of each other, with the circle each is drawn as.
+  static List<MapArea> areasFor(
+    List<LocationModel> locations,
+    double proximityThreshold,
+  ) {
+    if (locations.isEmpty) return const [];
+    final clusters = clusterLocations(locations, proximityThreshold);
+    return [
+      for (var i = 0; i < clusters.length; i++)
+        if (clusters[i].length >= 2)
+          if (_createZoneCircle(clusters[i], i) case final c?)
+            MapArea(
+              id: c.circleId.value,
+              places: clusters[i],
+              center: c.center,
+              radius: c.radius,
+            ),
+    ];
+  }
+
+  /// The circle drawn for [area] (same look as [getZoneCircles]).
+  static Circle circleFor(MapArea area, {VoidCallback? onTap}) {
+    final index = int.tryParse(area.id.replaceFirst('zone_', '')) ?? 0;
+    final color = _zoneColors[index % _zoneColors.length];
+    return Circle(
+      circleId: CircleId(area.id),
+      center: area.center,
+      radius: area.radius,
+      fillColor: color.withValues(alpha: 0.25),
+      strokeColor: color.withValues(alpha: 0.8),
+      strokeWidth: 4,
+      consumeTapEvents: onTap != null,
+      onTap: onTap,
+    );
+  }
 
   /// Generates zone polygons around clusters of nearby locations
   static Set<Circle> getZoneCircles(
