@@ -124,3 +124,24 @@ String legDistanceLine(double metres, String? description) {
   final via = description?.trim() ?? '';
   return via.isEmpty ? d : '$d · $via';
 }
+
+/// A leg as one line on the day's list (board App-09): "20 MIN WALK",
+/// "12 MIN DRIVE", "BUS 206 · 15 MIN", "2 RIDES · 40 MIN"; no route found
+/// is "NO ROUTE · 168 M". The leg sheet holds the rest.
+String legListLabel({
+  required String mode,
+  required List<Map<String, dynamic>>? rides,
+  required Duration? duration,
+  required double metres,
+}) {
+  if (mode == 'direct') {
+    final distance = metres >= 1000
+        ? '${(metres / 1000).toStringAsFixed(1)} KM'
+        : '${metres.round()} M';
+    return 'NO ROUTE · $distance';
+  }
+  final title = legModeTitle(mode, rides);
+  if (duration == null || duration == Duration.zero) return title;
+  final time = capsDuration(duration);
+  return mode == 'transit' ? '$title · $time' : '$time $title';
+}

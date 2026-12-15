@@ -257,8 +257,9 @@ void main() {
       expect(find.byKey(const ValueKey('next_stop_k')), findsOneWidget);
       expect(find.text('NEXT STOP'), findsOneWidget);
       expect(find.text('6 MIN AWAY'), findsOneWidget);
-      expect(find.text("I'm here"), findsOneWidget);
-      expect(find.text('Go'), findsOneWidget);
+      // In capitals on the day's line (board App-11).
+      expect(find.text("I'M HERE"), findsOneWidget);
+      expect(find.text('GO'), findsOneWidget);
       expect(find.text('Done'), findsNothing);
       expect(find.byIcon(Icons.map_rounded), findsNothing,
           reason: 'the next stop keeps to its buttons');
@@ -267,7 +268,7 @@ void main() {
     testWidgets('marks it and a stamp lands with the next stop',
         (tester) async {
       final notifier = await pumpCard(tester);
-      await tester.tap(find.text("I'm here"));
+      await tester.tap(find.text("I'M HERE"));
       await tester.pumpAndSettle();
       expect(notifier.marked, ['k']);
       expect(notifier.sources, ['here']);

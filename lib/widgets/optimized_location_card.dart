@@ -40,6 +40,8 @@ import 'package:voyza/utils/trip_times.dart';
 import 'package:voyza/widgets/stop_hold_sheet.dart';
 import 'package:voyza/widgets/lines_action_sheet.dart';
 import 'package:voyza/utils/place_tags.dart';
+import 'package:voyza/services/timing_simulation.dart' show StopTiming;
+import 'package:voyza/utils/stop_times_text.dart';
 
 /// The place card — one widget for the map's plan sheet and the trip page.
 ///
@@ -112,6 +114,11 @@ class OptimizedLocationCard extends ConsumerStatefulWidget {
   /// leaves it to the maps app.
   final String? goMode;
 
+  /// When the day's plan reaches and leaves this stop (the map's timing
+  /// check), for the time column left of the line and the closing chip
+  /// (board App-09). Null: no times (a done stop, a day not yet a route).
+  final StopTiming? timing;
+
   const OptimizedLocationCard({
     super.key,
     required this.location,
@@ -135,6 +142,7 @@ class OptimizedLocationCard extends ConsumerStatefulWidget {
     this.screen = 'map',
     this.isNextStop = false,
     this.goMode,
+    this.timing,
   });
 
   @override
@@ -299,15 +307,22 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
               : null,
           child: Stack(
             children: [
+              if (line.inset > 0 && widget.timing != null)
+                Positioned(
+                  left: 0,
+                  top: kStopCircleTop - 1,
+                  width: line.inset - 6,
+                  child: _buildTimeColumn(context, p, widget.timing!),
+                ),
               Positioned(
-                left: 0,
+                left: line.inset,
                 top: 0,
                 bottom: 0,
                 width: kStopLineColumn,
                 child: CustomPaint(painter: StopLinePainter(line)),
               ),
               Positioned(
-                left: (kStopLineColumn - kStopCircleSize) / 2,
+                left: line.inset + (kStopLineColumn - kStopCircleSize) / 2,
                 top: kStopCircleTop,
                 child: StopCircle(
                   line: line,
@@ -317,8 +332,11 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.only(
-                    left: kStopLineColumn + 8, top: 11, bottom: 14, right: 2),
+                padding: EdgeInsets.only(
+                    left: line.inset + kStopLineColumn + 8,
+                    top: 11,
+                    bottom: 14,
+                    right: 2),
                 child: _nextStopFrame(
                   context,
                   line,
@@ -358,6 +376,37 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     );
   }
 
+  /// The time column left of the line (board App-09): when the plan gets
+  /// here, bold, and "to 14:40" when it leaves. Today's next stop and a
+  /// stay (no visit to time) show the arrival only.
+  Widget _buildTimeColumn(
+      BuildContext context, LinesPalette p, StopTiming timing) {
+    String clock(DateTime t) =>
+        formatMinuteOfDay(context, t.hour * 60 + t.minute);
+    final showLeave = !_nextUp &&
+        !location.isAccommodation &&
+        timing.departure.isAfter(timing.arrival);
+    return Column(
+      key: ValueKey('stop-time-${location.id}'),
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerRight,
+          child: Text(clock(timing.arrival),
+              maxLines: 1, style: LinesType.button(p.ink, size: 15)),
+        ),
+        if (showLeave)
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text('to ${clock(timing.departure)}',
+                maxLines: 1, style: LinesType.body(p.quiet, size: 11)),
+          ),
+      ],
+    );
+  }
+
   /// The stop on its line as on boards App-06 / App-09: the name, what it
   /// is and how long you stay ("Temple · 1 h 30"), and chips for what needs
   /// an eye (held, might be closed, a stay over several days). Hours,
@@ -374,8 +423,27 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     final mightBeClosed = !location.isDone &&
         !location.isSkipped &&
         _hoursSubtitle() == kMightBeClosedLabel;
+    final timing = widget.timing;
+    final timeChip = timing == null || location.isDone || location.isSkipped
+        ? null
+        : stopTimingChip(
+            stop: location,
+            timing: timing,
+            clock: (t) => formatMinuteOfDay(context, t.hour * 60 + t.minute),
+            closedAllDayShown: mightBeClosed,
+          );
     final chips = <Widget>[
       if (widget.hold != null) HoldMark(hold: widget.hold!, color: line.color),
+      if (timeChip != null)
+        _LeanChip(
+          key: ValueKey('stop-time-chip-${location.id}'),
+          icon: Icons.schedule_rounded,
+          label: timeChip.label,
+          fill: timeChip.tone == StopChipTone.alert ? p.error : p.closingFill,
+          ink: timeChip.tone == StopChipTone.alert
+              ? p.onDay(p.error)
+              : p.closingText,
+        ),
       if (mightBeClosed)
         _LeanChip(
           key: ValueKey('might-be-closed-${location.id}'),
@@ -789,13 +857,18 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 backgroundColor: line?.color ?? primary,
                 foregroundColor: Colors.white,
-                minimumSize: Size(0, p == null ? 40 : 36),
+                minimumSize: Size(0, p == null ? 40 : 44),
                 shape: shape,
                 textStyle: strong,
               ),
               icon: const Icon(Icons.check_rounded, size: 18),
-              label: const Text("I'm here",
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              // In capitals on the day's line (board App-11).
+              label: Text(p == null ? "I'm here" : "I'M HERE",
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: p == null
+                      ? null
+                      : LinesType.button(Colors.white, size: 16)),
             ),
           ),
           const SizedBox(width: 8),
@@ -818,12 +891,14 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 foregroundColor: p?.ink ?? primary,
                 side: BorderSide(color: p?.ink ?? primary, width: 1.5),
-                minimumSize: Size(0, p == null ? 40 : 36),
+                minimumSize: Size(0, p == null ? 40 : 44),
                 shape: shape,
                 textStyle: strong,
               ),
               icon: const Icon(Icons.navigation_outlined, size: 18),
-              label: const Text('Go', maxLines: 1),
+              label: Text(p == null ? 'Go' : 'GO',
+                  maxLines: 1,
+                  style: p == null ? null : LinesType.button(p.ink, size: 16)),
             ),
           ),
           const SizedBox(width: 8),

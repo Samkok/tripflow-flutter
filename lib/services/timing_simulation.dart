@@ -163,11 +163,29 @@ TimingSimulationResult simulateTrip({
   final out = <StopTiming>[];
   DateTime cursor = startWallTime;
 
+  // A route that starts away from its first stop (the phone's location,
+  // or a stop already done) has a leg INTO the first stop: the day reaches
+  // it after that leg, and every later stop one leg further on. Legs say
+  // where they arrive ('toId'); a route that starts at its first stop has
+  // none into it.
+  Duration travelOf(Map<String, dynamic>? leg) {
+    final d = leg?['duration'];
+    return d is Duration ? d : Duration.zero;
+  }
+
+  var next = 0;
+  if (legDetails.isNotEmpty &&
+      legDetails.first['toId'] != null &&
+      legDetails.first['toId'] == orderedStops.first.id) {
+    cursor = cursor.add(travelOf(legDetails.first));
+    next = 1;
+  }
+
   for (var i = 0; i < orderedStops.length; i++) {
     if (i > 0) {
-      final leg = i - 1 < legDetails.length ? legDetails[i - 1] : null;
-      final travel = leg?['duration'];
-      cursor = cursor.add(travel is Duration ? travel : Duration.zero);
+      cursor = cursor
+          .add(travelOf(next < legDetails.length ? legDetails[next] : null));
+      next++;
     }
 
     final stop = orderedStops[i];

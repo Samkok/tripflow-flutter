@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/lines.dart';
 import '../providers/optimized_map_overlay_provider.dart';
+import '../utils/leg_card_text.dart';
 import '../models/location_model.dart';
 import '../services/analytics_service.dart';
 import '../models/transit_fare.dart';
@@ -215,27 +217,32 @@ class LegRail extends ConsumerWidget {
       }
     }
 
+    void open() {
+      // Same request bus the map's leg chips use — MapScreen owns the
+      // sheet (this list lives inside it).
+      final distance = ((legData['distance'] as num?) ?? 0).toDouble();
+      AnalyticsService.instance.legOpened('list');
+      ref.read(routeLegSheetRequestProvider.notifier).state =
+          RouteLegSheetRequest(
+        origin: from,
+        destination: to,
+        distanceLabel: distance >= 1000
+            ? '${(distance / 1000).toStringAsFixed(1)} km'
+            : '${distance.round()} m',
+        durationLabel: null,
+        legIndex: legIndex,
+        mode: mode,
+        transit: transit,
+      );
+    }
+
+    final l = line;
+    if (l != null) return _linesRow(context, l, mode, transit, open);
+
     return InkWell(
       borderRadius: BorderRadius.circular(10),
-      onTap: () {
-        // Same request bus the map's leg chips use — MapScreen owns the
-        // sheet (this list lives inside it).
-        final distance = ((legData['distance'] as num?) ?? 0).toDouble();
-        AnalyticsService.instance.legOpened('list');
-        ref.read(routeLegSheetRequestProvider.notifier).state =
-            RouteLegSheetRequest(
-          origin: from,
-          destination: to,
-          distanceLabel: distance >= 1000
-              ? '${(distance / 1000).toStringAsFixed(1)} km'
-              : '${distance.round()} m',
-          durationLabel: null,
-          legIndex: legIndex,
-          mode: mode,
-          transit: transit,
-        );
-      },
-      child: _withLine(Padding(
+      onTap: open,
+      child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(
           // Multi-segment chains stack vertically — top-align the rail bar,
@@ -250,36 +257,32 @@ class LegRail extends ConsumerWidget {
             SizedBox(
               width: 34,
               height: 34,
-              child: line != null
-                  // The day's line runs behind (see the Stack below).
-                  ? null
-                  : Center(
-                      child: mode == 'walk' || mode == 'direct'
-                          ? Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                for (var i = 0; i < 3; i++)
-                                  Container(
-                                    width: 4,
-                                    height: 4,
-                                    margin: const EdgeInsets.symmetric(
-                                        vertical: 2.5),
-                                    decoration: BoxDecoration(
-                                      color: railColor,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                              ],
-                            )
-                          : Container(
-                              width: 5,
-                              height: 28,
+              child: Center(
+                child: mode == 'walk' || mode == 'direct'
+                    ? Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          for (var i = 0; i < 3; i++)
+                            Container(
+                              width: 4,
+                              height: 4,
+                              margin: const EdgeInsets.symmetric(vertical: 2.5),
                               decoration: BoxDecoration(
                                 color: railColor,
-                                borderRadius: BorderRadius.circular(3),
+                                shape: BoxShape.circle,
                               ),
                             ),
-                    ),
+                        ],
+                      )
+                    : Container(
+                        width: 5,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: railColor,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+              ),
             ),
             const SizedBox(width: 8),
             Icon(
@@ -310,25 +313,65 @@ class LegRail extends ConsumerWidget {
                     theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.6)),
           ],
         ),
-      )),
+      ),
     );
   }
 
-  /// [row] with the day's line drawn down its rail column, full height.
-  Widget _withLine(Widget row) {
-    final l = line;
-    if (l == null) return row;
-    return Stack(
-      children: [
-        Positioned(
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: kStopLineColumn,
-          child: CustomPaint(painter: StopLinePainter(l, circle: false)),
-        ),
-        row,
-      ],
+  /// The leg on the day's line (board App-09): the way to travel and how
+  /// long as one line in capitals ("20 MIN WALK", "BUS 206 · 15 MIN") with
+  /// its icon and a chevron; the leg sheet, a tap away, has the steps, the
+  /// fare and the other ways.
+  Widget _linesRow(BuildContext context, StopLine l, String mode,
+      List<Map<String, dynamic>>? transit, VoidCallback open) {
+    final p = LinesPalette.of(context);
+    final rides = transit;
+    final label = legListLabel(
+      mode: mode,
+      rides: rides,
+      duration: legData['duration'] as Duration?,
+      metres: ((legData['distance'] as num?) ?? 0).toDouble(),
+    );
+    return InkWell(
+      key: ValueKey('leg-line-${from.id}-${to.id}'),
+      onTap: open,
+      child: Stack(
+        children: [
+          Positioned(
+            left: l.inset,
+            top: 0,
+            bottom: 0,
+            width: kStopLineColumn,
+            child: CustomPaint(painter: StopLinePainter(l, circle: false)),
+          ),
+          Padding(
+            padding: EdgeInsets.only(
+                left: l.inset + kStopLineColumn + 8, top: 6, bottom: 6),
+            child: Row(
+              children: [
+                Icon(
+                  MarkerUtils.legModeIcon(mode,
+                      vehicleType: (rides != null && rides.isNotEmpty)
+                          ? rides.first['vehicleType'] as String?
+                          : null),
+                  size: 17,
+                  color: p.quiet,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: LinesType.button(p.quiet, size: 14),
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Icon(Icons.chevron_right_rounded, size: 18, color: p.quiet),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

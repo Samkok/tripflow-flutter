@@ -25,6 +25,7 @@ import 'stop_reorder_target.dart';
 import '../providers/trip_listener_provider.dart';
 import '../providers/trip_provider.dart';
 import '../providers/trip_simulation_provider.dart';
+import '../services/timing_simulation.dart' show StopTiming;
 import '../utils/date_picker_utils.dart';
 import '../screens/trip_details_screen.dart';
 import 'plan_sheet.dart';
@@ -1577,14 +1578,35 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     // The day's line (Lines), in the colour the map gives the day.
     final dayColor = _dayColor(context, ref, selectedDay);
     final lastRow = visibleRows.length - 1;
+    // The day's times (board App-09): when the plan reaches and leaves each
+    // stop, from the same timing check as the map's closing warnings. With
+    // times the line moves right to make room for them on every row.
+    final timings = railRouteActive && !ref.watch(allDaysModeProvider)
+        ? {
+            for (final t in ref.watch(tripSimulationProvider)?.stops ??
+                const <StopTiming>[])
+              t.locationId: t,
+          }
+        : const <String, StopTiming>{};
+    final inset = timings.isEmpty ? 0.0 : kStopTimeColumn;
+    // Behind the places already done the line is grey (board App-11).
+    bool doneBefore(int idx) => idx > 0 && visibleRows[idx - 1].isDone;
     StopLine lineAt(int idx) => StopLine(
           color: dayColor,
           routed: railRouteActive,
           first: idx == 0,
           // The loop-home travel row carries the line on below the last stop.
           last: idx == lastRow && !(railsOn && hasReturnLeg),
+          inset: inset,
+          pastAbove: doneBefore(idx),
+          pastBelow: visibleRows[idx].isDone,
         );
-    final railLine = StopLine(color: dayColor, routed: true);
+    StopLine railLineAt(int idx) => StopLine(
+        color: dayColor,
+        routed: true,
+        inset: inset,
+        pastAbove: doneBefore(idx));
+    final railLine = railLineAt(0);
     final shownOrder = [
       for (final l in rows) l.id,
       for (final l in locations)
@@ -1646,7 +1668,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                 legData: railLegDetails[legIndex],
                 from: from,
                 to: location,
-                line: railLine,
+                line: railLineAt(idx),
               ));
             }
           }
@@ -1667,6 +1689,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           hold: holds[location.id],
           isNextStop: location.id == nextStopId,
           goMode: incomingMode,
+          timing: timings[location.id],
         );
       }
       widgets.add(StopReorderTarget<LocationModel>(
@@ -1705,19 +1728,16 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
         widgets.add(Padding(
           // Generous bottom clearance — this terminal row sat too close
           // to the Re-optimize button below the list.
-          padding: const EdgeInsets.fromLTRB(42, 2, 0, 20),
+          padding: EdgeInsets.fromLTRB(inset + kStopLineColumn + 8, 2, 0, 20),
           child: Row(children: [
             Icon(Icons.hotel_outlined,
-                size: 15,
-                color: Theme.of(context).colorScheme.onSurfaceVariant),
+                size: 15, color: LinesPalette.of(context).quiet),
             const SizedBox(width: 6),
             Flexible(
               child: Text(
                 'Back at ${home.name}',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
-                    ),
+                style: LinesType.body(LinesPalette.of(context).quiet,
+                    size: 13, weight: FontWeight.w600),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),

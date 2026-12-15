@@ -7,6 +7,10 @@ import '../core/lines.dart';
 /// stops"). Rows that share the column line up into one line.
 const double kStopLineColumn = 34;
 
+/// Width of the time column left of the line ("12:10 / to 14:40", board
+/// App-09) when the day's times are known.
+const double kStopTimeColumn = 58;
+
 /// Where a stop sits on its day's line.
 @immutable
 class StopLine {
@@ -23,11 +27,23 @@ class StopLine {
   /// No line below the circle (the day's last row).
   final bool last;
 
+  /// Room left of the line for the time column ([kStopTimeColumn]), the
+  /// same on every row of the day so the line stays one line.
+  final double inset;
+
+  /// The line above the circle leads from a place already done, below it
+  /// from this one: drawn grey (board App-11, today on the trip).
+  final bool pastAbove;
+  final bool pastBelow;
+
   const StopLine({
     required this.color,
     required this.routed,
     this.first = false,
     this.last = false,
+    this.inset = 0,
+    this.pastAbove = false,
+    this.pastBelow = false,
   });
 
   /// The pale version of [color] used before the day is a route.
@@ -35,6 +51,9 @@ class StopLine {
 
   Color get lineColor => routed ? color : pale;
 }
+
+/// The grey of the line behind the places already done.
+const Color kPastLineGrey = Color(0xFF9A9A94);
 
 /// Top of the circle inside a stop row, so the circle sits on the name.
 const double kStopCircleTop = 12;
@@ -53,12 +72,12 @@ class StopLinePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final x = size.width / 2;
     final paint = Paint()
-      ..color = line.lineColor
       ..strokeWidth = 3
       ..strokeCap = StrokeCap.butt;
-    void segment(double from, double to) {
+    void segment(double from, double to, {bool past = false}) {
       if (to <= from) return;
-      if (line.routed) {
+      paint.color = past ? kPastLineGrey : line.lineColor;
+      if (line.routed || past) {
         canvas.drawLine(Offset(x, from), Offset(x, to), paint);
         return;
       }
@@ -70,11 +89,14 @@ class StopLinePainter extends CustomPainter {
     }
 
     if (!circle) {
-      segment(0, size.height);
+      segment(0, size.height, past: line.pastAbove);
       return;
     }
-    if (!line.first) segment(0, kStopCircleTop);
-    if (!line.last) segment(kStopCircleTop + kStopCircleSize, size.height);
+    if (!line.first) segment(0, kStopCircleTop, past: line.pastAbove);
+    if (!line.last) {
+      segment(kStopCircleTop + kStopCircleSize, size.height,
+          past: line.pastBelow);
+    }
   }
 
   @override
@@ -84,7 +106,8 @@ class StopLinePainter extends CustomPainter {
 
 /// The circle on the line for one stop. Routed: a ring in the day's colour
 /// with the stop's number (a flag for the start). Before Optimize: an empty
-/// pale ring. Done: filled with a tick. Skipped: a grey ring with a dash.
+/// pale ring. Done: filled grey with a tick (board App-11). Skipped: a grey
+/// ring with a dash.
 class StopCircle extends StatelessWidget {
   final StopLine line;
 
@@ -108,9 +131,9 @@ class StopCircle extends StatelessWidget {
     final Color fill;
     Widget? child;
     if (done) {
-      ring = line.color;
-      fill = line.color;
-      child = Icon(Icons.check_rounded, size: 15, color: p.onDay(line.color));
+      ring = kPastLineGrey;
+      fill = kPastLineGrey;
+      child = const Icon(Icons.check_rounded, size: 15, color: Colors.white);
     } else if (skipped) {
       ring = p.quiet;
       fill = p.surface;
