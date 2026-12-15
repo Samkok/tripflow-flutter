@@ -1320,7 +1320,9 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
       {required bool isCopy}) async {
     // A copy creates a new place row: an add like any other, so it counts
     // against the free places.
-    if (isCopy && !await SubscriptionLimitService(ref).canAddPlace(context)) {
+    if (isCopy &&
+        !await SubscriptionLimitService(ref)
+            .canAddPlace(context, tripId: location.tripId)) {
       return;
     }
     if (!context.mounted) return;

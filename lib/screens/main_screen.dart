@@ -330,7 +330,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   /// this screen is the visible one before opening the copy wizard, or the
   /// closing screen would take the wizard with it.
   Future<void> _openWaitingTripLinkWhenVisible() async {
-    if (TripLinkService.instance.pendingCode == null) return;
+    if (!TripLinkService.instance.hasPending) return;
     for (var i = 0; i < 40; i++) {
       if (!mounted) return;
       if (ModalRoute.of(context)?.isCurrent ?? false) {

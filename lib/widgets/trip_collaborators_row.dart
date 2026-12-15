@@ -3,9 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/trip_collaborator.dart';
 import '../providers/trip_collaborator_provider.dart';
-import 'app_toast.dart';
-import 'collaborators_sheet.dart';
-import 'package:voyza/core/theme.dart';
 
 /// Collaborator display for a home-page trip card.
 ///
@@ -16,16 +13,18 @@ import 'package:voyza/core/theme.dart';
 ///
 /// [canManage] = false (shared trips the user is a guest on): a read-only
 /// overlapping avatar stack + count, no add button, no toggles.
+/// The Trips card's line about buddies: an invitation while nobody is on
+/// the trip with you, else their pictures and how many. Either way it
+/// opens Plan together ([onOpen]), where people are invited and roles
+/// changed (build step 7: one place for planning together).
 class TripCollaboratorsRow extends ConsumerWidget {
   final String tripId;
-  final String tripName;
-  final bool canManage;
+  final VoidCallback onOpen;
 
   const TripCollaboratorsRow({
     super.key,
     required this.tripId,
-    required this.tripName,
-    this.canManage = true,
+    required this.onOpen,
   });
 
   static const _avatarSize = 28.0;
@@ -52,62 +51,12 @@ class TripCollaboratorsRow extends ConsumerWidget {
   static String countLabel(int n) =>
       n == 1 ? 'Shared with 1 person' : 'Shared with $n people';
 
-  void _openSheet(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      // Light barrier so the page stays visible behind the glass sheet.
-      barrierColor: AppTheme.sheetBarrierColor(context),
-      builder: (_) => CollaboratorsSheet(tripId: tripId, tripName: tripName),
-    );
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final collaborators =
         ref.watch(tripCollaboratorsProvider(tripId)).asData?.value ?? const [];
-
-    // Read-only mode (guest on a shared trip): just the avatar stack.
-    if (!canManage) {
-      if (collaborators.isEmpty) return const SizedBox.shrink();
-      return Row(
-        children: [
-          _AvatarStack(collaborators: collaborators),
-          const SizedBox(width: 10),
-          Flexible(
-            child: Text(
-              countLabel(collaborators.length),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w500,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      );
-    }
-
-    // Manage mode (owner): header + per-collaborator toggle rows.
-    final addButton = Tooltip(
-      message: 'Invite travel buddies',
-      child: Material(
-        color: theme.colorScheme.primary.withValues(alpha: 0.1),
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: () => _openSheet(context),
-          child: Padding(
-            padding: const EdgeInsets.all(7),
-            child: Icon(Icons.group_add_outlined,
-                size: 20, color: theme.colorScheme.primary),
-          ),
-        ),
-      ),
-    );
+    final muted = theme.colorScheme.onSurfaceVariant;
 
     if (collaborators.isEmpty) {
       return Row(
@@ -115,207 +64,53 @@ class TripCollaboratorsRow extends ConsumerWidget {
           Expanded(
             child: Text(
               'Plan together — invite travel buddies',
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              style: theme.textTheme.bodySmall?.copyWith(color: muted),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
           ),
           const SizedBox(width: 8),
-          addButton,
+          Tooltip(
+            message: 'Invite travel buddies',
+            child: Material(
+              color: theme.colorScheme.primary.withValues(alpha: 0.1),
+              shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: onOpen,
+                child: Padding(
+                  padding: const EdgeInsets.all(7),
+                  child: Icon(Icons.group_add_outlined,
+                      size: 20, color: theme.colorScheme.primary),
+                ),
+              ),
+            ),
+          ),
         ],
       );
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
+    return InkWell(
+      onTap: onOpen,
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
           children: [
+            MemberAvatarStack(collaborators: collaborators),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
                 countLabel(collaborators.length),
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                  color: muted,
                   fontWeight: FontWeight.w500,
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            const SizedBox(width: 8),
-            addButton,
-          ],
-        ),
-        const SizedBox(height: 8),
-        ...collaborators.map((c) => _CollaboratorManageTile(
-              tripId: tripId,
-              collaborator: c,
-            )),
-      ],
-    );
-  }
-}
-
-/// A managed collaborator row: avatar + email + View/Edit permission toggle.
-class _CollaboratorManageTile extends ConsumerStatefulWidget {
-  final String tripId;
-  final TripCollaborator collaborator;
-
-  const _CollaboratorManageTile({
-    required this.tripId,
-    required this.collaborator,
-  });
-
-  @override
-  ConsumerState<_CollaboratorManageTile> createState() =>
-      _CollaboratorManageTileState();
-}
-
-class _CollaboratorManageTileState
-    extends ConsumerState<_CollaboratorManageTile> {
-  late String _permission = widget.collaborator.permission;
-  bool _busy = false;
-
-  Future<void> _setPermission(String next) async {
-    if (_busy || next == _permission) return;
-    final previous = _permission;
-    setState(() {
-      _permission = next; // optimistic
-      _busy = true;
-    });
-    final repo = ref.read(tripCollaboratorRepositoryProvider);
-    final ok = await repo.updatePermission(
-      collaboratorId: widget.collaborator.id,
-      permission: next,
-    );
-    if (!mounted) return;
-    if (ok) {
-      // Keep the detail screen + gates in sync.
-      ref.invalidate(tripCollaboratorsProvider(widget.tripId));
-      ref.invalidate(hasWriteAccessProvider(widget.tripId));
-      ref.invalidate(userTripPermissionProvider(widget.tripId));
-      setState(() => _busy = false);
-    } else {
-      setState(() {
-        _permission = previous; // revert
-        _busy = false;
-      });
-      AppToast.error(context, 'Couldn\'t update permission. Please try again.');
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final email = widget.collaborator.email;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        children: [
-          Container(
-            width: 24,
-            height: 24,
-            decoration: BoxDecoration(
-              color: TripCollaboratorsRow.colorFor(email),
-              shape: BoxShape.circle,
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              TripCollaboratorsRow.initialFor(email),
-              style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              email,
-              style: theme.textTheme.bodySmall,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 8),
-          _PermissionToggle(
-            permission: _permission,
-            busy: _busy,
-            onChanged: _setPermission,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Compact two-segment [View | Edit] control.
-class _PermissionToggle extends StatelessWidget {
-  final String permission; // 'read' | 'write'
-  final bool busy;
-  final ValueChanged<String> onChanged;
-
-  const _PermissionToggle({
-    required this.permission,
-    required this.busy,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    Widget seg(String label, String value, IconData icon) {
-      final active = permission == value;
-      return InkWell(
-        onTap: busy ? null : () => onChanged(value),
-        borderRadius: BorderRadius.circular(20),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          decoration: BoxDecoration(
-            color: active ? theme.colorScheme.primary : Colors.transparent,
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon,
-                  size: 13,
-                  color: active
-                      ? Colors.white
-                      : theme.colorScheme.onSurfaceVariant),
-              const SizedBox(width: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: active
-                      ? Colors.white
-                      : theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    return Opacity(
-      opacity: busy ? 0.6 : 1,
-      child: Container(
-        decoration: BoxDecoration(
-          color:
-              theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        padding: const EdgeInsets.all(2),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            seg('View', 'read', Icons.visibility_outlined),
-            seg('Edit', 'write', Icons.edit_outlined),
+            Icon(Icons.chevron_right_rounded, size: 20, color: muted),
           ],
         ),
       ),
@@ -323,10 +118,11 @@ class _PermissionToggle extends StatelessWidget {
   }
 }
 
-class _AvatarStack extends StatelessWidget {
+/// Up to three buddies' pictures, overlapping, then "+N".
+class MemberAvatarStack extends StatelessWidget {
   final List<TripCollaborator> collaborators;
 
-  const _AvatarStack({required this.collaborators});
+  const MemberAvatarStack({super.key, required this.collaborators});
 
   @override
   Widget build(BuildContext context) {

@@ -368,6 +368,26 @@ class AnalyticsService {
   void buddyInvited({required String permission, required String result}) =>
       _fire('buddy_invited', {'permission': permission, 'result': result});
 
+  /// One of the Share control's three doors was opened (build step 7).
+  /// [door] = plan_together, send_copy or export.
+  void shareDoorOpened(String door) =>
+      _fire('share_door_opened', {'door': door});
+
+  /// The owner sent a Plan together invite link. [permission] = write or
+  /// read (the role whoever joins gets).
+  void inviteLinkSent(String permission) =>
+      _fire('invite_link_sent', {'permission': permission});
+
+  /// An invite link was opened in the app. [signedIn] = 0 when the person
+  /// still has to sign in first.
+  void inviteLinkOpened({required bool signedIn}) =>
+      _fire('invite_link_opened', {'signed_in': signedIn ? 1 : 0});
+
+  /// Someone joined a trip through an invite link. [result] = joined or
+  /// already (the owner, or already on the trip).
+  void inviteLinkJoined(String result) =>
+      _fire('invite_link_joined', {'result': result});
+
   /// The map started showing another trip. [source] = where the switch
   /// came from (open_on_map, switch_sheet, ...).
   void mapTripSwitched(String source) =>

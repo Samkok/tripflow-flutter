@@ -611,7 +611,7 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
     if (_busy != null || picked.isEmpty) return;
     // ONE decision — and at most one paywall — for the batch.
     final allowed = await SubscriptionLimitService(ref)
-        .canAddPlaces(context, picked.length);
+        .canAddPlaces(context, picked.length, tripId: _trip?.id);
     if (!mounted || allowed == 0) return;
     setState(() => _busy =
         picked.length == 1 ? 'Adding…' : 'Adding ${picked.length} places…');
@@ -753,7 +753,7 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
   /// at the next one is no surprise. At the limit the sheet still opens;
   /// the paywall comes on the add.
   Widget _freePlacesLine(LinesPalette lines) {
-    final left = ref.watch(freePlacesLeftProvider);
+    final left = ref.watch(freePlacesLeftForTripProvider(_trip?.id));
     if (left == null) return const SizedBox.shrink();
     const total = SubscriptionLimitService.freePlaceAllowance;
     final text = left == 0

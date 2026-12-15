@@ -41,6 +41,7 @@ import 'package:voyza/screens/create_trip_screen.dart';
 import 'package:voyza/screens/copy_trip_wizard.dart';
 import 'package:voyza/widgets/rotating_globe_background.dart';
 import 'package:voyza/widgets/trip_collaborators_row.dart';
+import 'package:voyza/screens/plan_together_screen.dart';
 import 'package:voyza/widgets/trip_skeleton.dart';
 import 'package:voyza/utils/search_text.dart';
 
@@ -2003,7 +2004,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
                     const SizedBox(height: 10),
                     TripCollaboratorsRow(
                       tripId: trip.id,
-                      tripName: trip.name,
+                      onOpen: () => openPlanTogether(context, ref, trip),
                     ),
                   ],
 

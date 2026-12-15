@@ -50,6 +50,8 @@ import '../providers/trip_collaborator_provider.dart';
 import '../providers/user_trip_provider.dart';
 import '../providers/trip_listener_provider.dart';
 import '../providers/local_active_trip_provider.dart';
+import '../providers/day_plan_provider.dart';
+import '../models/day_plan.dart';
 import '../widgets/map_settings_sheet.dart';
 import '../widgets/switch_trip_sheet.dart';
 import '../providers/onboarding_provider.dart';
@@ -82,6 +84,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// the map plugin (third_party/README.md). Re-attached to each new map.
   late final MapPoiTaps _poiTaps = MapPoiTaps(_onPoiTap);
   bool _preparingShare = false;
+
+  /// A route card asked for from the trip page's Export (build step 7):
+  /// the day it is for, when it was asked, and the check that waits for
+  /// that day's route to be on the map.
+  DateTime? _routeCardDay;
+  DateTime? _routeCardAskedAt;
+  Timer? _routeCardTimer;
   DraggableScrollableController? _sheetController;
 
   /// The plan card is ready and waits for a route's free slot.
@@ -288,6 +297,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // OPTIMIZATION: Remove lifecycle observer
     WidgetsBinding.instance.removeObserver(this);
     _pinClockTimer?.cancel();
+    _routeCardTimer?.cancel();
 
     _sheetController?.removeListener(_syncCompassToSheetExtent);
     _sheetController?.dispose();
@@ -740,6 +750,50 @@ class _MapScreenState extends ConsumerState<MapScreen>
     } finally {
       _arrivalDialogOpen = false;
     }
+  }
+
+  /// Opens the share card for the asked-for day once its route is on the
+  /// map: this day selected (not all days), a route that is not a preview,
+  /// and stops that are this day's. Gives up after 10 s with a note.
+  void _checkRouteCardRequest() {
+    final day = _routeCardDay;
+    if (!mounted || day == null) return _stopRouteCardRequest();
+    if (ref.read(routeCardRequestProvider) != day) {
+      return _stopRouteCardRequest();
+    }
+    final tripState = ref.read(tripProvider);
+    final tripId = ref.read(localActiveTripIdProvider);
+    final plan = tripId == null
+        ? null
+        : ref.read(dayPlansProvider(tripId)).valueOrNull?[dayPlanKey(day)];
+    final dayStops = plan?.stopOrder.toSet() ?? const <String>{};
+    final ready = !ref.read(allDaysModeProvider) &&
+        dayKey(ref.read(selectedDateProvider)) == day &&
+        tripState.optimizedRoute.isNotEmpty &&
+        !tripState.isRoutePreview &&
+        tripState.optimizedLocationsForSelectedDate
+            .any((l) => dayStops.contains(l.id));
+    if (ready) {
+      _stopRouteCardRequest();
+      ref.read(routeCardRequestProvider.notifier).state = null;
+      _shareRouteMapImage();
+      return;
+    }
+    final askedAt = _routeCardAskedAt;
+    if (askedAt != null &&
+        DateTime.now().difference(askedAt) > const Duration(seconds: 10)) {
+      _stopRouteCardRequest();
+      ref.read(routeCardRequestProvider.notifier).state = null;
+      AppToast.info(context,
+          "The day's route didn't load in time. Share it from the day's route on the map.");
+    }
+  }
+
+  void _stopRouteCardRequest() {
+    _routeCardTimer?.cancel();
+    _routeCardTimer = null;
+    _routeCardDay = null;
+    _routeCardAskedAt = null;
   }
 
   /// Captures a live snapshot of the actual map (route polyline + numbered
@@ -1562,6 +1616,21 @@ class _MapScreenState extends ConsumerState<MapScreen>
       if (next <= (previous ?? 0)) return;
       _shareRouteMapImage();
     });
+
+    // A route card from the trip page's Export. Watched, not listened: the
+    // request is made while this screen sits offstage in the tab stack,
+    // where listeners don't fire. The check runs after the frame and keeps
+    // checking until the day's route is drawn.
+    final routeCardDay = ref.watch(routeCardRequestProvider);
+    if (routeCardDay != null && routeCardDay != _routeCardDay) {
+      _routeCardDay = routeCardDay;
+      _routeCardAskedAt = DateTime.now();
+      _routeCardTimer?.cancel();
+      _routeCardTimer = Timer.periodic(
+          const Duration(milliseconds: 400), (_) => _checkRouteCardRequest());
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _checkRouteCardRequest());
+    }
 
     // Auto-frame the map when the user changes the selected date: zoom to
     // fit the day's stops, or fall back to the device location when the

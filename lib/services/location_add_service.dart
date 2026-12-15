@@ -331,7 +331,8 @@ class LocationAddService {
 
     if (!context.mounted) return null;
     if (!skipLimitCheck) {
-      final canAdd = await SubscriptionLimitService(_ref).canAddPlace(context);
+      final canAdd = await SubscriptionLimitService(_ref)
+          .canAddPlace(context, tripId: trip?.id);
       if (!canAdd) return null;
     }
 

@@ -17,8 +17,12 @@ Added 2026-12-15 on branch `redesign/ux-flow`. Event names are sent to Google An
 | `reminders_answered` | Morning reminders are turned on or off for a trip, or the offer is declined | `answer` (on, not_now, blocked: the phone's notifications are off, off), `source` (offer, menu) |
 | `notification_opened` | A notification is tapped and opens a trip | `type` (trip_reminder, trip_nudge, collaborator_added, location_added, trip_rollover) |
 | `buddy_invited` | A buddy is added or invited | `permission` (write, read), `result` (added, invited) |
+| `share_door_opened` | One of Share's three doors is opened on the trip page (build step 7) | `door` (plan_together, send_copy, export) |
+| `invite_link_sent` | The owner sends a Plan together invite link (build step 7) | `permission` (write, read: what whoever joins can do) |
+| `invite_link_opened` | An invite link opens the join sheet in the app | `signed_in` (0 when the person still has to sign in) |
+| `invite_link_joined` | Someone joins a trip through an invite link | `result` (joined, already: the owner, or already on the trip) |
 | `map_trip_switched` | The map starts showing another trip | `source` (open_on_map, switch_sheet, trip_page, no_trip, other) |
-| `trip_exported` | The trip is exported | `format` (pdf, csv); route cards keep their own events |
+| `trip_exported` | The trip is exported | `format` (pdf, csv); route cards keep their own events (Export's route card opens the map's card picker) |
 | `trip_day_opened` | The app is opened on one of a trip's days, once per trip per day | `day_number` |
 | `traveller_activated` | See below, once per install | |
 | `on_trip_traveller` | See below, once per trip | |

@@ -3338,6 +3338,11 @@ final planCardReadyTrigger = StateProvider<int>((ref) => 0);
 /// widget can request a share without holding the map controller.
 final shareRouteMapTrigger = StateProvider<int>((ref) => 0);
 
+/// A route card asked for from the trip page's Export (build step 7): the
+/// day whose card to make. The map opens on that day, waits for its route
+/// to be drawn, opens the share card and clears this.
+final routeCardRequestProvider = StateProvider<DateTime?>((ref) => null);
+
 /// A provider that exposes details of the currently selected route leg.
 /// The UI can watch this to show/hide the "Open in Maps" button.
 final selectedLegDetailsProvider = Provider<Map<String, dynamic>?>((ref) {

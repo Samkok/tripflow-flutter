@@ -10,6 +10,8 @@ import 'package:voyza/screens/trip_details_screen.dart';
 import 'package:voyza/repositories/trip_repository.dart';
 import 'package:voyza/screens/copy_trip_wizard.dart';
 import 'package:voyza/widgets/sign_up_required_sheet.dart';
+import 'package:voyza/widgets/join_trip_sheet.dart';
+import 'package:voyza/widgets/app_toast.dart';
 import 'screens/main_screen.dart';
 
 import 'core/theme.dart';
@@ -382,6 +384,58 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
     return true;
   }
 
+  /// The invite whose sheet was already shown to someone signed out: it
+  /// opens again (with Join) after a sign-in, not on every retry before.
+  String? _joinPromptedForToken;
+
+  /// Invite link → the join sheet. Taken at once when signed in. Signed out,
+  /// the sheet still shows (with the one-tap sign-in that joins right
+  /// after) but the token is kept, so an email sign-up later brings the
+  /// sheet back with Join.
+  bool _openJoinTripFromLink(String token) {
+    final navigator = navigatorKey.currentState;
+    final overlayContext = navigator?.overlay?.context;
+    if (navigator == null || overlayContext == null) return false;
+    final signedIn =
+        SupabaseService.instance.client.auth.currentSession != null;
+    if (!signedIn && _joinPromptedForToken == token) return false;
+    _joinPromptedForToken = signedIn ? null : token;
+    unawaited(_runJoinSheet(overlayContext, token));
+    return signedIn;
+  }
+
+  Future<void> _runJoinSheet(BuildContext context, String token) async {
+    final result = await showJoinTripSheet(context, token);
+    if (result == null || !mounted) return;
+    final navigator = navigatorKey.currentState;
+    if (result.useEmail) {
+      final ctx = navigator?.overlay?.context;
+      if (ctx != null && ctx.mounted) unawaited(openSignUpForInvite(ctx));
+      return;
+    }
+    final tripId = result.tripId;
+    if (tripId == null) return;
+    TripLinkService.instance.clearPendingJoin(token);
+    _joinPromptedForToken = null;
+    ref.invalidate(sharedTripsProvider);
+    // Joining is this person's start: the trip they were asked into, not
+    // one built from scratch.
+    if (result.joined) ref.read(checklistProvider.notifier).skip();
+    try {
+      final trip = await TripRepository().getTripById(tripId);
+      if (trip == null || !mounted) return;
+      final ctx = navigatorKey.currentState?.overlay?.context;
+      if (result.joined && ctx != null && ctx.mounted) {
+        AppToast.success(ctx, "You're on ${trip.name.trim()}. Plan away!");
+      }
+      navigatorKey.currentState?.push(
+        MaterialPageRoute(builder: (_) => TripDetailsScreen(trip: trip)),
+      );
+    } catch (e) {
+      debugPrint('Main: failed to open the joined trip: $e');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -492,7 +546,10 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
 
       // Trip links (voyza.xtremon.com/c/<code>, voyza://copy/<code>): the
       // service holds a code until the home screen is up, then asks here.
-      TripLinkService.instance.start(onCopyTrip: _openCopyTripFromLink);
+      TripLinkService.instance.start(
+        onCopyTrip: _openCopyTripFromLink,
+        onJoinTrip: _openJoinTripFromLink,
+      );
 
       // Listen for auth state changes (password recovery deep links + forced sign-outs)
       _authSubscription =

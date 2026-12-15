@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/all_days_route_provider.dart';
+import '../providers/location_provider.dart';
 import '../providers/map_ui_state_provider.dart';
 import '../providers/trip_day_labeler_provider.dart';
 import '../providers/trip_listener_provider.dart';
@@ -155,8 +156,17 @@ Future<void> _moveOrCopySelectedToDay(
   // A copy creates new place rows: adds like any other, so they count
   // against the free places (one paywall for the whole selection).
   if (copy) {
-    final count = ref.read(selectedLocationsProvider).length;
-    if (await SubscriptionLimitService(ref).canAddPlaces(context, count) <
+    final selected = ref.read(selectedLocationsProvider);
+    final count = selected.length;
+    // The copies stay in the selection's trip.
+    final tripId = ref
+        .read(savedLocationsProvider)
+        .valueOrNull
+        ?.where((l) => selected.contains(l.id))
+        .map((l) => l.tripId)
+        .firstOrNull;
+    if (await SubscriptionLimitService(ref)
+            .canAddPlaces(context, count, tripId: tripId) <
         count) {
       return;
     }

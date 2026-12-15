@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:voyza/core/lines.dart';
 import 'package:voyza/core/haptics.dart';
-import 'package:voyza/core/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,7 +14,10 @@ import 'package:voyza/providers/trip_collaborator_provider.dart';
 import 'package:voyza/models/saved_location.dart';
 import 'package:voyza/providers/auth_provider.dart';
 import 'package:voyza/widgets/app_toast.dart';
-import 'package:voyza/widgets/collaborators_sheet.dart';
+import 'package:voyza/models/trip_collaborator.dart';
+import 'package:voyza/screens/plan_together_screen.dart';
+import 'package:voyza/widgets/share_trip_sheets.dart';
+import 'package:voyza/widgets/trip_collaborators_row.dart';
 import 'package:voyza/widgets/sign_up_required_sheet.dart';
 import 'package:voyza/providers/onboarding_checklist_provider.dart';
 import 'package:voyza/widgets/onboarding_checklist.dart';
@@ -107,7 +109,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
   /// Itinerary PDF export: busy flag for the app-bar button, and its key so
   /// the share sheet can anchor to it on iPad.
   bool _exportingItinerary = false;
-  final GlobalKey _exportButtonKey = GlobalKey();
 
   /// Share button: busy while the trip is published and the share sheet
   /// opens, and its key so the sheet can anchor to it on iPad.
@@ -170,7 +171,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       return;
     }
     final box =
-        _exportButtonKey.currentContext?.findRenderObject() as RenderBox?;
+        _shareButtonKey.currentContext?.findRenderObject() as RenderBox?;
     final origin = box == null || !box.hasSize
         ? null
         : box.localToGlobal(Offset.zero) & box.size;
@@ -438,6 +439,8 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       Navigator.of(context).popUntil((route) => route.isFirst);
     } catch (e) {
       debugPrint('_openOnMap: $e');
+      // A route card asked for on the way waits for a map that won't come.
+      ref.read(routeCardRequestProvider.notifier).state = null;
       if (mounted) {
         AppToast.error(context, 'Could not open the map. Please try again.');
       }
@@ -591,8 +594,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     // Initialize collaborator realtime listener (handles permission updates and removal)
     ref.watch(collaboratorRealtimeInitProvider);
 
-    // Check if current user is the owner
-    final isOwnerAsync = ref.watch(isTripOwnerProvider(widget.trip.id));
     final hasWriteAccessAsync =
         ref.watch(hasWriteAccessProvider(widget.trip.id));
 
@@ -681,39 +682,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   actions: [
-                    // Export the whole itinerary — a PDF to read, a CSV to
-                    // work with (every member can; both only read the plan).
-                    PopupMenuButton<String>(
-                      key: _exportButtonKey,
-                      tooltip: 'Export',
-                      enabled: !_exportingItinerary,
-                      icon: _exportingItinerary
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child:
-                                  CircularProgressIndicator(strokeWidth: 2.2),
-                            )
-                          : const Icon(Icons.ios_share_outlined),
-                      onSelected: (value) =>
-                          value == 'pdf' ? _exportItinerary() : _exportCsv(),
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
-                          value: 'pdf',
-                          child: ListTile(
-                            leading: Icon(Icons.picture_as_pdf_outlined),
-                            title: Text('Itinerary PDF'),
-                          ),
-                        ),
-                        PopupMenuItem(
-                          value: 'csv',
-                          child: ListTile(
-                            leading: Icon(Icons.table_chart_outlined),
-                            title: Text('Trip CSV'),
-                          ),
-                        ),
-                      ],
-                    ),
                     // Auto-plan: cluster → order cities → spread across
                     // days, for any trip with 2+ places (the planner works
                     // on the map trip's state, so opening it makes this the
@@ -752,38 +720,8 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                         ),
                       );
                     }),
-                    // Team members button - only visible to trip owner.
-                    // Guests see it too (they own their local trips), but
-                    // tapping it prompts sign-up: collaboration needs an
-                    // account, and hiding the button would keep guests from
-                    // ever learning the feature exists.
-                    isOwnerAsync.when(
-                      data: (isOwner) => isOwner
-                          ? IconButton(
-                              icon: const Icon(Icons.group_outlined),
-                              tooltip: 'Travel buddies',
-                              onPressed: () {
-                                if (ref.read(currentUserIdProvider) == null) {
-                                  showSignUpRequiredSheet(
-                                    context,
-                                    icon: Icons.group_add_rounded,
-                                    title: 'Sign up to invite travel buddies',
-                                    message: 'Trip collaboration needs a free '
-                                        'account — your buddies get live '
-                                        'access, and every change syncs to '
-                                        'everyone instantly. This trip stays '
-                                        'on your device and comes with you '
-                                        'when you sign up.',
-                                  );
-                                  return;
-                                }
-                                _showCollaboratorsSheet();
-                              },
-                            )
-                          : const SizedBox.shrink(),
-                      loading: () => const SizedBox.shrink(),
-                      error: (_, __) => const SizedBox.shrink(),
-                    ),
+                    _buildShareControl(),
+                    const SizedBox(width: 12),
                   ],
                 ),
           bottomNavigationBar: _selectionMode
@@ -861,30 +799,157 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     );
   }
 
-  void _showCollaboratorsSheet() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      // Light barrier so the page stays visible behind the glass sheet.
-      barrierColor: AppTheme.sheetBarrierColor(context),
-      builder: (context) => CollaboratorsSheet(
-        tripId: widget.trip.id,
-        tripName: widget.trip.name,
-      ),
+  Future<void> _openPlanTogether() => openPlanTogether(context, ref, _trip);
+
+  /// Members' pictures and the one Share control (flow plan 4.3, "Plan
+  /// together and share", point 1). The pictures open Plan together.
+  Widget _buildShareControl() {
+    final p = LinesPalette.of(context);
+    final collaborators =
+        ref.watch(tripCollaboratorsProvider(widget.trip.id)).valueOrNull ??
+            const <TripCollaborator>[];
+    final busy = _exportingItinerary || _sharingLink || _openingQr;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (collaborators.isNotEmpty) ...[
+          Semantics(
+            button: true,
+            label: 'Plan together: ${collaborators.length + 1} on this trip',
+            excludeSemantics: true,
+            child: InkWell(
+              key: const ValueKey('members-pictures'),
+              customBorder: const StadiumBorder(),
+              onTap: _openPlanTogether,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: MemberAvatarStack(collaborators: collaborators),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+        OutlinedButton.icon(
+          key: _shareButtonKey,
+          onPressed: busy ? null : _openShare,
+          style: OutlinedButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            side: BorderSide(color: p.ink, width: 2),
+          ),
+          icon: busy
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.ios_share_rounded, size: 18),
+          label: const Text('Share'),
+        ),
+      ],
     );
   }
 
-  /// The fixed row above the list: search, then the page's ways out — to
-  /// the map, and to someone else (as a QR card or as a link). Fixed, not
-  /// in the scrolling card, so they stay in reach however far down the plan
-  /// the page is (an ongoing trip opens scrolled to today).
-  Widget _buildSearchBar() {
+  /// Share: Plan together, Send a copy or Export.
+  Future<void> _openShare() async {
+    final signedIn = ref.read(currentUserIdProvider) != null;
     final isOwner =
-        ref.watch(isTripOwnerProvider(widget.trip.id)).valueOrNull ?? false;
-    // Owners can always share (publishing first if needed); anyone else
-    // only once the trip is public.
-    final canShare = isOwner || (_trip.isPublic && _trip.shareCode != null);
+        ref.read(isTripOwnerProvider(widget.trip.id)).valueOrNull ?? false;
+    final copiesOn = _trip.isPublic && _trip.shareCode != null;
+    final door = await showShareTripSheet(
+      context,
+      tripName: _trip.name,
+      sendCopyNote: signedIn && !isOwner && !copiesOn
+          ? "The trip's owner hasn't turned on copies."
+          : null,
+    );
+    if (door == null || !mounted) return;
+    switch (door) {
+      case ShareDoor.planTogether:
+        AnalyticsService.instance.shareDoorOpened('plan_together');
+        await _openPlanTogether();
+      case ShareDoor.sendCopy:
+        AnalyticsService.instance.shareDoorOpened('send_copy');
+        await _openSendCopy();
+      case ShareDoor.export:
+        AnalyticsService.instance.shareDoorOpened('export');
+        await _openExport();
+    }
+  }
+
+  /// Send a copy: the link, the code and the QR, and the switch behind
+  /// them ("Publish" lives only here).
+  Future<void> _openSendCopy() async {
+    if (ref.read(currentUserIdProvider) == null) {
+      await showSignUpRequiredSheet(
+        context,
+        icon: Icons.filter_none_rounded,
+        title: 'Sign up to send a copy',
+        message: 'A copy travels as a link, a code or a QR code: whoever '
+            'opens it gets their own copy of your plan. Links belong to an '
+            'account. This trip stays on your phone and comes with you when '
+            'you sign up.',
+      );
+      return;
+    }
+    final isOwner =
+        ref.read(isTripOwnerProvider(widget.trip.id)).valueOrNull ?? false;
+    final code =
+        _trip.isPublic ? normalizeTripShareCode(_trip.shareCode) : null;
+    final action =
+        await showSendCopySheet(context, shareCode: code, isOwner: isOwner);
+    if (action == null || !mounted) return;
+    switch (action) {
+      case SendCopyAction.publish:
+        if (await _setTripPublished(true, announce: false) && mounted) {
+          await _openSendCopy();
+        }
+      case SendCopyAction.sendLink:
+        await _shareTripLink();
+      case SendCopyAction.showQr:
+        await _showTripQr();
+      case SendCopyAction.copyCode:
+        if (code == null) return;
+        await Clipboard.setData(ClipboardData(text: 'TRIP-$code'));
+        AppHaptics.success();
+        if (mounted) {
+          AppToast.success(context, 'Code copied: TRIP-$code');
+        }
+      case SendCopyAction.stopCopies:
+        await _setTripPublished(false);
+    }
+  }
+
+  /// Export: the itinerary PDF, the spreadsheet, or a route card of a day
+  /// that has a route.
+  Future<void> _openExport() async {
+    final plans = ref.read(dayPlansProvider(widget.trip.id)).valueOrNull ??
+        const <String, DayPlan>{};
+    final choice = await showExportTripSheet(
+      context,
+      routedDays: routeCardDaysFor(_trip, plans.values),
+    );
+    if (choice == null || !mounted) return;
+    switch (choice.kind) {
+      case ExportKind.pdf:
+        await _exportItinerary();
+      case ExportKind.csv:
+        await _exportCsv();
+      case ExportKind.routeCard:
+        final day = choice.day;
+        if (day == null) return;
+        // The map draws the day's route, then opens its share card.
+        ref.read(routeCardRequestProvider.notifier).state = dayKey(day);
+        await _openOnMap(day: day);
+    }
+  }
+
+  /// The fixed row above the list: search, then the way to the map. Fixed,
+  /// not in the scrolling card, so the map stays in reach however far down
+  /// the plan the page is (an ongoing trip opens scrolled to today). The
+  /// ways to hand the trip to someone else are all behind Share, at the
+  /// top (build step 7).
+  Widget _buildSearchBar() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
@@ -898,23 +963,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
             busy: _openingMap,
             onPressed: () => _openOnMap(),
           ),
-          if (canShare) ...[
-            const SizedBox(width: 8),
-            _buildPageAction(
-              icon: Icons.qr_code_2_rounded,
-              tooltip: 'Trip QR code',
-              busy: _openingQr,
-              onPressed: _showTripQr,
-            ),
-            const SizedBox(width: 8),
-            _buildPageAction(
-              key: _shareButtonKey,
-              icon: Icons.ios_share_rounded,
-              tooltip: 'Share this trip',
-              busy: _sharingLink,
-              onPressed: _shareTripLink,
-            ),
-          ],
         ],
       ),
     );
@@ -1744,7 +1792,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         BuddyNudgeRow(
           tripId: widget.trip.id,
           ownerId: widget.trip.userId,
-          onInvite: _showCollaboratorsSheet,
+          onInvite: _openPlanTogether,
         ),
       ],
     );
@@ -1908,111 +1956,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                   ),
                 );
               }),
-            // ── Sharing: publish for copy-by-code; the code (tap to copy)
-            // once public. Owner-only and signed-in (the RPC enforces both).
-            Consumer(builder: (context, ref, _) {
-              final signedIn = ref.watch(currentUserIdProvider) != null;
-              final isOwner =
-                  ref.watch(isTripOwnerProvider(widget.trip.id)).valueOrNull ??
-                      false;
-              if (!signedIn || !isOwner) return const SizedBox.shrink();
-              final theme = Theme.of(context);
-              final primary = theme.colorScheme.primary;
-              final trip = _trip;
-              final hasCode = trip.isPublic && trip.shareCode != null;
-              if (!hasCode) {
-                return Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Publish to get a share link and code others '
-                          'can copy this trip with.',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                              height: 1.3),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      OutlinedButton.icon(
-                        onPressed: () => _setTripPublished(true),
-                        icon: const Icon(Icons.public_rounded, size: 16),
-                        label: const Text('Publish'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: primary,
-                          side:
-                              BorderSide(color: primary.withValues(alpha: 0.5)),
-                          visualDensity: VisualDensity.compact,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                          textStyle: theme.textTheme.labelLarge
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }
-              final display = 'TRIP-${trip.shareCode}';
-              return Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(11),
-                        onTap: () {
-                          Clipboard.setData(ClipboardData(text: display));
-                          AppToast.success(
-                              context, 'Code copied — send it to anyone!');
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 9),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(11),
-                            border: Border.all(
-                                color: primary.withValues(alpha: 0.45)),
-                            color: primary.withValues(alpha: 0.08),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.public_rounded,
-                                  size: 16, color: primary),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  display,
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    fontFamily: 'monospace',
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 1.4,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              Icon(Icons.copy_rounded,
-                                  size: 16, color: primary),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    TextButton(
-                      onPressed: () => _setTripPublished(false),
-                      style: TextButton.styleFrom(
-                        foregroundColor: theme.colorScheme.onSurfaceVariant,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      child: const Text('Go private'),
-                    ),
-                  ],
-                ),
-              );
-            }),
             if (widget.trip.description != null &&
                 widget.trip.description!.isNotEmpty) ...[
               const SizedBox(height: 12),

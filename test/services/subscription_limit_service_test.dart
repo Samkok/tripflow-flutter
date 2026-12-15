@@ -7,6 +7,7 @@ import 'package:voyza/providers/local_active_trip_provider.dart';
 import 'package:voyza/providers/location_provider.dart';
 import 'package:voyza/providers/subscription_provider.dart';
 import 'package:voyza/providers/trip_collaborator_provider.dart';
+import 'package:voyza/providers/trip_invite_provider.dart';
 import 'package:voyza/providers/trip_listener_provider.dart';
 import 'package:voyza/providers/trip_provider.dart';
 import 'package:voyza/providers/user_trip_provider.dart';
@@ -56,6 +57,7 @@ Future<_H> _pump(
   int used = 5,
   bool buys = false,
   bool canWrite = true,
+  Set<String> proOwned = const {},
 }) async {
   await useMockPrefs();
   final paywalls = <int>[];
@@ -77,14 +79,16 @@ Future<_H> _pump(
           ),
           TextButton(
             onPressed: () async {
-              final ok = await SubscriptionLimitService(ref).canAddPlace(ctx);
+              final ok = await SubscriptionLimitService(ref)
+                  .canAddPlace(ctx, tripId: 't1');
               _answers.add(ok ? 1 : 0);
             },
             child: const Text('one'),
           ),
           TextButton(
-            onPressed: () async => _answers
-                .add(await SubscriptionLimitService(ref).canAddPlaces(ctx, 3)),
+            onPressed: () async => _answers.add(
+                await SubscriptionLimitService(ref)
+                    .canAddPlaces(ctx, 3, tripId: 't1')),
             child: const Text('three'),
           ),
         ],
@@ -92,6 +96,7 @@ Future<_H> _pump(
     ),
     overrides: [
       isProProvider.overrideWithValue(pro),
+      proOwnerTripIdsProvider.overrideWith((ref) async => proOwned),
       hasWriteAccessProvider.overrideWith((ref, id) async => canWrite),
       placesGatewayProvider.overrideWithValue(FakePlacesGateway()),
       savedLocationsProvider.overrideWith((ref) => Stream.value(_places(used))),
@@ -175,6 +180,39 @@ void main() {
     expect(h.paywalls, isEmpty);
     expect(find.byType(AddPlaceSheet), findsOneWidget);
     expect(find.text('1 of 5 free places left'), findsOneWidget);
+  });
+
+  testWidgets("in a trip whose owner has Pro, a free buddy adds past the limit",
+      (tester) async {
+    final h = await _pump(tester, pro: false, used: 5, proOwned: {'t1'});
+    await tester.tap(find.text('one'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('three'));
+    await tester.pumpAndSettle();
+    expect(_answers, [1, 3]);
+    expect(h.paywalls, isEmpty);
+    expect(h.container.read(freePlacesLeftForTripProvider('t1')), isNull,
+        reason: 'no counter in that trip');
+    expect(h.container.read(freePlacesLeftProvider), 5,
+        reason: "places in the Pro owner's trip use none of the free ones");
+
+    await tester.tap(find.text('open'));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byType(AddPlaceSheet), findsOneWidget);
+    expect(find.byKey(const ValueKey('add-place-counter')), findsNothing);
+  });
+
+  test("places in a Pro owner's trip leave the free places alone", () {
+    final rows = _places(4);
+    expect(SubscriptionLimitService.freePlacesLeft(rows, 'u1'), 1);
+    expect(
+        SubscriptionLimitService.freePlacesLeft(rows, 'u1',
+            unlimitedTripIds: {'t1'}),
+        5);
+    expect(
+        SubscriptionLimitService.freePlacesLeft(rows, 'u1',
+            unlimitedTripIds: {'other'}),
+        1);
   });
 
   test('free places left: guests own every row, never below zero', () {
