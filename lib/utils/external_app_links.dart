@@ -37,18 +37,30 @@ Future<void> openPlaceInGoogleMaps({
   // Universal Maps URL — works on web, iOS Maps app handoff, and Android.
   // `query_place_id` is honored only when paired with a non-empty `query`,
   // which is why we always set both.
-  final params = <String, String>{
-    'api': '1',
-    'query': label.isNotEmpty ? label : '$lat,$lng',
-    if (placeId != null && placeId.isNotEmpty) 'query_place_id': placeId,
-  };
-  final url = Uri.https('www.google.com', '/maps/search/', params);
+  final url = googleMapsPlaceUri(
+      name: label, placeId: placeId, coordinates: coordinates);
 
   await _launchOrFallback(
     url,
     fallbackCoords: LatLng(lat, lng),
   );
 }
+
+/// The Google Maps link for a place: by [placeId] when known (the exact
+/// place), with [name] in the search box; by [coordinates] otherwise.
+/// Opened by [openPlaceInGoogleMaps], sent by a place's Share.
+Uri googleMapsPlaceUri({
+  required String name,
+  String? placeId,
+  required LatLng coordinates,
+}) =>
+    Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': name.isNotEmpty
+          ? name
+          : '${coordinates.latitude},${coordinates.longitude}',
+      if (placeId != null && placeId.isNotEmpty) 'query_place_id': placeId,
+    });
 
 /// Books a Grab ride from [origin] to [destination]. Includes the
 /// human-readable names as `pickUpKeyWords` / `dropOffKeyWords` so the

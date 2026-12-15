@@ -36,16 +36,49 @@ Future<void> showStopHoldSheet(
     builder: (_) => _StopHoldSheet(placeName: placeName, current: current),
   );
   if (choice == null || !context.mounted) return;
+  await setStopHold(
+    context,
+    ref,
+    tripId: tripId,
+    day: day,
+    locationId: locationId,
+    placeName: placeName,
+    current: current,
+    routed: routed,
+    screen: screen,
+    kind: switch (choice) {
+      _HoldChoice.first => HoldKind.first,
+      _HoldChoice.last => HoldKind.last,
+      _HoldChoice.time => HoldKind.time,
+      _HoldChoice.none => null,
+    },
+  );
+}
 
+/// Holds a stop as [kind] (null: free to move again) and says so; a set
+/// time asks for the time first. Used by the hold sheet above and by the
+/// place sheet's FREE / FIRST / LAST / AT A TIME strip (board App-05).
+Future<void> setStopHold(
+  BuildContext context,
+  WidgetRef ref, {
+  required String tripId,
+  required DateTime day,
+  required String locationId,
+  required String placeName,
+  required StopHold? current,
+  required bool routed,
+  required String screen,
+  required HoldKind? kind,
+}) async {
   StopHold? hold;
-  switch (choice) {
-    case _HoldChoice.first:
+  switch (kind) {
+    case HoldKind.first:
       hold = const StopHold.first();
-    case _HoldChoice.last:
+    case HoldKind.last:
       hold = const StopHold.last();
-    case _HoldChoice.none:
+    case null:
       hold = null;
-    case _HoldChoice.time:
+    case HoldKind.time:
       final start = current?.kind == HoldKind.time
           ? TimeOfDay(
               hour: current!.minute! ~/ 60, minute: current.minute! % 60)

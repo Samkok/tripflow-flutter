@@ -5,7 +5,6 @@ import 'package:voyza/providers/detail_sheet_ui_provider.dart';
 import 'package:voyza/widgets/stay_duration_dialog.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:voyza/models/location_model.dart';
 import 'package:voyza/models/saved_location.dart'
     show OpeningPeriod, SavedLocation;
@@ -26,6 +25,7 @@ import 'package:voyza/providers/auth_provider.dart';
 import 'package:voyza/providers/place_floor_provider.dart';
 import 'package:voyza/providers/trip_collaborator_provider.dart';
 import 'package:voyza/utils/date_picker_utils.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:voyza/utils/external_app_links.dart';
 import 'package:voyza/utils/trip_date_validator.dart';
 import 'package:voyza/utils/trip_dates.dart';
@@ -34,12 +34,15 @@ import 'package:voyza/widgets/trip_day_picker.dart';
 import 'package:voyza/services/analytics_service.dart';
 import 'package:voyza/providers/optimized_map_overlay_provider.dart'
     show routeLegSheetRequestFor, routeLegSheetRequestProvider;
-import 'package:voyza/models/day_plan.dart' show orderByPlan;
+import 'package:voyza/models/day_plan.dart' show dayPlanKey, orderByPlan;
 import 'package:voyza/providers/day_plan_provider.dart';
+import 'package:voyza/core/lines.dart';
+import 'package:voyza/models/stop_hold.dart';
+import 'package:voyza/utils/trip_times.dart';
+import 'package:voyza/widgets/stop_hold_sheet.dart';
 import 'package:voyza/utils/next_stop.dart';
 import 'package:voyza/widgets/directions_sheet.dart';
 import 'package:voyza/widgets/stamp_sheet.dart';
-import 'package:voyza/widgets/trip_collaborators_row.dart';
 
 import 'accommodation_prompts.dart';
 import 'add_to_trip_sheet.dart';
@@ -119,124 +122,114 @@ class LocationDetailSheet extends ConsumerWidget {
     final photosOpen = ref.watch(detailSheetPhotosOpenProvider);
     final hoursOpen = ref.watch(detailSheetHoursOpenProvider);
 
+    final p = LinesPalette.of(context);
     return Container(
-      margin: const EdgeInsets.all(16),
-      padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+      padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
       decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.3),
-            blurRadius: 20,
-            offset: const Offset(0, -5),
-          ),
-        ],
-        border: Border.all(
-          color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.3),
-          width: 1,
-        ),
+        color: p.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
       ),
       // The sheet has no fixed height — it sizes to its content. Wrapping in
       // a scroll view keeps every section reachable (and constraint-safe) on
       // small screens now that the photo strip adds height; when the content
       // fits, MainAxisSize.min keeps the sheet hugging it exactly as before.
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // DRAG ZONE — deliberately OUTSIDE the scroll view below. A
-          // vertical drag here isn't consumed by a scrollable, so it reaches
-          // showModalBottomSheet's own drag handling and dismisses the sheet
-          // with the native follow-and-spring. Spans the top of the modal
-          // down through the location name.
-          _buildHeader(context, ref, updatedLocation,
-              hasWriteAccess: hasWriteAccess, canEdit: canEdit),
-          Flexible(
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildHeaderBody(context, ref, updatedLocation),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // DRAG ZONE — deliberately OUTSIDE the scroll view below. A
+            // vertical drag here isn't consumed by a scrollable, so it reaches
+            // showModalBottomSheet's own drag handling and dismisses the sheet
+            // with the native follow-and-spring. Spans the top of the modal
+            // down through the location name.
+            _buildHeader(context, ref, updatedLocation,
+                hasWriteAccess: hasWriteAccess, canEdit: canEdit),
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildHeaderBody(context, ref, updatedLocation),
+                    _buildInfoRows(context, ref, updatedLocation,
+                        canEdit: canEdit, gateDay: gateDay),
 
-                  // The rest, folded: what a place IS (tag, stay, hotel,
-                  // range, floor) under one row, photos and hours under
-                  // theirs. Opened sections stay open for the session.
-                  const SizedBox(height: 8),
-                  _SectionExpander(
-                    icon: Icons.tune_rounded,
-                    title: 'Details',
-                    subtitle: _detailsSummary(updatedLocation),
-                    open: detailsOpen,
-                    onToggle: () => ref
-                        .read(detailSheetDetailsOpenProvider.notifier)
-                        .state = !detailsOpen,
-                    children: [
-                      _buildTagSection(context, ref, updatedLocation,
-                          hasWriteAccess: hasWriteAccess),
-                      const Divider(height: 28),
-                      _buildStayDurationRow(context, ref, updatedLocation,
-                          canEdit: canEdit),
-                      const Divider(height: 28),
-                      _buildAccommodationSection(context, ref, updatedLocation,
-                          hasWriteAccess: hasWriteAccess),
-                      const Divider(height: 28),
-                      _buildMultiDaySection(context, ref, updatedLocation,
-                          hasWriteAccess: hasWriteAccess,
-                          isPastDate: isPastDate),
-                      _buildFloorLine(context, ref, updatedLocation),
-                    ],
-                  ),
-                  if (updatedLocation.photoReferences.isNotEmpty)
+                    // The rest, folded: what a place IS (tag, stay, hotel,
+                    // range, floor) under one row, photos and hours under
+                    // theirs. Opened sections stay open for the session.
+                    const SizedBox(height: 8),
                     _SectionExpander(
-                      icon: Icons.photo_library_outlined,
-                      title: 'Photos',
-                      subtitle:
-                          '${updatedLocation.photoReferences.length} from Google',
-                      open: photosOpen,
+                      icon: Icons.tune_rounded,
+                      title: 'Details',
+                      subtitle: _detailsSummary(updatedLocation),
+                      open: detailsOpen,
                       onToggle: () => ref
-                          .read(detailSheetPhotosOpenProvider.notifier)
-                          .state = !photosOpen,
+                          .read(detailSheetDetailsOpenProvider.notifier)
+                          .state = !detailsOpen,
                       children: [
-                        _buildPhotosSection(context, ref, updatedLocation),
-                      ],
-                    ),
-                  if (_hasAnyHoursAffordance(updatedLocation))
-                    _SectionExpander(
-                      icon: Icons.schedule_rounded,
-                      title: 'Hours',
-                      open: hoursOpen,
-                      onToggle: () => ref
-                          .read(detailSheetHoursOpenProvider.notifier)
-                          .state = !hoursOpen,
-                      children: [
-                        _buildHoursSection(context, ref, updatedLocation,
+                        _buildTagSection(context, ref, updatedLocation,
+                            hasWriteAccess: hasWriteAccess),
+                        const Divider(height: 28),
+                        _buildAccommodationSection(
+                            context, ref, updatedLocation,
+                            hasWriteAccess: hasWriteAccess),
+                        const Divider(height: 28),
+                        _buildMultiDaySection(context, ref, updatedLocation,
                             hasWriteAccess: hasWriteAccess,
-                            isPastDate: isPastDate,
-                            gateDay: gateDay),
+                            isPastDate: isPastDate),
+                        _buildFloorLine(context, ref, updatedLocation),
                       ],
                     ),
+                    if (updatedLocation.photoReferences.isNotEmpty)
+                      _SectionExpander(
+                        icon: Icons.photo_library_outlined,
+                        title: 'Photos',
+                        subtitle:
+                            '${updatedLocation.photoReferences.length} from Google',
+                        open: photosOpen,
+                        onToggle: () => ref
+                            .read(detailSheetPhotosOpenProvider.notifier)
+                            .state = !photosOpen,
+                        children: [
+                          _buildPhotosSection(context, ref, updatedLocation),
+                        ],
+                      ),
+                    if (_hasAnyHoursAffordance(updatedLocation))
+                      _SectionExpander(
+                        icon: Icons.schedule_rounded,
+                        title: 'Hours',
+                        open: hoursOpen,
+                        onToggle: () => ref
+                            .read(detailSheetHoursOpenProvider.notifier)
+                            .state = !hoursOpen,
+                        children: [
+                          _buildHoursSection(context, ref, updatedLocation,
+                              hasWriteAccess: hasWriteAccess,
+                              isPastDate: isPastDate,
+                              gateDay: gateDay),
+                        ],
+                      ),
 
-                  // Travel info (if available)
-                  if (updatedLocation.travelTimeFromPrevious != null &&
-                      updatedLocation.distanceFromPrevious != null) ...[
+                    // Travel info (if available)
+                    if (updatedLocation.travelTimeFromPrevious != null &&
+                        updatedLocation.distanceFromPrevious != null) ...[
+                      const Divider(height: 32),
+                      _buildTravelInfo(context, ref, updatedLocation),
+                    ],
+
                     const Divider(height: 32),
-                    _buildTravelInfo(context, ref, updatedLocation),
+                    _buildDangerZone(context, ref, updatedLocation,
+                        hasWriteAccess: hasWriteAccess, canEdit: canEdit),
+                    _buildGoogleFooter(context, updatedLocation),
+                    const SizedBox(height: 12),
                   ],
-
-                  // Who put this place in the trip (signed-in, trip places).
-                  ..._buildAddedBySection(context, ref, updatedLocation),
-
-                  const Divider(height: 32),
-                  _buildDangerZone(context, ref, updatedLocation,
-                      hasWriteAccess: hasWriteAccess, canEdit: canEdit),
-                  const SizedBox(height: 8),
-                ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -741,187 +734,83 @@ class LocationDetailSheet extends ConsumerWidget {
   Widget _buildHeader(
       BuildContext context, WidgetRef ref, LocationModel updatedLocation,
       {required bool hasWriteAccess, required bool canEdit}) {
-    final accent = updatedLocation.isDone
-        ? Colors.green.shade500
-        : updatedLocation.isSkipped
-            ? Colors.grey.shade600
-            : Theme.of(context).colorScheme.primary;
-    final titleStyle = Theme.of(context).textTheme.titleLarge?.copyWith(
-          fontWeight: FontWeight.bold,
+    final p = LinesPalette.of(context);
+    final loc = updatedLocation;
+    final tag = placeTagFromKey(loc.tag);
+    final area = _shortArea(loc.address);
+    final dayOf = _dayOf(context, ref, loc);
+    final stop = dayOf.routed && number > 0 ? number : null;
+    final sub = [
+      if (tag != null) placeTagLabel(tag, loc.placeTypes),
+      if (area != null) area,
+      if (dayOf.index != null)
+        'Day ${dayOf.index! + 1}${stop == null ? '' : ', stop $stop'}'
+      else if (loc.tripId != null)
+        'To sort',
+    ].join(' · ');
+    Widget iconButton(
+            {required Key key,
+            required IconData icon,
+            required String tooltip,
+            VoidCallback? onPressed}) =>
+        IconButton(
+          key: key,
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+          tooltip: tooltip,
+          icon: Icon(icon, size: 22, color: onPressed == null ? p.rule : p.ink),
+          onPressed: onPressed,
         );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // The top row: what a traveller does to a place on the road.
-        // Directions first (flow plan, "Directions and legs"); Done and Skip
-        // act at once; Directions and Schedule open their small sheets.
-        // Equal widths so the four never overflow at large text scales.
-        Row(
-          children: [
-            Expanded(
-              child: _LabeledAction(
-                key: const ValueKey('place-directions'),
-                icon: Icons.directions_rounded,
-                label: 'Directions',
-                color: Theme.of(context).colorScheme.primary,
-                enabled: true,
-                onTap: () => _showDirections(context, ref, updatedLocation),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _LabeledAction(
-                icon: updatedLocation.isDone ? Icons.close : Icons.check,
-                label: updatedLocation.isDone ? 'Undo' : 'Done',
-                color: updatedLocation.isDone
-                    ? Colors.grey[700]!
-                    : Colors.green[600]!,
-                enabled: hasWriteAccess,
-                onTap: () {
-                  final notifier = ref.read(tripProvider.notifier);
-                  final today = DateTime.now();
-                  if (updatedLocation.isDone) {
-                    notifier.unmarkLocationsAsDone({updatedLocation.id});
-                  } else if (updatedLocation.isActiveOnDate(
-                      DateTime(today.year, today.month, today.day))) {
-                    // Today's stop: the same as "I'm here", a stamp lands
-                    // (flow plan, "On the trip").
-                    markHere(context, ref, updatedLocation,
-                        source: 'sheet',
-                        dayStops: locationsForDate,
-                        closeSheetFirst: true);
-                  } else {
-                    notifier.markLocationsAsDone({updatedLocation.id},
-                        source: 'sheet');
-                  }
-                },
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _LabeledAction(
-                icon: updatedLocation.isSkipped
-                    ? Icons.refresh_rounded
-                    : Icons.remove_circle_outline,
-                label: updatedLocation.isSkipped ? 'Unskip' : 'Skip',
-                color: updatedLocation.isSkipped
-                    ? Colors.grey[700]!
-                    : Colors.orange[700]!,
-                enabled: hasWriteAccess,
-                onTap: () {
-                  final notifier = ref.read(tripProvider.notifier);
-                  if (updatedLocation.isSkipped) {
-                    notifier.unskipMultipleLocations({updatedLocation.id});
-                  } else {
-                    notifier.skipMultipleLocations({updatedLocation.id});
-                  }
-                },
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _LabeledAction(
-                icon: Icons.calendar_today_outlined,
-                label: 'Schedule',
-                color: Theme.of(context).colorScheme.primary,
-                enabled: canEdit,
-                onTap: () => _reschedule(context, ref, updatedLocation),
-              ),
-            ),
-          ],
+        Center(
+          child: Container(
+            width: 40,
+            height: 4,
+            margin: const EdgeInsets.only(bottom: 4),
+            decoration: BoxDecoration(
+                color: p.rule, borderRadius: BorderRadius.circular(2)),
+          ),
         ),
-        const SizedBox(height: 12),
-
-        // Name row: "N. Location name" (index as text, same glyph rules as
-        // the trip-plan card: done → check, skipped → minus, 0 → start flag)
-        // with a plain edit icon pushed to the right edge.
+        // Board App-05: back on the left; copy, rename and ⋯ on the right.
         Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    if (updatedLocation.isDone)
-                      WidgetSpan(
-                        alignment: PlaceholderAlignment.middle,
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: Icon(Icons.check_circle_rounded,
-                              size: 20, color: accent),
-                        ),
-                      )
-                    else if (updatedLocation.isSkipped)
-                      WidgetSpan(
-                        alignment: PlaceholderAlignment.middle,
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: Icon(Icons.remove_circle_outline_rounded,
-                              size: 20, color: accent),
-                        ),
-                      )
-                    else if (number == 0)
-                      WidgetSpan(
-                        alignment: PlaceholderAlignment.middle,
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child:
-                              Icon(Icons.flag_rounded, size: 20, color: accent),
-                        ),
-                      ),
-                    // No "N." prefix: the number is a route position, and
-                    // this sheet is about the place itself.
-                    TextSpan(text: updatedLocation.name),
-                  ],
-                ),
-                style: titleStyle,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
+            iconButton(
+              key: const Key('place-sheet-close'),
+              icon: Icons.arrow_back_rounded,
+              tooltip: 'Close',
+              onPressed: () => Navigator.of(context).maybePop(),
             ),
-            const SizedBox(width: 8),
+            const Spacer(),
             // Copy the name — for pasting into a taxi app, a chat, a
             // booking site. Everyone gets it (no edit permission needed).
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            iconButton(
+              key: const Key('place-copy-name'),
+              icon: Icons.copy_rounded,
               tooltip: 'Copy name',
-              icon: Icon(Icons.copy_rounded,
-                  size: 18, color: Theme.of(context).colorScheme.primary),
               onPressed: () async {
-                await Clipboard.setData(
-                    ClipboardData(text: updatedLocation.name));
+                await Clipboard.setData(ClipboardData(text: loc.name));
                 if (context.mounted) {
                   AppToast.success(context, 'Name copied');
                 }
               },
             ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            iconButton(
+              key: const Key('place-edit-name'),
+              icon: Icons.edit_outlined,
               tooltip: 'Edit name',
-              icon: Icon(Icons.edit_outlined,
-                  size: 20,
-                  color: canEdit
-                      ? Theme.of(context).colorScheme.primary
-                      : Colors.grey),
               onPressed: canEdit
-                  ? () =>
-                      _showEditLocationNameDialog(context, ref, updatedLocation)
+                  ? () => _showEditLocationNameDialog(context, ref, loc)
                   : null,
             ),
             if (onOptions != null)
-              IconButton(
+              iconButton(
                 key: const Key('place-sheet-options'),
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                icon: Icons.more_horiz_rounded,
                 tooltip: 'More',
-                icon: Icon(Icons.more_horiz_rounded,
-                    size: 22, color: Theme.of(context).colorScheme.onSurface),
                 onPressed: () {
                   Navigator.of(context).pop();
                   onOptions!();
@@ -929,7 +818,454 @@ class LocationDetailSheet extends ConsumerWidget {
               ),
           ],
         ),
+        const SizedBox(height: 4),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: _PlaceMark(
+                color: dayOf.color,
+                number: stop,
+                icon: tag == null ? null : placeTagIcon(tag, loc.placeTypes),
+                done: loc.isDone,
+                skipped: loc.isSkipped,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    loc.name.toUpperCase(),
+                    key: const Key('place-sheet-name'),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: LinesType.title(loc.isSkipped ? p.quiet : p.ink,
+                            size: 30)
+                        .copyWith(
+                      height: 1.05,
+                      decoration:
+                          loc.isSkipped ? TextDecoration.lineThrough : null,
+                    ),
+                  ),
+                  if (sub.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(sub,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: LinesType.body(p.quiet, size: 14)),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        // Directions first (flow plan, "Directions and legs"); then what a
+        // traveller does to a stop on the road: done, skip, another day.
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                key: const ValueKey('place-directions'),
+                onPressed: () => _showDirections(context, ref, loc),
+                icon: const Icon(Icons.navigation_outlined, size: 20),
+                label: const Text('DIRECTIONS'),
+                style: FilledButton.styleFrom(
+                    backgroundColor: dayOf.color,
+                    foregroundColor: p.onDay(dayOf.color),
+                    minimumSize: const Size(0, 52),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(4))),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Builder(
+              builder: (btnContext) => SizedBox(
+                width: 52,
+                height: 52,
+                child: OutlinedButton(
+                  key: const ValueKey('place-share'),
+                  onPressed: () => _sharePlace(btnContext, loc),
+                  style: OutlinedButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(4)),
+                  ),
+                  child: Icon(Icons.ios_share_rounded,
+                      size: 22, color: p.ink, semanticLabel: 'Share place'),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: _SheetAction(
+                key: const ValueKey('place-done'),
+                icon: loc.isDone ? Icons.undo_rounded : Icons.check_rounded,
+                label: loc.isDone ? 'UNDO' : 'DONE',
+                onPressed: hasWriteAccess
+                    ? () => _toggleDone(context, ref, loc)
+                    : null,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _SheetAction(
+                key: const ValueKey('place-skip'),
+                icon: loc.isSkipped
+                    ? Icons.refresh_rounded
+                    : Icons.remove_circle_outline,
+                label: loc.isSkipped ? 'UNSKIP' : 'SKIP',
+                onPressed: hasWriteAccess
+                    ? () {
+                        final notifier = ref.read(tripProvider.notifier);
+                        if (loc.isSkipped) {
+                          notifier.unskipMultipleLocations({loc.id});
+                        } else {
+                          notifier.skipMultipleLocations({loc.id});
+                        }
+                      }
+                    : null,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _SheetAction(
+                key: const ValueKey('place-schedule'),
+                icon: Icons.calendar_today_outlined,
+                label: 'MOVE',
+                onPressed:
+                    canEdit ? () => _reschedule(context, ref, loc) : null,
+              ),
+            ),
+          ],
+        ),
       ],
+    );
+  }
+
+  /// The place's day in its trip: its index (Day 1 = 0; null when it is
+  /// not on a day), the day's colour, and whether the day is a route.
+  /// Trips without dates sit on a fixed anchor, so the count still holds.
+  ({int? index, Color color, bool routed}) _dayOf(
+      BuildContext context, WidgetRef ref, LocationModel loc) {
+    final p = LinesPalette.of(context);
+    final day = loc.scheduledDate;
+    final start = _scopedTrip(ref)?.startDate;
+    if (day == null || start == null) {
+      return (index: null, color: p.ink, routed: false);
+    }
+    final index = DateTime.utc(day.year, day.month, day.day)
+        .difference(DateTime.utc(start.year, start.month, start.day))
+        .inDays;
+    if (index < 0) return (index: null, color: p.ink, routed: false);
+    final tripKey = loc.tripId;
+    final routed = tripKey != null &&
+        (ref
+                .watch(dayPlansProvider(tripKey))
+                .valueOrNull?[dayPlanKey(day)]
+                ?.routed ??
+            false);
+    return (index: index, color: p.day(index), routed: routed);
+  }
+
+  /// Sends the place's name and its Google Maps link.
+  Future<void> _sharePlace(BuildContext context, LocationModel loc) async {
+    final box = context.findRenderObject() as RenderBox?;
+    final origin = box == null || !box.hasSize
+        ? null
+        : box.localToGlobal(Offset.zero) & box.size;
+    final link = googleMapsPlaceUri(
+      name: loc.externalHandoffName,
+      placeId: loc.placeId,
+      coordinates: loc.coordinates,
+    );
+    await SharePlus.instance.share(ShareParams(
+      text: '${loc.name}\n$link',
+      sharePositionOrigin: origin,
+    ));
+  }
+
+  /// Done / Undo. Today's stop counts as "I'm here": a stamp lands (flow
+  /// plan, "On the trip").
+  void _toggleDone(BuildContext context, WidgetRef ref, LocationModel loc) {
+    final notifier = ref.read(tripProvider.notifier);
+    final today = DateTime.now();
+    if (loc.isDone) {
+      notifier.unmarkLocationsAsDone({loc.id});
+    } else if (loc
+        .isActiveOnDate(DateTime(today.year, today.month, today.day))) {
+      markHere(context, ref, loc,
+          source: 'sheet', dayStops: locationsForDate, closeSheetFirst: true);
+    } else {
+      notifier.markLocationsAsDone({loc.id}, source: 'sheet');
+    }
+  }
+
+  /// The first part of an address that names a district rather than a
+  /// house number ("Higashiyama"); null when nothing short is there.
+  static String? _shortArea(String address) {
+    final parts = address
+        .split(',')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty && !RegExp(r'\d').hasMatch(s))
+        .toList();
+    if (parts.isEmpty) return null;
+    final pick = parts.length > 2 ? parts[parts.length - 3] : parts.first;
+    return pick.length > 28 ? null : pick;
+  }
+
+  /// Board App-05's rows: opening hours on the stop's day, the stay with
+  /// − and +, the tag, and the hold, each a label and a value on a rule.
+  Widget _buildInfoRows(BuildContext context, WidgetRef ref, LocationModel loc,
+      {required bool canEdit, required DateTime gateDay}) {
+    final p = LinesPalette.of(context);
+    final trip = _scopedTrip(ref);
+    final undated = trip?.datesTbd ?? false;
+    final day = loc.scheduledDate;
+    final now = DateTime.now();
+    final isToday = day != null &&
+        day.year == now.year &&
+        day.month == now.month &&
+        day.day == now.day;
+    final hours = _hoursLine(loc, undated ? null : (day ?? now));
+    final hoursLabel = undated
+        ? 'Open'
+        : isToday || day == null
+            ? 'Open today'
+            : 'Open ${DateFormat('EEE').format(day)}';
+
+    final tag = placeTagFromKey(loc.tag);
+    final detailsOpen = ref.watch(detailSheetDetailsOpenProvider);
+
+    // The hold (flow plan, step 4): a stop still to visit, on a day of a
+    // trip. Read from the day's saved plan, shared with buddies.
+    final tripKey = loc.tripId;
+    final canHold = tripKey != null &&
+        day != null &&
+        !loc.isDone &&
+        !loc.isSkipped &&
+        !loc.isAccommodation;
+    final plan = canHold
+        ? (ref.watch(dayPlansProvider(tripKey)).valueOrNull?[dayPlanKey(day)])
+        : null;
+    final hold = canHold ? holdsOf(plan)[loc.id] : null;
+
+    Widget row(String label, Widget value, {Key? key, VoidCallback? onTap}) {
+      return InkWell(
+        key: key,
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration:
+              BoxDecoration(border: Border(bottom: BorderSide(color: p.rule))),
+          child: Row(
+            children: [
+              Text(label, style: LinesType.body(p.quiet, size: 15)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Align(alignment: Alignment.centerRight, child: value),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Text value(String text, {Color? color}) => Text(
+          text,
+          textAlign: TextAlign.right,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: LinesType.button(color ?? p.ink, size: 15),
+        );
+
+    final addedBy = _addedBy(ref, loc);
+    final stay = loc.stayDuration;
+    void setStay(Duration d) =>
+        ref.read(tripProvider.notifier).updateLocationStayDuration(loc.id, d);
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        children: [
+          Container(height: 1, color: p.rule),
+          if (hours != null)
+            row(
+              hoursLabel,
+              value(hours,
+                  color: hours == _kMightBeClosed ? p.closingText : null),
+              key: const Key('place-row-hours'),
+              onTap: () => ref
+                  .read(detailSheetHoursOpenProvider.notifier)
+                  .state = !ref.read(detailSheetHoursOpenProvider),
+            ),
+          if (!loc.isAccommodation)
+            row(
+              'Stay',
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _StepButton(
+                    key: const Key('stay-minus'),
+                    icon: Icons.remove_rounded,
+                    onPressed: canEdit && stay.inMinutes > 15
+                        ? () => setStay(stay - const Duration(minutes: 15))
+                        : null,
+                  ),
+                  InkWell(
+                    onTap: canEdit
+                        ? () => showStayDurationDialog(context, ref, loc)
+                        : null,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 6),
+                      child: Text(
+                        _stayText(stay),
+                        key: const Key('stay-value'),
+                        style: LinesType.button(p.ink, size: 16),
+                      ),
+                    ),
+                  ),
+                  _StepButton(
+                    key: const Key('stay-plus'),
+                    icon: Icons.add_rounded,
+                    onPressed: canEdit && stay.inMinutes < 12 * 60
+                        ? () => setStay(stay + const Duration(minutes: 15))
+                        : null,
+                  ),
+                ],
+              ),
+              key: const Key('place-row-stay'),
+            ),
+          row(
+            'Tag',
+            value(tag == null
+                ? (canEdit ? 'Add a tag' : 'None')
+                : placeTagLabel(tag, loc.placeTypes)),
+            key: const Key('place-row-tag'),
+            onTap: () => ref
+                .read(detailSheetDetailsOpenProvider.notifier)
+                .state = !detailsOpen,
+          ),
+          if (addedBy != null)
+            row('Added by', value(addedBy),
+                key: const Key('place-row-added-by')),
+          if (canHold) ...[
+            const SizedBox(height: 18),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text('HOLD THIS STOP',
+                  style: LinesType.eyebrow(p.quiet, size: 12)),
+            ),
+            const SizedBox(height: 8),
+            _HoldStrip(
+              current: hold?.kind,
+              timeLabel: hold?.kind == HoldKind.time
+                  ? formatMinuteOfDay(context, hold!.minute!)
+                  : null,
+              onPick: canEdit
+                  ? (kind) => setStopHold(
+                        context,
+                        ref,
+                        tripId: tripKey,
+                        day: day,
+                        locationId: loc.id,
+                        placeName: loc.name,
+                        current: hold,
+                        routed: plan?.routed ?? false,
+                        screen: tripId != null ? 'trip_page' : 'map',
+                        kind: kind,
+                      )
+                  : null,
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Optimize keeps a held stop where you put it and fits the '
+                'rest around it.',
+                style: LinesType.body(p.quiet, size: 13),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  static const _kMightBeClosed = 'Might be closed';
+
+  /// "09:00 – 17:00" for the stop's weekday; with no [day] (a trip without
+  /// dates) the hours when every day shares them. Null when Google lists
+  /// none.
+  static String? _hoursLine(LocationModel loc, DateTime? day) {
+    final hours = loc.googleOpeningHours;
+    if (hours == null || hours.isEmpty) return null;
+    if (hours.length == 1 && hours.first.isAlwaysOpen) return 'Open 24 hours';
+    String clock(int minutes) =>
+        '${((minutes ~/ 60) % 24).toString().padLeft(2, '0')}:'
+        '${(minutes % 60).toString().padLeft(2, '0')}';
+    String on(int googleDay) => hours
+        .where((h) => h.openDay == googleDay)
+        .map((h) => h.closeMinutes == null
+            ? 'Opens ${clock(h.openMinutes)}'
+            : '${clock(h.openMinutes)} – ${clock(h.closeMinutes!)}')
+        .join(', ');
+    if (day == null) {
+      final first = on(0);
+      for (var d = 1; d < 7; d++) {
+        if (on(d) != first) return 'Varies by day';
+      }
+      return first.isEmpty ? null : first;
+    }
+    // Google's weekdays: Sunday = 0 … Saturday = 6.
+    final line = on(day.weekday % 7);
+    return line.isEmpty ? _kMightBeClosed : line;
+  }
+
+  /// "1 H 30", "45 MIN".
+  static String _stayText(Duration d) {
+    final h = d.inHours, m = d.inMinutes % 60;
+    if (h == 0) return '$m MIN';
+    if (m == 0) return '$h H';
+    return '$h H ${m.toString().padLeft(2, '0')}';
+  }
+
+  /// Where the place facts and travel times come from, and the way out to
+  /// Google Maps (board App-05).
+  Widget _buildGoogleFooter(BuildContext context, LocationModel loc) {
+    final p = LinesPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Place details and travel times from Google Maps',
+              style: LinesType.body(p.quiet, size: 12)),
+          InkWell(
+            key: const Key('place-open-google'),
+            onTap: () => _openGoogleMaps(loc),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'OPEN IN GOOGLE MAPS',
+                style: LinesType.button(p.ink, size: 14).copyWith(
+                  decoration: TextDecoration.underline,
+                  decorationThickness: 2,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1247,45 +1583,12 @@ class LocationDetailSheet extends ConsumerWidget {
     }
   }
 
-  /// How long the traveller plans to spend here; edited in the same dialog
-  /// the plan card's "Stay" button opens.
-  Widget _buildStayDurationRow(
-      BuildContext context, WidgetRef ref, LocationModel loc,
-      {required bool canEdit}) {
-    final theme = Theme.of(context);
-    final d = loc.stayDuration;
-    final h = d.inHours;
-    final m = d.inMinutes % 60;
-    final text = h > 0 ? '${h}h ${m}m' : '${m}m';
-    return Row(
-      children: [
-        Icon(Icons.timer_outlined,
-            size: 18, color: theme.colorScheme.onSurfaceVariant),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text('Stay · $text',
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(fontWeight: FontWeight.w600)),
-        ),
-        TextButton(
-          onPressed:
-              canEdit ? () => showStayDurationDialog(context, ref, loc) : null,
-          child: const Text('Edit'),
-        ),
-      ],
-    );
-  }
-
-  /// One line under "Details" while it is folded: the tag, the stay, the
-  /// hotel flag — so the fold hides nothing a glance needs.
+  /// One line under "Details" while it is folded: the tag and the hotel
+  /// and multi-day flags (the stay has its own row above).
   String? _detailsSummary(LocationModel loc) {
     final parts = <String>[];
     final tag = placeTagFromKey(loc.tag);
     if (tag != null) parts.add(placeTagLabel(tag, loc.placeTypes));
-    final d = loc.stayDuration;
-    parts.add(d.inHours > 0
-        ? 'Stay ${d.inHours}h ${d.inMinutes % 60}m'
-        : 'Stay ${d.inMinutes}m');
     if (loc.isAccommodation) parts.add('Accommodation');
     if (loc.isMultiDay) parts.add('Multi-day');
     return parts.isEmpty ? null : parts.join(' · ');
@@ -1301,41 +1604,28 @@ class LocationDetailSheet extends ConsumerWidget {
       children: [
         if (removable) ...[
           Expanded(
-            child: OutlinedButton.icon(
-              icon: Icon(Icons.link_off_rounded,
-                  size: 18, color: Colors.orange.shade700),
-              label: Text('Remove from trip',
-                  style: TextStyle(color: Colors.orange.shade700)),
+            child: TextButton.icon(
+              key: const Key('place-remove-from-trip'),
+              icon: const Icon(Icons.link_off_rounded, size: 18),
+              label: const Text('REMOVE FROM TRIP',
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
               onPressed: () =>
                   _confirmRemoveFromTrip(context, ref, updatedLocation),
-              style: OutlinedButton.styleFrom(
-                padding:
-                    const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-                side: BorderSide(
-                    color: Colors.orange.shade700.withValues(alpha: 0.4)),
-              ),
             ),
           ),
           const SizedBox(width: 8),
         ],
         Expanded(
-          child: OutlinedButton.icon(
-            icon: Icon(Icons.delete_outline,
-                size: 18,
-                color: hasWriteAccess ? Colors.red[600] : Colors.grey),
-            label: Text('Delete',
-                style: TextStyle(
-                    color: hasWriteAccess ? Colors.red[600] : Colors.grey)),
+          child: TextButton.icon(
+            key: const Key('place-delete'),
+            icon: const Icon(Icons.delete_outline, size: 18),
+            label: const Text('DELETE'),
             onPressed: hasWriteAccess
                 ? () =>
                     _showDeleteConfirmationDialog(context, ref, updatedLocation)
                 : null,
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-              side: BorderSide(
-                  color: (hasWriteAccess ? Colors.red[600]! : Colors.grey)
-                      .withValues(alpha: 0.4)),
-            ),
+            style: TextButton.styleFrom(
+                foregroundColor: LinesPalette.of(context).error),
           ),
         ),
       ],
@@ -1583,104 +1873,32 @@ class LocationDetailSheet extends ConsumerWidget {
   /// the public-profile lookup (answers only for people who share a trip
   /// with the viewer); the member list's email is the fallback. Returns the
   /// divider and the section, or nothing for guests and loose places.
-  List<Widget> _buildAddedBySection(
-      BuildContext context, WidgetRef ref, LocationModel loc) {
+  /// Who put this place in the trip (signed-in, trip places): "You", the
+  /// member's name or email, or "A former trip member" once they left.
+  String? _addedBy(WidgetRef ref, LocationModel loc) {
     final me = ref.watch(currentUserIdProvider);
     final tripId = loc.tripId;
-    if (me == null || tripId == null) return const [];
+    if (me == null || tripId == null) return null;
     final rows = (ref.watch(savedLocationsProvider).valueOrNull ??
             const <SavedLocation>[])
         .where((l) => l.id == loc.id);
-    if (rows.isEmpty) return const [];
+    if (rows.isEmpty) return null;
     final row = rows.first;
-    if (row.userId.isEmpty) return const [];
-    final theme = Theme.of(context);
-
-    String name;
-    String? email;
-    String? note;
-    if (row.handedOver) {
-      name = 'A former trip member';
-      note = 'Kept in the trip when they left';
-    } else if (row.userId == me) {
-      name = 'You';
-      email = Supabase.instance.client.auth.currentUser?.email;
-    } else {
-      final profile =
-          ref.watch(userProfileByIdProvider(row.userId)).valueOrNull;
-      final members =
-          ref.watch(tripCollaboratorsProvider(tripId)).valueOrNull ?? const [];
-      final member = members.where((c) => c.userId == row.userId);
-      email = profile?.email ?? (member.isEmpty ? null : member.first.email);
-      final full = [profile?.firstName, profile?.lastName]
-          .whereType<String>()
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .join(' ');
-      name = full.isNotEmpty ? full : (email ?? 'A trip member');
-      if (full.isNotEmpty && email != null) note = email;
-    }
-    final avatarSeed = email ?? name;
-    final when = DateFormat('MMM d, yyyy').format(loc.addedAt);
-
-    return [
-      const Divider(height: 32),
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.person_outline_rounded,
-                  size: 18, color: theme.colorScheme.primary),
-              const SizedBox(width: 8),
-              Text(
-                'Added by',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: theme.colorScheme.primary,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              CircleAvatar(
-                radius: 16,
-                backgroundColor: TripCollaboratorsRow.colorFor(avatarSeed),
-                child: Text(
-                  TripCollaboratorsRow.initialFor(avatarSeed),
-                  style: const TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.w700),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(name,
-                        style: theme.textTheme.bodyMedium
-                            ?.copyWith(fontWeight: FontWeight.w600),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis),
-                    Text(
-                      note == null ? 'Added $when' : '$note · added $when',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color:
-                            theme.colorScheme.onSurface.withValues(alpha: 0.6),
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    ];
+    if (row.userId.isEmpty) return null;
+    if (row.handedOver) return 'A former trip member';
+    if (row.userId == me) return 'You';
+    final profile = ref.watch(userProfileByIdProvider(row.userId)).valueOrNull;
+    final members =
+        ref.watch(tripCollaboratorsProvider(tripId)).valueOrNull ?? const [];
+    final member = members.where((c) => c.userId == row.userId);
+    final email =
+        profile?.email ?? (member.isEmpty ? null : member.first.email);
+    final full = [profile?.firstName, profile?.lastName]
+        .whereType<String>()
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .join(' ');
+    return full.isNotEmpty ? full : (email ?? 'A trip member');
   }
 
   String _formatRelative(DateTime past) {
@@ -2934,30 +3152,27 @@ class _SectionExpander extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         InkWell(
           onTap: onToggle,
-          borderRadius: BorderRadius.circular(10),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
+            padding: const EdgeInsets.symmetric(vertical: 12),
             child: Row(
               children: [
-                Icon(icon, size: 18, color: theme.colorScheme.primary),
+                Icon(icon, size: 18, color: p.ink),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(title,
-                          style: theme.textTheme.titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w700)),
+                      Text(title.toUpperCase(),
+                          style: LinesType.eyebrow(p.ink, size: 13)),
                       if (!open && subtitle != null)
                         Text(subtitle!,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant),
+                            style: LinesType.body(p.quiet, size: 13),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis),
                     ],
@@ -2966,8 +3181,7 @@ class _SectionExpander extends StatelessWidget {
                 AnimatedRotation(
                   turns: open ? 0.5 : 0,
                   duration: const Duration(milliseconds: 200),
-                  child: Icon(Icons.expand_more,
-                      color: theme.colorScheme.onSurfaceVariant),
+                  child: Icon(Icons.expand_more, color: p.quiet),
                 ),
               ],
             ),
@@ -2986,53 +3200,177 @@ class _SectionExpander extends StatelessWidget {
   }
 }
 
-class _LabeledAction extends StatelessWidget {
-  const _LabeledAction({
+/// One of DONE / SKIP / MOVE under Directions: outlined, in capitals.
+class _SheetAction extends StatelessWidget {
+  const _SheetAction({
     super.key,
     required this.icon,
     required this.label,
-    required this.color,
-    required this.enabled,
-    required this.onTap,
+    required this.onPressed,
   });
 
   final IconData icon;
   final String label;
-  final Color color;
-  final bool enabled;
-  final VoidCallback onTap;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final background = enabled ? color : Colors.grey[400]!;
-    return Material(
-      color: background,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: enabled ? onTap : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-          // Icon over label: four of these share one row, so side by side
-          // the labels truncated ("Sc…").
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, color: Colors.white, size: 20),
-              const SizedBox(height: 3),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 18),
+      label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(0, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+      ),
+    );
+  }
+}
+
+/// − or + beside the stay.
+class _StepButton extends StatelessWidget {
+  const _StepButton({super.key, required this.icon, required this.onPressed});
+
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    final on = onPressed != null;
+    return InkWell(
+      onTap: onPressed,
+      child: Container(
+        width: 32,
+        height: 32,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          border: Border.all(color: on ? p.ink : p.rule, width: 1.5),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Icon(icon, size: 18, color: on ? p.ink : p.rule),
+      ),
+    );
+  }
+}
+
+/// The ring beside the place's name, in its day's colour: the stop's
+/// number once the day is a route, else its tag's icon; a tick once done,
+/// a dash when skipped.
+class _PlaceMark extends StatelessWidget {
+  const _PlaceMark({
+    required this.color,
+    this.number,
+    this.icon,
+    this.done = false,
+    this.skipped = false,
+  });
+
+  final Color color;
+  final int? number;
+  final IconData? icon;
+  final bool done;
+  final bool skipped;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    final ring = skipped ? p.quiet : color;
+    final Widget mark;
+    if (done || skipped || number == null) {
+      mark = Icon(
+        done
+            ? Icons.check_rounded
+            : skipped
+                ? Icons.remove_rounded
+                : (icon ?? Icons.place_outlined),
+        size: 20,
+        color: done ? p.onDay(color) : ring,
+      );
+    } else {
+      mark = Text('$number', style: LinesType.button(p.ink, size: 18));
+    }
+    return Container(
+      key: const Key('place-sheet-mark'),
+      width: 40,
+      height: 40,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: done ? color : p.surface,
+        shape: BoxShape.circle,
+        border: Border.all(color: ring, width: 3),
+      ),
+      child: mark,
+    );
+  }
+}
+
+/// FREE · FIRST · LAST · AT A TIME (board App-05): where Optimize keeps
+/// this stop. [onPick] null = read-only.
+class _HoldStrip extends StatelessWidget {
+  const _HoldStrip({
+    required this.current,
+    required this.timeLabel,
+    required this.onPick,
+  });
+
+  final HoldKind? current;
+  final String? timeLabel;
+  final void Function(HoldKind?)? onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    Widget cell(HoldKind? kind, String label, String key, {bool last = false}) {
+      final on = current == kind;
+      return Expanded(
+        child: Semantics(
+          selected: on,
+          button: true,
+          child: InkWell(
+            key: Key(key),
+            onTap: onPick == null ? null : () => onPick!(kind),
+            child: Container(
+              height: 44,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: on ? p.ink : p.surface,
+                border: last
+                    ? null
+                    : Border(right: BorderSide(color: p.ink, width: 1.5)),
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(label,
+                      maxLines: 1,
+                      style:
+                          LinesType.button(on ? p.surface : p.ink, size: 15)),
                 ),
               ),
-            ],
+            ),
           ),
         ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        border: Border.all(color: p.ink, width: 1.5),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Row(
+        children: [
+          cell(null, 'FREE', 'hold-free'),
+          cell(HoldKind.first, 'FIRST', 'hold-first'),
+          cell(HoldKind.last, 'LAST', 'hold-last'),
+          cell(HoldKind.time, timeLabel == null ? 'AT A TIME' : 'AT $timeLabel',
+              'hold-time',
+              last: true),
+        ],
       ),
     );
   }
