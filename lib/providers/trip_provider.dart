@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+import 'package:voyza/core/haptics.dart';
 import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:geolocator/geolocator.dart';
 import '../models/location_model.dart';
@@ -2771,6 +2772,8 @@ class TripNotifier extends StateNotifier<TripState> {
             legs: legDetails,
           ).then((saved) {
             if (saved == null || screen == null || !mounted) return;
+            // The moment it worked (haptics sheet: success).
+            AppHaptics.success();
             _ref.read(optimizeResultProvider.notifier).state = OptimizeResult(
               tripId: savedTripId,
               day: selectedDate,

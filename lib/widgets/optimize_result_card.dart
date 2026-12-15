@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/lines.dart';
+import '../core/haptics.dart';
 import '../models/day_plan.dart';
 import '../models/day_route_summary.dart';
 import '../models/optimize_result.dart';
@@ -138,6 +139,7 @@ class _CardBodyState extends ConsumerState<_CardBody> {
 
   Future<void> _keepYours() async {
     if (_busy) return;
+    AppHaptics.light();
     setState(() => _busy = true);
     final result = widget.result;
     try {
@@ -210,7 +212,13 @@ class _CardBodyState extends ConsumerState<_CardBody> {
     final keepRoute = r.sameOrder
         ? button('Done', filled: true, onTap: () => _close('route'))
         : button('Keep this route',
-            filled: !yoursFirst, onTap: _busy ? null : () => _close('route'));
+            filled: !yoursFirst,
+            onTap: _busy
+                ? null
+                : () {
+                    AppHaptics.medium();
+                    _close('route');
+                  });
     final keepYours = r.sameOrder
         ? null
         : button('Keep my order',

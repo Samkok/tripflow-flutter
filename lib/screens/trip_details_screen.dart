@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:voyza/core/lines.dart';
+import 'package:voyza/core/haptics.dart';
 import 'package:voyza/core/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -3270,8 +3271,10 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       // Long enough to reach Undo (the 2 s default is gone first).
       duration: const Duration(seconds: 6),
       actionLabel: 'Undo',
-      onAction: () =>
-          undoDayOrder(repo, tripId: tripId, day: day, source: 'reorder_toast'),
+      onAction: () {
+        AppHaptics.light();
+        undoDayOrder(repo, tripId: tripId, day: day, source: 'reorder_toast');
+      },
     );
   }
 

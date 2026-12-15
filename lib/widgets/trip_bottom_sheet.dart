@@ -30,6 +30,7 @@ import 'plan_sheet.dart';
 import '../providers/day_distribution_provider.dart';
 import 'timing_warnings_sheet.dart';
 import '../core/lines.dart';
+import '../core/haptics.dart';
 import '../core/theme.dart';
 import 'leg_rail.dart';
 import 'unvisited_places_sheet.dart';
@@ -1020,6 +1021,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
             onPressed: isAtFirstDate
                 ? null
                 : () {
+                    AppHaptics.tick();
                     ref.read(selectedDateProvider.notifier).state =
                         selectedDate.subtract(const Duration(days: 1));
                   },
@@ -1055,6 +1057,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                 }
 
                 if (newDate != null) {
+                  AppHaptics.tick();
                   ref.read(selectedDateProvider.notifier).state = newDate;
                 }
               },
@@ -1076,6 +1079,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           IconButton(
             icon: const Icon(Icons.arrow_right),
             onPressed: () {
+              AppHaptics.tick();
               ref.read(selectedDateProvider.notifier).state =
                   selectedDate.add(const Duration(days: 1));
             },
@@ -2018,8 +2022,10 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
       // Long enough to reach Undo (the 2 s default is gone first).
       duration: const Duration(seconds: 6),
       actionLabel: 'Undo',
-      onAction: () =>
-          undoDayOrder(repo, tripId: tripId, day: day, source: 'reorder_toast'),
+      onAction: () {
+        AppHaptics.light();
+        undoDayOrder(repo, tripId: tripId, day: day, source: 'reorder_toast');
+      },
     );
   }
 
@@ -2162,6 +2168,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                     }
                     return;
                   }
+                  AppHaptics.tick();
                   ref.read(allDaysModeProvider.notifier).state = false;
                   ref.read(selectedDateProvider.notifier).state =
                       DateTime(day.year, day.month, day.day);

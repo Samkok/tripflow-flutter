@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:voyza/core/haptics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:voyza/providers/map_ui_state_provider.dart';
@@ -648,6 +649,7 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
                         ? null
                         : () {
                             final id = _selectedStartId!;
+                            AppHaptics.medium();
                             Navigator.of(context).pop();
                             // Fresh user-initiated optimize:
                             // clear any "Go anyway" acknowledgements

@@ -11,6 +11,7 @@ import 'package:intl/intl.dart';
 import '../widgets/add_place_sheet.dart';
 import '../widgets/map_poi_sheet.dart';
 import '../services/map_poi_taps.dart';
+import 'package:voyza/core/haptics.dart';
 import 'package:voyza/widgets/static_glow.dart';
 import 'package:voyza/widgets/clear_route_button.dart';
 import 'package:voyza/widgets/route_leg_sheet.dart';
@@ -3939,6 +3940,7 @@ class _DayPickerSheetState extends ConsumerState<_DayPickerSheet> {
             )
           : null,
       onTap: () {
+        AppHaptics.tick();
         ref.read(allDaysModeProvider.notifier).state = false;
         ref.read(showUnvisitedOnMapProvider.notifier).state = false;
         ref.read(selectedDateProvider.notifier).state = day;

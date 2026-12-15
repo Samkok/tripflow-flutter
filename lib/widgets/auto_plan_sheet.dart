@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../core/haptics.dart';
 import '../models/location_model.dart';
 import '../providers/day_distribution_provider.dart';
 import '../providers/subscription_provider.dart';
@@ -443,6 +444,7 @@ class _AutoPlanPanelState extends ConsumerState<AutoPlanPanel> {
   }
 
   Future<void> _apply(DistributionPlan plan) async {
+    AppHaptics.medium();
     setState(() => _applying = true);
     widget.onBusyChanged?.call(true);
     try {
@@ -487,6 +489,7 @@ class _AutoPlanPanelState extends ConsumerState<AutoPlanPanel> {
               toBucket: result.toBucket,
               optimizedDays: sorted.optimized);
           if (!rootCtx.mounted) return;
+          AppHaptics.success();
           final days = sorted.optimized;
           final missed = sorted.failed;
           // App-style toast with an inline Undo + the close X. It lives in
@@ -500,6 +503,7 @@ class _AutoPlanPanelState extends ConsumerState<AutoPlanPanel> {
             duration: const Duration(seconds: 8),
             actionLabel: 'Undo',
             onAction: () async {
+              AppHaptics.light();
               final reverted = await notifier.revertSortIntoDays();
               if (!rootCtx.mounted) return;
               if (reverted) {
