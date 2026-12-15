@@ -1478,7 +1478,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       if (next == null) return;
       ref.read(mapZoomToLocationRequestProvider.notifier).state = null;
       _sheetController?.animateTo(
-        TripBottomSheet.collapsedSize,
+        TripBottomSheet.collapsedSizeFor(context),
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeInOut,
       );
@@ -1497,7 +1497,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final polys = ref.read(tripProvider).legPolylines;
       if (next.legIndex < 0 || next.legIndex >= polys.length) return;
       _sheetController?.animateTo(
-        TripBottomSheet.collapsedSize,
+        TripBottomSheet.collapsedSizeFor(context),
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeInOut,
       );
@@ -1981,7 +1981,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 // clear gap. (It was 0.23 + 16 px, left over from when the
                 // sheet rested at 0.23: once that became 0.25 the lowest
                 // button, now Clear route, sat ~1 px above the sheet.)
-                bottom: screenH * TripBottomSheet.collapsedSize + 28,
+                bottom:
+                    screenH * TripBottomSheet.collapsedSizeFor(context) + 28,
                 right: 16,
                 child: AnimatedBuilder(
                   // Fade the FAB column as the plan sheet expands over its
@@ -2020,7 +2021,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                         // a place's sheet (a preview) keeps its Clear
                         // route here: it is the way back to the day.
                         final fabs = <Widget>[
-                          _MapSquareButton(
+                          LinesSquareButton(
                             key: const ValueKey('map-my-location'),
                             icon: Icons.my_location,
                             tooltip: 'My location',
@@ -2369,7 +2370,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
       // Collapse the bottom sheet to show more of the map
       _sheetController?.animateTo(
-        TripBottomSheet.collapsedSize, // the sheet's floor
+        TripBottomSheet.collapsedSizeFor(context), // the sheet's floor
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeInOut,
       );
@@ -2799,7 +2800,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // buffer so pins never kiss the sheet's rounded corner, plus the room
     // the pin's name label needs under the point.
     final bottom = size.height -
-        (size.height * TripBottomSheet.collapsedSize + buffer + 8.0) -
+        (size.height * TripBottomSheet.collapsedSizeFor(context) +
+            buffer +
+            8.0) -
         MarkerUtils.pinBelowAnchorPx;
     const left = 16.0 + buffer;
     final right = size.width - (40.0 + 16.0 + 40.0); // FAB + margin + buffer
@@ -3348,7 +3351,7 @@ class _MapDayBar extends ConsumerWidget {
           ),
         ),
         const SizedBox(width: 8),
-        _MapSquareButton(
+        LinesSquareButton(
           key: const ValueKey('map-layers'),
           icon: Icons.layers_outlined,
           tooltip: 'Map layers',
@@ -3356,46 +3359,6 @@ class _MapDayBar extends ConsumerWidget {
           size: 52,
         ),
       ],
-    );
-  }
-}
-
-/// A square map button in Lines (my location, layers).
-class _MapSquareButton extends StatelessWidget {
-  const _MapSquareButton({
-    super.key,
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-    this.size = 48,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = LinesPalette.of(context);
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: p.surface,
-        shape: RoundedRectangleBorder(
-          side: BorderSide(color: p.ink, width: 2),
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(4),
-          onTap: onTap,
-          child: SizedBox(
-            width: size,
-            height: size,
-            child: Icon(icon, color: p.ink, size: 24),
-          ),
-        ),
-      ),
     );
   }
 }

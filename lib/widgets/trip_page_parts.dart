@@ -558,3 +558,46 @@ class _DashedBoxPainter extends CustomPainter {
   @override
   bool shouldRepaint(_DashedBoxPainter old) => old.color != color;
 }
+
+/// A square icon button in Lines (the map's layers and my-location, the
+/// sheet's previous/next day): a 2 px ink border on the surface; greyed
+/// when [onTap] is null.
+class LinesSquareButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onTap;
+  final double size;
+
+  const LinesSquareButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.size = 48,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    final on = onTap != null;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: p.surface,
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: on ? p.ink : p.rule, width: 2),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(4),
+          onTap: onTap,
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Icon(icon, color: on ? p.ink : p.quiet, size: 24),
+          ),
+        ),
+      ),
+    );
+  }
+}
