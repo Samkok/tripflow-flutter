@@ -18,6 +18,7 @@ import 'package:voyza/utils/place_tags.dart';
 import 'package:voyza/utils/same_day_place_guard.dart';
 import 'package:voyza/utils/search_text.dart';
 import 'package:voyza/providers/map_ui_state_provider.dart';
+import 'package:voyza/providers/trip_simulation_provider.dart';
 import 'package:voyza/providers/place_photo_refresh_provider.dart';
 import 'package:voyza/providers/trip_listener_provider.dart';
 import 'package:voyza/providers/trip_provider.dart';
@@ -1088,6 +1089,22 @@ class LocationDetailSheet extends ConsumerWidget {
         );
 
     final addedBy = _addedBy(ref, loc);
+    // "You arrive 09:30 · leave 11:00": only when the map has timed this
+    // place's day (its selected day), so the times are never a guess.
+    String? arrive;
+    if (!loc.isAccommodation &&
+        loc.isActiveOnDate(ref.watch(selectedDateProvider))) {
+      final timing = ref
+          .watch(tripSimulationProvider)
+          ?.stops
+          .where((t) => t.locationId == loc.id)
+          .firstOrNull;
+      if (timing != null) {
+        String clock(DateTime t) =>
+            formatMinuteOfDay(context, t.hour * 60 + t.minute);
+        arrive = '${clock(timing.arrival)} · leave ${clock(timing.departure)}';
+      }
+    }
     final stay = loc.stayDuration;
     void setStay(Duration d) =>
         ref.read(tripProvider.notifier).updateLocationStayDuration(loc.id, d);
@@ -1107,6 +1124,9 @@ class LocationDetailSheet extends ConsumerWidget {
                   .read(detailSheetHoursOpenProvider.notifier)
                   .state = !ref.read(detailSheetHoursOpenProvider),
             ),
+          if (arrive != null)
+            row('You arrive', value(arrive),
+                key: const Key('place-row-arrive')),
           if (!loc.isAccommodation)
             row(
               'Stay',

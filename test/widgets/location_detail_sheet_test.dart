@@ -4,6 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:voyza/models/location_model.dart';
 import 'package:voyza/providers/local_active_trip_provider.dart';
+import 'package:voyza/services/timing_simulation.dart';
+import 'package:voyza/providers/trip_simulation_provider.dart';
+import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:voyza/providers/trip_collaborator_provider.dart';
 import 'package:voyza/providers/trip_listener_provider.dart';
 import 'package:voyza/providers/trip_provider.dart';
@@ -30,7 +33,7 @@ LocationModel _loc() => LocationModel(
     );
 
 Future<ProviderContainer> _pump(WidgetTester tester,
-    {bool canWrite = true}) async {
+    {bool canWrite = true, TimingSimulationResult? timing}) async {
   await useMockPrefs();
   final scroll = ScrollController();
   addTearDown(scroll.dispose);
@@ -53,6 +56,10 @@ Future<ProviderContainer> _pump(WidgetTester tester,
           .overrideWith((ref) => FakeLocalActiveTripNotifier('t1')),
       userTripsProvider.overrideWith((ref) async => [_trip]),
       realtimeActiveTripProvider.overrideWith((ref) => Stream.value(_trip)),
+      if (timing != null) ...[
+        selectedDateProvider.overrideWith((ref) => _day),
+        tripSimulationProvider.overrideWith((ref) => timing),
+      ],
     ],
   );
   await container.read(hasWriteAccessProvider('t1').future);
@@ -100,6 +107,26 @@ void main() {
     expect(_ink(tester, 'stay-plus').onTap, isNotNull);
     expect(_ink(tester, 'stay-minus').onTap, isNotNull);
     expect(_ink(tester, 'hold-first').onTap, isNotNull);
+  });
+
+  testWidgets('"You arrive" stays hidden until the map has timed the day',
+      (tester) async {
+    await _pump(tester);
+    expect(find.byKey(const Key('place-row-arrive')), findsNothing,
+        reason: 'no timing, no guess');
+  });
+
+  testWidgets('"You arrive" reads the day\'s timing', (tester) async {
+    await _pump(tester,
+        timing: TimingSimulationResult([
+          StopTiming(
+            locationId: 'l1',
+            arrival: DateTime(2030, 10, 6, 9, 30),
+            departure: DateTime(2030, 10, 6, 11),
+          ),
+        ]));
+    expect(find.byKey(const Key('place-row-arrive')), findsOneWidget);
+    expect(find.textContaining('leave'), findsOneWidget);
   });
 
   testWidgets('Details opens the tag, accommodation and range rows',
