@@ -6,6 +6,7 @@ import '../core/haptics.dart';
 import '../models/day_plan.dart';
 import '../models/day_route_summary.dart';
 import '../models/optimize_result.dart';
+import '../models/stop_hold.dart';
 import '../providers/day_plan_provider.dart';
 import '../providers/trip_provider.dart';
 import '../providers/trip_simulation_provider.dart';
@@ -69,7 +70,10 @@ class OptimizeResultCard extends ConsumerWidget {
         ref.watch(dayPlansProvider(tripId)).valueOrNull?[dayPlanKey(day)];
     if (plan == null ||
         !plan.routed ||
-        !_sameOrder(plan.stopOrder, result.savedOrder)) {
+        !_sameOrder(plan.stopOrder, result.savedOrder) ||
+        // A stop held or let go since (flow plan, step 4): the result was
+        // worked out for other holds.
+        holdsKeyOf(plan) != result.holdsKey) {
       return null;
     }
     // The day was drawn again since (a place ticked off, un-ticked or

@@ -29,6 +29,9 @@ import '../services/subscription_limit_service.dart';
 import 'package:voyza/core/lines.dart';
 import 'package:voyza/core/theme.dart';
 import 'package:voyza/widgets/stop_line.dart';
+import 'package:voyza/models/stop_hold.dart';
+import 'package:voyza/utils/trip_times.dart';
+import 'package:voyza/widgets/stop_hold_sheet.dart';
 
 /// The place card — one widget for the map's plan sheet and the trip page.
 ///
@@ -85,6 +88,13 @@ class OptimizedLocationCard extends ConsumerStatefulWidget {
   /// the circle (Lines mockups, flow plan step 3). Null keeps the card.
   final StopLine? line;
 
+  /// The stop is held in place for Optimize (flow plan, step 4): a small
+  /// mark under its name, and "Hold in place" in Options shows the choice.
+  final StopHold? hold;
+
+  /// Where the card is, for the hold's analytics: 'map' or 'trip_page'.
+  final String screen;
+
   const OptimizedLocationCard({
     super.key,
     required this.location,
@@ -104,6 +114,8 @@ class OptimizedLocationCard extends ConsumerStatefulWidget {
     this.onMapPressed,
     this.beforeAction,
     this.line,
+    this.hold,
+    this.screen = 'map',
   });
 
   @override
@@ -710,6 +722,13 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
           ],
         ),
         const SizedBox(height: 4),
+        if (widget.hold != null) ...[
+          HoldMark(
+            hold: widget.hold!,
+            color: line?.color ?? theme.colorScheme.primary,
+          ),
+          const SizedBox(height: 3),
+        ],
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -943,6 +962,11 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     // sheet's "Add to trip" instead.
     final tripId = widget.tripId;
     final canRemoveFromTrip = tripId != null && hasWriteAccess;
+    // Holding is about the day's route: a stop still to visit, on a day.
+    final canHold = tripId != null &&
+        widget.day != null &&
+        !location.isDone &&
+        !location.isSkipped;
 
     return PopupMenuButton<String>(
       padding: EdgeInsets.zero,
@@ -994,6 +1018,19 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
                 title: Text('Move to another day',
                     style: TextStyle(color: canEdit ? null : Colors.grey))),
           ),
+          if (canHold)
+            PopupMenuItem<String>(
+              value: 'hold',
+              enabled: canEdit,
+              child: ListTile(
+                  leading: Icon(Icons.push_pin_outlined,
+                      color: canEdit ? null : Colors.grey),
+                  title: Text(
+                      widget.hold == null
+                          ? 'Hold in place'
+                          : 'Held: ${widget.hold!.label((m) => formatMinuteOfDay(context, m))}',
+                      style: TextStyle(color: canEdit ? null : Colors.grey))),
+            ),
           // Only a place that is IN a trip can move to another one; loose
           // places use "Add to trip" from the detail sheet instead.
           if (tripId != null)
@@ -1054,6 +1091,21 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
       _showMoveCopyDialog(context, ref, isCopy: true);
     } else if (value == 'remove_from_trip') {
       _showRemoveFromTripDialog(context, ref, activeTripId);
+    } else if (value == 'hold') {
+      final tripId = widget.tripId;
+      final day = widget.day;
+      if (tripId == null || day == null) return;
+      showStopHoldSheet(
+        context,
+        ref,
+        tripId: tripId,
+        day: day,
+        locationId: location.id,
+        placeName: location.name,
+        current: widget.hold,
+        routed: widget.line?.routed ?? false,
+        screen: widget.screen,
+      );
     }
   }
 
@@ -1296,5 +1348,31 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     final minutes = duration.inMinutes % 60;
     if (hours > 0) return '${hours}h ${minutes}m';
     return '${minutes}m';
+  }
+}
+
+/// The mark of a stop held in place (flow plan, step 4): a pin in the
+/// day's colour and "FIRST STOP", "LAST STOP" or "AT 7:30 PM".
+class HoldMark extends StatelessWidget {
+  const HoldMark({super.key, required this.hold, required this.color});
+
+  final StopHold hold;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return Row(
+      key: const Key('hold-mark'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.push_pin_rounded, size: 13, color: color),
+        const SizedBox(width: 4),
+        Text(
+          hold.label((m) => formatMinuteOfDay(context, m)).toUpperCase(),
+          style: LinesType.eyebrow(p.ink, size: 12),
+        ),
+      ],
+    );
   }
 }

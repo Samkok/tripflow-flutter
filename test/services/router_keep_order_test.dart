@@ -6,6 +6,7 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:voyza/models/location_model.dart';
+import 'package:voyza/models/stop_hold.dart';
 import 'package:voyza/services/google_maps_service.dart';
 import 'package:voyza/services/multi_modal_router.dart';
 
@@ -113,5 +114,72 @@ void main() {
     );
     expect(
         adapter.requests.any((r) => r['optimizeWaypointOrder'] == true), true);
+  });
+
+  test('held stops: the first leads, the last ends, the rest go between',
+      () async {
+    final adapter = _EchoAdapter();
+    GoogleMapsService.dioForTesting.httpClientAdapter = adapter;
+    final result = await MultiModalRouter.routeItinerary(
+      origin: const LatLng(35.68, 139.70),
+      originId: 'current_location',
+      orderedStops: [
+        _stop('a', 35.69),
+        _stop('lunch', 35.695),
+        _stop('b', 35.70),
+        _stop('c', 35.71),
+        _stop('d', 35.72),
+      ],
+      profile: 'walk',
+      departureAnchor: DateTime(2027, 1, 1, 9),
+      holds: {
+        'c': const StopHold.first(),
+        'a': const StopHold.last(),
+      },
+    );
+    final order = [for (final s in result['orderedStops'] as List) s.id];
+    expect(order.first, 'c');
+    expect(order.last, 'a');
+    expect(order.toSet(), {'a', 'lunch', 'b', 'c', 'd'});
+    // One ordering call for the stops between, then the day routed as is.
+    expect(adapter.requests.where((r) => r['optimizeWaypointOrder'] == true),
+        hasLength(1));
+    expect((result['legDetails'] as List).length, 5);
+  });
+
+  test('a stop held at a set time goes where it is reached by then', () async {
+    final adapter = _EchoAdapter();
+    GoogleMapsService.dioForTesting.httpClientAdapter = adapter;
+    final stops = [
+      for (var i = 0; i < 4; i++) _stop('s$i', 35.68 + 0.002 * (i + 1)),
+      _stop('dinner', 35.681),
+    ];
+    final result = await MultiModalRouter.routeItinerary(
+      origin: const LatLng(35.68, 139.70),
+      originId: 'current_location',
+      orderedStops: stops,
+      profile: 'walk',
+      departureAnchor: DateTime(2027, 1, 1, 9),
+      holds: {'dinner': const StopHold.at(19 * 60)},
+    );
+    final order = [for (final s in result['orderedStops'] as List) s.id];
+    // Dinner is nearest the start, but at 19:00 it comes after the day.
+    expect(order.last, 'dinner');
+    expect(order, hasLength(5));
+  });
+
+  test('no holds: the usual Optimize, one call', () async {
+    final adapter = _EchoAdapter();
+    GoogleMapsService.dioForTesting.httpClientAdapter = adapter;
+    await MultiModalRouter.routeItinerary(
+      origin: const LatLng(35.68, 139.70),
+      originId: 'current_location',
+      orderedStops: [_stop('a', 35.69), _stop('b', 35.70), _stop('c', 35.71)],
+      profile: 'walk',
+      departureAnchor: DateTime(2027, 1, 1, 9),
+      holds: const {},
+    );
+    expect(adapter.requests.where((r) => r['optimizeWaypointOrder'] == true),
+        hasLength(1));
   });
 }

@@ -13,10 +13,15 @@ class DayRouteSummary {
   final int travelSeconds;
   final int distanceMeters;
 
+  /// Each leg's travel, in visit order: what [setTimeWait] walks the day
+  /// with. Empty for numbers kept before step 4.
+  final List<int> legSeconds;
+
   const DayRouteSummary({
     required this.key,
     required this.travelSeconds,
     required this.distanceMeters,
+    this.legSeconds = const [],
   });
 
   Duration get travel => Duration(seconds: travelSeconds);
@@ -25,6 +30,7 @@ class DayRouteSummary {
         'key': key,
         'travel_s': travelSeconds,
         'distance_m': distanceMeters,
+        if (legSeconds.isNotEmpty) 'legs_s': legSeconds,
       };
 
   static DayRouteSummary? fromJson(Object? json) {
@@ -33,10 +39,17 @@ class DayRouteSummary {
     final travel = json['travel_s'];
     final distance = json['distance_m'];
     if (key is! String || travel is! num || distance is! num) return null;
+    final legs = json['legs_s'];
     return DayRouteSummary(
       key: key,
       travelSeconds: travel.toInt(),
       distanceMeters: distance.toInt(),
+      legSeconds: legs is List
+          ? [
+              for (final s in legs)
+                if (s is num) s.toInt()
+            ]
+          : const [],
     );
   }
 
@@ -46,15 +59,18 @@ class DayRouteSummary {
       String key, List<Map<String, dynamic>> legs) {
     var travel = Duration.zero;
     var distance = 0.0;
+    final legSeconds = <int>[];
     for (final leg in legs) {
       final d = leg['duration'];
       if (d is Duration) travel += d;
+      legSeconds.add(d is Duration ? d.inSeconds : 0);
       distance += (leg['distance'] as num?)?.toDouble() ?? 0;
     }
     return DayRouteSummary(
       key: key,
       travelSeconds: travel.inSeconds,
       distanceMeters: distance.round(),
+      legSeconds: legSeconds,
     );
   }
 }
@@ -115,6 +131,31 @@ int dayEndMinute({
   required int startMinute,
 }) =>
     (startMinute + (travel + stays).inMinutes) % (24 * 60);
+
+/// How long a day waits for its stops held at a set time (flow plan,
+/// step 4), to add to its stays when saying when it ends. [stops] are the
+/// places still to visit, in order: the first is reached at [startMinute],
+/// each next one [legSeconds] later (a missing leg counts as none, as on
+/// the map), and each is left after its stay. One reached before its set
+/// time waits for it.
+Duration setTimeWait({
+  required int startMinute,
+  required List<int> legSeconds,
+  required List<({Duration stay, int? setMinute})> stops,
+}) {
+  var clock = startMinute * 60; // seconds after midnight
+  var waited = 0;
+  for (var i = 0; i < stops.length; i++) {
+    if (i > 0 && i - 1 < legSeconds.length) clock += legSeconds[i - 1];
+    final set = stops[i].setMinute;
+    if (set != null && clock < set * 60) {
+      waited += set * 60 - clock;
+      clock = set * 60;
+    }
+    clock += stops[i].stay.inSeconds;
+  }
+  return Duration(seconds: waited);
+}
 
 /// When a day starts, in minutes after midnight, in the order the map's
 /// arrival times use: a time picked on this phone this session (only a

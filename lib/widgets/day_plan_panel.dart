@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:voyza/providers/map_ui_state_provider.dart';
 import '../utils/trip_times.dart';
+import '../models/stop_hold.dart';
 import '../providers/day_plan_provider.dart';
 import '../providers/trip_listener_provider.dart';
 import '../providers/trip_provider.dart';
@@ -268,6 +269,16 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
         .where((l) => (l.isSkipped || l.isDone) && !l.isAccommodation)
         .toList();
     final hasCurrentLocation = tripState.currentLocation != null;
+    // The stop to start from when the day has no stay and the phone's
+    // location is no use: one held first (flow plan, step 4), else the
+    // first stop that is not held last or at a set time (a 7 PM dinner is
+    // no start), else the first stop.
+    final dayHolds = holdsOf(ref.watch(selectedDayPlanProvider));
+    final firstStop = activeStops
+            .where((l) => dayHolds[l.id]?.kind == HoldKind.first)
+            .firstOrNull ??
+        activeStops.where((l) => dayHolds[l.id] == null).firstOrNull ??
+        activeStops.firstOrNull;
 
     // Kick off a one-shot reverse geocode the moment we know the trip has
     // a tagged country and the device has a fix. Cheap to call repeatedly
@@ -323,8 +334,8 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
         ? dayAccommodations.first.id
         : (hasCurrentLocation && !currentLocationDisabled)
             ? 'current_location'
-            : (activeStops.isNotEmpty
-                ? activeStops.first.id
+            : (firstStop != null
+                ? firstStop.id
                 : (inactiveStops.isNotEmpty ? inactiveStops.first.id : null));
     if (!_initialized) {
       _initialized = true;
@@ -343,8 +354,8 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
       // now-disabled anchor.
       _selectedStartId = dayAccommodations.isNotEmpty
           ? dayAccommodations.first.id
-          : activeStops.isNotEmpty
-              ? activeStops.first.id
+          : firstStop != null
+              ? firstStop.id
               : (inactiveStops.isNotEmpty ? inactiveStops.first.id : null);
     }
 

@@ -352,6 +352,11 @@ class AnalyticsService {
   void dayOrderUndone(String source) =>
       _fire('day_order_undone', {'source': source});
 
+  /// A stop was held in place for Optimize (flow plan, step 4), or let go.
+  /// [kind] = first, last, time or none; [screen] = trip_page or map.
+  void stopHeld({required String kind, required String screen}) =>
+      _fire('stop_held', {'kind': kind, 'screen': screen});
+
   /// The card after Optimize was answered. [choice] = route (kept the new
   /// route), your_order (went back to the traveller's order) or closed.
   void optimizeChoice(

@@ -5,6 +5,7 @@ OptimizeResult _result({
   Duration travel = const Duration(minutes: 61),
   Duration? yours = const Duration(minutes: 79),
   bool sameOrder = false,
+  bool aroundHolds = false,
 }) =>
     OptimizeResult(
       tripId: 't',
@@ -18,6 +19,7 @@ OptimizeResult _result({
       yourTravel: yours,
       yourDistanceMeters: yours == null ? null : 25100,
       sameOrder: sameOrder,
+      aroundHolds: aroundHolds,
     );
 
 void main() {
@@ -58,6 +60,17 @@ void main() {
     expect(r.hasComparison, isFalse);
     expect(r.saved, Duration.zero);
     expect(r.headline, 'New route ready');
+  });
+
+  // Flow plan, step 4: an order that breaks the held stops is not set
+  // against the new route.
+  test('around held stops the card says so', () {
+    expect(_result(yours: null, aroundHolds: true).headline,
+        'Planned around your held stops');
+    expect(_result(sameOrder: true, aroundHolds: true).headline,
+        'Your order already fits your held stops');
+    expect(_result(aroundHolds: true).headline,
+        'Saves 18 min compared with your order');
   });
 
   test('distances read in metres, then kilometres', () {

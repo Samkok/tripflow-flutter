@@ -17,7 +17,53 @@ void main() {
     final back = DayRouteSummary.fromJson(s.toJson())!;
     expect(back.key, 'k');
     expect(back.travelSeconds, s.travelSeconds);
+    expect(back.legSeconds, [1500, 720]);
     expect(DayRouteSummary.fromJson({'key': 1}), isNull);
+    // Numbers kept before step 4 have no legs.
+    expect(
+        DayRouteSummary.fromJson(
+                {'key': 'k', 'travel_s': 60, 'distance_m': 10})!
+            .legSeconds,
+        isEmpty);
+  });
+
+  // Flow plan, step 4: a stop held at a set time makes the day wait.
+  test('waiting for a set time counts towards when the day ends', () {
+    const stay = Duration(minutes: 30);
+    // 9:00 start at a, 25 min to b, 12 min to c, which is booked at 14:00:
+    // c is reached at 10:37 and waits until 14:00.
+    final wait = setTimeWait(
+      startMinute: 540,
+      legSeconds: const [1500, 720],
+      stops: const [
+        (stay: stay, setMinute: null),
+        (stay: stay, setMinute: null),
+        (stay: stay, setMinute: 840),
+      ],
+    );
+    expect(wait, const Duration(hours: 3, minutes: 23));
+    // Reached after its time: no wait.
+    expect(
+        setTimeWait(
+          startMinute: 540,
+          legSeconds: const [1500],
+          stops: const [
+            (stay: stay, setMinute: null),
+            (stay: stay, setMinute: 560),
+          ],
+        ),
+        Duration.zero);
+    // No set times: no wait.
+    expect(
+        setTimeWait(
+          startMinute: 540,
+          legSeconds: const [1500],
+          stops: const [
+            (stay: stay, setMinute: null),
+            (stay: stay, setMinute: null),
+          ],
+        ),
+        Duration.zero);
   });
 
   test('the key changes with the order, the start and the stops left', () {

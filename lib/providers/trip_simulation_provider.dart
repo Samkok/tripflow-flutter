@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/stop_hold.dart';
 import '../services/timing_simulation.dart';
 import 'day_plan_provider.dart';
 import 'map_ui_state_provider.dart';
@@ -70,7 +71,11 @@ final tripSimulationProvider = Provider<TimingSimulationResult?>((ref) {
   if (selectedDay.isBefore(today)) return null;
 
   // No dates yet → no weekday → opening-hours warnings would be guesses.
-  if (ref.watch(activeTripDayLabelerProvider).tbd) return null;
+  // Stops held at a set time (flow plan, step 4) are still checked: a
+  // clock time needs no weekday.
+  final setTimes = ref.watch(daySetTimesProvider);
+  final tbd = ref.watch(activeTripDayLabelerProvider).tbd;
+  if (tbd && setTimes.isEmpty) return null;
 
   // Point-to-point previews ("route from A to B") aren't a plan for the
   // day — timing warnings there are noise, so no simulation runs at all.
@@ -90,7 +95,20 @@ final tripSimulationProvider = Provider<TimingSimulationResult?>((ref) {
     startWallTime: startWall,
     orderedStops: routable,
     legDetails: legDetails,
+    setTimes: setTimes,
+    checkHours: !tbd,
   );
+});
+
+/// The map day's stops held at a set time: minutes after midnight by
+/// location id (flow plan, step 4).
+final daySetTimesProvider = Provider<Map<String, int>>((ref) {
+  final holds = holdsOf(ref.watch(selectedDayPlanProvider));
+  if (holds.isEmpty) return const {};
+  return {
+    for (final e in holds.entries)
+      if (e.value.kind == HoldKind.time) e.key: e.value.minute!,
+  };
 });
 
 /// Stop IDs whose timing warning the user has explicitly accepted via

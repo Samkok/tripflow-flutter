@@ -17,6 +17,7 @@ Added 2026-12-15 on branch `redesign/ux-flow`. Event names are sent to Google An
 | `trip_day_opened` | The app is opened on one of a trip's days, once per trip per day | `day_number` |
 | `traveller_activated` | See below, once per install | |
 | `on_trip_traveller` | See below, once per trip | |
+| `stop_held` | A stop is held in place or let go (build step 4) | `kind` (first, last, time, none), `screen` |
 
 ## The two travellers
 

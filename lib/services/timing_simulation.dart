@@ -9,6 +9,10 @@ import '../models/saved_location.dart' show OpeningPeriod;
 /// the int? column without a separate nullable flag.
 const kNeverCloses = 1440;
 
+/// How late a stop held at a set time may be reached before it counts as
+/// missed: travel times are estimates.
+const kSetTimeSlack = Duration(minutes: 5);
+
 /// Per-stop timing produced by [simulateTrip].
 @immutable
 class StopTiming {
@@ -48,6 +52,10 @@ enum WarningKind {
 
   /// The place has no open periods at all on the planned weekday.
   closedAllDay,
+
+  /// The stop is held at a set time (flow plan, step 4) and the route gets
+  /// there later than that; [TimingWarning.overrun] carries how late.
+  missesSetTime,
 }
 
 @immutable
@@ -59,8 +67,10 @@ class TimingWarning {
   /// [kind] + [overrun] / [wait] when they need richer formatting.
   final String message;
 
-  /// How far past close the planned stay extends. Set only when
-  /// [kind] is [WarningKind.willOverrunClose].
+  /// How far past close the planned stay extends ([WarningKind
+  /// .willOverrunClose]), how long after closing the stop is reached
+  /// ([WarningKind.closedOnArrival]), or how late for its set time
+  /// ([WarningKind.missesSetTime]).
   final Duration? overrun;
 
   /// How long the user would wait if they didn't move on. Set only when
@@ -133,10 +143,18 @@ class HoursInterval {
 ///
 /// The function never mutates its inputs and never reads ambient state
 /// (current time, providers, etc) — easy to unit test deterministically.
+///
+/// Stops held at a set time ([setTimes], minutes after midnight by
+/// location id; flow plan, step 4): arriving early means waiting, and the
+/// day goes on from the set time; arriving more than [kSetTimeSlack] late
+/// is a [WarningKind.missesSetTime]. With [checkHours] false (a trip with
+/// no dates: no weekday) only the set times are checked.
 TimingSimulationResult simulateTrip({
   required DateTime startWallTime,
   required List<LocationModel> orderedStops,
   required List<Map<String, dynamic>> legDetails,
+  Map<String, int> setTimes = const {},
+  bool checkHours = true,
 }) {
   if (orderedStops.isEmpty) {
     return const TimingSimulationResult([]);
@@ -153,11 +171,28 @@ TimingSimulationResult simulateTrip({
     }
 
     final stop = orderedStops[i];
-    final arrival = cursor;
+    var arrival = cursor;
     final stay = stop.stayDuration;
+    final warnings = <TimingWarning>[];
+    final setMinute = setTimes[stop.id];
+    if (setMinute != null) {
+      final due =
+          DateTime(startWallTime.year, startWallTime.month, startWallTime.day)
+              .add(Duration(minutes: setMinute));
+      final late = arrival.difference(due);
+      if (late.isNegative) {
+        arrival = due;
+      } else if (late > kSetTimeSlack) {
+        warnings.add(TimingWarning(
+          kind: WarningKind.missesSetTime,
+          message: 'Late for its set time by ${_formatDuration(late)}',
+          overrun: late,
+        ));
+      }
+    }
     final departure = arrival.add(stay);
 
-    final warnings = _evaluateStop(stop, arrival, stay);
+    if (checkHours) warnings.addAll(_evaluateStop(stop, arrival, stay));
 
     out.add(StopTiming(
       locationId: stop.id,

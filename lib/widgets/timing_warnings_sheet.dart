@@ -130,6 +130,9 @@ class _TimingWarningsSheetState extends ConsumerState<TimingWarningsSheet> {
         }
       case WarningKind.closedAllDay:
         t = null; // No start time can open a closed day — Move only.
+      case WarningKind.missesSetTime:
+        // Start as much earlier as the stop is late for its set time.
+        if (w.overrun != null) t = current.subtract(w.overrun!);
     }
     if (t == null) return null;
     if (t.hour < 5 || t.hour >= 22) return null;
@@ -601,6 +604,12 @@ class _WarningRow extends StatelessWidget {
           icon: Icons.schedule_outlined,
           foreground: Colors.blue.shade700,
           background: Colors.blue.withValues(alpha: 0.10),
+        );
+      case WarningKind.missesSetTime:
+        return _Tone(
+          icon: Icons.push_pin_outlined,
+          foreground: theme.colorScheme.error,
+          background: theme.colorScheme.error.withValues(alpha: 0.10),
         );
       case WarningKind.closedOnArrival:
       case WarningKind.closedAllDay:

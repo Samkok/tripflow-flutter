@@ -126,6 +126,13 @@ void main() {
       expect(find.text('Undo'), findsNothing);
     });
 
+    testWidgets('a change that kept the order says "Changed by"',
+        (tester) async {
+      await pump(tester, _plan(by: 'mia', previous: null), canEdit: true);
+      expect(find.text('Changed by Mia'), findsOneWidget);
+      expect(find.text('Undo'), findsNothing);
+    });
+
     testWidgets('no line for your own change', (tester) async {
       await pump(tester, _plan(by: 'me', previous: const ['a', 'b']),
           canEdit: true);

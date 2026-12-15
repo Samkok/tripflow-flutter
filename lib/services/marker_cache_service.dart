@@ -142,13 +142,15 @@ class MarkerCacheService {
     Color? nameColor,
     String? statusLine,
     Color? statusColor,
+    String? holdLine,
   }) async {
     // Trigger background prewarming on first marker access
     prewarmCacheInBackground();
 
     final key =
         'numbered_${showNumber ? number : 'dot'}_${name}_${backgroundColor.value}_${textColor.value}_${isDarkMode}_${isSkipped}_${isDone}_${isStart}_${statusColors}_${warningLine ?? ''}'
-        '_${nameColor?.toARGB32() ?? ''}_${statusLine ?? ''}_${statusColor?.toARGB32() ?? ''}';
+        '_${nameColor?.toARGB32() ?? ''}_${statusLine ?? ''}_${statusColor?.toARGB32() ?? ''}'
+        '_${holdLine ?? ''}';
 
     if (_cache.containsKey(key)) {
       _moveToEnd(key);
@@ -170,6 +172,7 @@ class MarkerCacheService {
       nameColor: nameColor,
       statusLine: statusLine,
       statusColor: statusColor,
+      holdLine: holdLine,
     );
 
     _addToCache(key, result);

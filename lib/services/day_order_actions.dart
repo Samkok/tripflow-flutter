@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/day_plan.dart';
 import '../models/optimize_result.dart';
+import '../models/stop_hold.dart';
 import '../repositories/day_plan_repository.dart';
 import 'analytics_service.dart';
 
@@ -63,4 +64,24 @@ Future<bool> keepYourOrder(
       screen: result.screen,
       minutesSaved: result.saved.inMinutes);
   return true;
+}
+
+/// Holds [locationId] in place on the day (flow plan, step 4), or lets it
+/// go when [hold] is null. A day without a saved plan gets one, with the
+/// order it shows unchanged. [screen] = trip_page or map.
+Future<DayPlan> saveStopHold(
+  DayPlanRepository repo, {
+  required String tripId,
+  required DateTime day,
+  required String locationId,
+  required StopHold? hold,
+  required String screen,
+}) async {
+  final old = await repo.get(tripId, day);
+  final plan =
+      withHold(old ?? DayPlan(tripId: tripId, day: day), locationId, hold);
+  await repo.save(plan);
+  AnalyticsService.instance
+      .stopHeld(kind: hold?.kind.name ?? 'none', screen: screen);
+  return plan;
 }

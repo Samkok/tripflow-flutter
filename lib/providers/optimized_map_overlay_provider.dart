@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:voyza/models/location_model.dart';
+import 'package:voyza/models/stop_hold.dart';
 import 'package:voyza/models/transit_fare.dart';
 import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:voyza/providers/theme_provider.dart';
@@ -20,6 +22,7 @@ import '../utils/transit_line_style.dart'; // Needed for MarkerBitmapResult type
 import '../utils/polyline_simplify.dart';
 import '../utils/external_app_links.dart';
 import '../core/theme.dart';
+import 'day_plan_provider.dart';
 import 'trip_day_labeler_provider.dart';
 import 'pin_clock_provider.dart';
 import 'trip_simulation_provider.dart';
@@ -131,9 +134,11 @@ final cachedMarkerBitmapsProvider =
   final todayView = selectedDate.year == now.year &&
       selectedDate.month == now.month &&
       selectedDate.day == now.day;
+  // Undated: the simulation still runs for stops held at a set time, but
+  // its arrivals have no weekday to judge opening hours against.
+  final sim = undated ? null : ref.watch(tripSimulationProvider);
   final arrivalById = <String, DateTime>{
-    for (final s in ref.watch(tripSimulationProvider)?.stops ?? const [])
-      s.locationId: s.arrival,
+    for (final s in sim?.stops ?? const []) s.locationId: s.arrival,
   };
   final previewTargetId = ref.watch(tripProvider.select((s) =>
       s.isRoutePreview &&
@@ -146,6 +151,11 @@ final cachedMarkerBitmapsProvider =
         s.legDetails.isNotEmpty ? s.legDetails.first['duration'] : null));
     if (travel is Duration) arrivalById[previewTargetId] = now.add(travel);
   }
+
+  // Stops held in place (flow plan, step 4) say so under their name.
+  final holds = holdsOf(ref.watch(selectedDayPlanProvider));
+  String pinClock(int minute) => DateFormat.jm()
+      .format(DateTime(2000, 1, 1).add(Duration(minutes: minute)));
 
   final results = await Future.wait(specs.map((spec) {
     // "Might be closed": Google lists no opening period for this weekday.
@@ -192,6 +202,9 @@ final cachedMarkerBitmapsProvider =
       nameColor: status.isNone ? null : status.color,
       statusLine: status.isNone ? null : status.line,
       statusColor: status.isNone ? null : status.color,
+      holdLine: spec.loc.isDone || spec.loc.isSkipped
+          ? null
+          : holds[spec.loc.id]?.label(pinClock),
     );
   }));
   for (var i = 0; i < specs.length; i++) {

@@ -12,6 +12,7 @@ import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:geolocator/geolocator.dart';
 import '../models/location_model.dart';
 import '../models/day_plan.dart';
+import '../models/stop_hold.dart';
 import '../models/day_route_summary.dart';
 import '../models/optimize_result.dart';
 import '../repositories/day_route_summary_store.dart';
@@ -1519,6 +1520,10 @@ class TripNotifier extends StateNotifier<TripState> {
                     old?.startRef != 'current_location')
                 .firstOrNull ??
             toVisit.where((l) => l.isAccommodation).firstOrNull ??
+            // A stop held first starts a day that has no other start.
+            toVisit
+                .where((l) => holdsOf(old)[l.id]?.kind == HoldKind.first)
+                .firstOrNull ??
             shown.first;
         final rest = _nearestFirst(
             start.coordinates, shown.where((l) => l.id != start.id).toList());
@@ -1559,6 +1564,7 @@ class TripNotifier extends StateNotifier<TripState> {
             returnTo: returnToAcc && start.isAccommodation ? start : null,
             finalStopId: endRef,
             endAtAccommodation: returnToAcc,
+            holds: holdsOf(old, onDay: rest.map((l) => l.id)),
           ).timeout(const Duration(seconds: 45));
           final legs = result['legDetails'] as List<Map<String, dynamic>>;
           final points = result['routePoints'] as List<LatLng>;
@@ -2630,6 +2636,9 @@ class TripNotifier extends StateNotifier<TripState> {
         returnTo: returnAccommodation,
         finalStopId: finalId,
         endAtAccommodation: returnToAcc,
+        // Stops held in place: the rest are arranged around them.
+        holds:
+            holdsOf(shownPlan, onDay: finalOrderedWaypoints.map((l) => l.id)),
       ).timeout(
         const Duration(seconds: 45),
         onTimeout: () {
@@ -2723,8 +2732,16 @@ class TripNotifier extends StateNotifier<TripState> {
       final drawnIds = finalOptimizedLocationsForDate.map((l) => l.id).toList();
       final sameOrder =
           listEquals(drawnIds, yourOrder.where(drawnIds.contains).toList());
-      final yourLegs =
-          sameOrder ? const <Map<String, dynamic>>[] : await yourLegsFuture;
+      // Stops held in place: the order the day had is set against the new
+      // route only when it keeps them too (a set time always counts as
+      // broken: that order was never fitted to it).
+      final dayHolds =
+          holdsOf(shownPlan, onDay: finalOrderedWaypoints.map((l) => l.id));
+      final yoursKeepsHolds =
+          heldOrderKept(yourOrder.where(drawnIds.contains).toList(), dayHolds);
+      final yourLegs = sameOrder || !yoursKeepsHolds
+          ? const <Map<String, dynamic>>[]
+          : await yourLegsFuture;
       final yourSummary =
           yourLegs.isEmpty ? null : DayRouteSummary.fromLegs('', yourLegs);
       var timeSaved = Duration.zero;
@@ -2786,6 +2803,8 @@ class TripNotifier extends StateNotifier<TripState> {
               yourTravel: yourSummary?.travel,
               yourDistanceMeters: yourSummary?.distanceMeters,
               sameOrder: sameOrder,
+              aroundHolds: dayHolds.isNotEmpty,
+              holdsKey: holdsKeyOf(saved.plan),
             );
           }));
         } else {

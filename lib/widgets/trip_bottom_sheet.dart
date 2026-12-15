@@ -13,6 +13,7 @@ import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:voyza/providers/trip_day_labeler_provider.dart';
 import 'package:voyza/widgets/trip_day_picker.dart';
 import '../models/day_plan.dart';
+import '../models/stop_hold.dart';
 import '../models/day_route_summary.dart';
 import '../providers/pin_clock_provider.dart';
 import '../utils/trip_times.dart';
@@ -1667,6 +1668,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     // the new order at once; the line and the times follow once the route
     // is fetched again, and the times stay hidden until then.
     final dayPlan = ref.watch(selectedDayPlanProvider);
+    final holds = holdsOf(dayPlan);
     final planOrdered = orderByPlan(allNormal,
         id: (l) => l.id, addedAt: (l) => l.addedAt, plan: dayPlan);
     final redrawing = railRouteActive &&
@@ -1883,6 +1885,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           day: selectedDay,
           trailing: handle,
           line: lineAt(idx),
+          hold: holds[location.id],
         );
       }
       widgets.add(StopReorderTarget<LocationModel>(
@@ -2327,24 +2330,39 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
       final d = leg['duration'];
       if (d is Duration) travel += d;
     }
-    final stays = drawn
-        .where((l) => !l.isDone && !l.isSkipped && !l.isAccommodation)
-        .fold<Duration>(Duration.zero, (sum, l) => sum + l.stayDuration);
+    final remaining = drawn.where((l) => !l.isDone && !l.isSkipped).toList();
+    Duration stay(LocationModel l) =>
+        l.isAccommodation ? Duration.zero : l.stayDuration;
+    var stays =
+        remaining.fold<Duration>(Duration.zero, (sum, l) => sum + stay(l));
     final plan = ref.watch(selectedDayPlanProvider);
     final session = ref.watch(tripStartTimeOverrideProvider);
     // Rebuilt by the pins' minute clock; the time itself is read fresh, the
     // same the trip page reads.
     ref.watch(pinClockProvider);
-    return (
-      travel: travel,
-      stays: stays,
-      startMinute: dayStartMinute(
-        planStart: plan?.startMinute,
-        sessionStart:
-            session == null ? null : session.hour * 60 + session.minute,
-        now: DateTime.now(),
-      ),
+    final startMinute = dayStartMinute(
+      planStart: plan?.startMinute,
+      sessionStart: session == null ? null : session.hour * 60 + session.minute,
+      now: DateTime.now(),
     );
+    // Waiting for stops held at a set time (flow plan, step 4) counts as
+    // part of the day, as on the trip page.
+    final setTimes = ref.watch(daySetTimesProvider);
+    if (setTimes.isNotEmpty) {
+      stays += setTimeWait(
+        startMinute: startMinute,
+        legSeconds: [
+          for (final leg in legs)
+            leg['duration'] is Duration
+                ? (leg['duration'] as Duration).inSeconds
+                : 0,
+        ],
+        stops: [
+          for (final l in remaining) (stay: stay(l), setMinute: setTimes[l.id]),
+        ],
+      );
+    }
+    return (travel: travel, stays: stays, startMinute: startMinute);
   }
 
   String _formatDuration(Duration duration) {

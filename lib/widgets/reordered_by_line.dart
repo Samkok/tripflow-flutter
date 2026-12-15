@@ -45,7 +45,8 @@ String memberName(String email) {
 /// "Reordered by Mia · Undo" under a day (flow plan, step 3: "In a shared
 /// trip the day shows who last changed the order"). Undo, for members who
 /// can edit, puts the order before that change back; it then carries your
-/// name, so the line goes.
+/// name, so the line goes. A change that left the order alone (a stop held
+/// in place, step 4) keeps no Undo and reads "Changed by Mia".
 class ReorderedByLine extends ConsumerWidget {
   const ReorderedByLine({
     super.key,
@@ -90,8 +91,13 @@ class ReorderedByLine extends ConsumerWidget {
           Icon(Icons.swap_vert_rounded, size: 15, color: p.quiet),
           const SizedBox(width: 6),
           Flexible(
-            child: Text('Reordered by $name',
-                style: style, maxLines: 1, overflow: TextOverflow.ellipsis),
+            child: Text(
+                plan?.previousOrder != null
+                    ? 'Reordered by $name'
+                    : 'Changed by $name',
+                style: style,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis),
           ),
           if (undo) ...[
             Text('  ·  ', style: style),

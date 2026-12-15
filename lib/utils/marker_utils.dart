@@ -225,6 +225,9 @@ class MarkerUtils {
     Color? nameColor,
     String? statusLine,
     Color? statusColor,
+    // A stop held in place (flow plan, step 4): "First stop", "Last stop"
+    // or "At 7:30 PM", with a pin, on its own line under the others.
+    String? holdLine,
     // false = no visit order yet (day not optimized): a small white dot
     // sits in the pin instead of a number.
     bool showNumber = true,
@@ -372,6 +375,51 @@ class MarkerUtils {
     final double warningHeight =
         warningPainter == null ? 0 : warningPainter.height + warningGap;
 
+    TextPainter? holdPainter;
+    if (holdLine != null && holdLine.trim().isNotEmpty) {
+      final holdColor = isDarkMode ? Colors.white : Colors.black87;
+      final halo = [
+        Shadow(
+            color: isDarkMode
+                ? Colors.black.withValues(alpha: 0.9)
+                : Colors.white.withValues(alpha: 0.95),
+            blurRadius: 3),
+        Shadow(
+            color: isDarkMode
+                ? Colors.black.withValues(alpha: 0.7)
+                : Colors.white.withValues(alpha: 0.8),
+            blurRadius: 6,
+            offset: const Offset(0, 1)),
+      ];
+      holdPainter = TextPainter(
+          textDirection: TextDirection.ltr,
+          textAlign: TextAlign.center,
+          maxLines: 1);
+      holdPainter.text = TextSpan(children: [
+        TextSpan(
+          text: String.fromCharCode(Icons.push_pin_rounded.codePoint),
+          style: TextStyle(
+            fontSize: 11,
+            fontFamily: Icons.push_pin_rounded.fontFamily,
+            color: holdColor,
+            shadows: halo,
+          ),
+        ),
+        TextSpan(
+          text: ' $holdLine',
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w700,
+            color: holdColor,
+            shadows: halo,
+          ),
+        ),
+      ]);
+      holdPainter.layout(maxWidth: 170);
+    }
+    final double holdHeight =
+        holdPainter == null ? 0 : holdPainter.height + warningGap;
+
     // --- 2. Geometry: a classic teardrop pin whose TIP is the coordinate ---
     //
     //   head — circle of radius r centred at (cx, cy), carrying the number,
@@ -387,9 +435,8 @@ class MarkerUtils {
     const double shadowPad = pinShadowPad;
     const double labelGap = pinLabelGap;
     final double pinWidth = size + borderWidth + shadowPad * 2;
-    final double textWidth = warningPainter == null
-        ? namePainter.width
-        : math.max(warningPainter.width, namePainter.width);
+    final double textWidth = math.max(namePainter.width,
+        math.max(warningPainter?.width ?? 0, holdPainter?.width ?? 0));
     final double totalWidth = math.max(textWidth, pinWidth);
     final double cx = totalWidth / 2;
     final double cy = shadowPad + borderWidth / 2 + r;
@@ -399,7 +446,7 @@ class MarkerUtils {
     final double anchorTipY = tipY + borderWidth / 2;
     final double labelTop = anchorTipY + labelGap;
     final double totalHeight =
-        labelTop + namePainter.height + warningHeight + shadowPad;
+        labelTop + namePainter.height + warningHeight + holdHeight + shadowPad;
 
     final Canvas canvas = Canvas(pictureRecorder);
     canvas.scale(dpr);
@@ -505,6 +552,13 @@ class MarkerUtils {
         canvas,
         Offset(cx - warningPainter.width / 2,
             labelTop + namePainter.height + warningGap),
+      );
+    }
+    if (holdPainter != null) {
+      holdPainter.paint(
+        canvas,
+        Offset(cx - holdPainter.width / 2,
+            labelTop + namePainter.height + warningHeight + warningGap),
       );
     }
 

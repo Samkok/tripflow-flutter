@@ -65,6 +65,7 @@ import 'package:voyza/services/trip_rollover_service.dart';
 import 'package:voyza/widgets/static_glow.dart';
 import 'package:voyza/widgets/rotating_globe_background.dart';
 import '../models/day_plan.dart';
+import '../models/stop_hold.dart';
 import '../models/day_route_summary.dart';
 import '../providers/all_days_route_provider.dart';
 import '../providers/trip_simulation_provider.dart';
@@ -2557,6 +2558,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     // not a route has no numbers.
     final plan = (ref.watch(dayPlansProvider(widget.trip.id)).valueOrNull ??
         const <String, DayPlan>{})[dayPlanKey(day)];
+    final holds = holdsOf(plan);
     final numbers = plan != null && plan.routed
         ? routeNumbers([
             for (final l in displayLocations)
@@ -2674,6 +2676,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                           day: day,
                           hasWriteAccess: hasWriteAccess,
                           routeNumber: numbers?[displayLocations[index].id],
+                          hold: holds[displayLocations[index].id],
                           line: StopLine(
                             color: dayColor,
                             routed: numbers != null,
@@ -2719,21 +2722,22 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         tripId: tripId, day: day, screen: 'trip');
     if (shown != null) {
       final session = ref.watch(tripStartTimeOverrideProvider);
+      final startMinute = dayStartMinute(
+        planStart: plan?.startMinute,
+        sessionStart:
+            session == null ? null : session.hour * 60 + session.minute,
+        now: DateTime.now(),
+      );
+      final summary =
+          (ref.watch(dayRouteSummariesProvider(tripId)).valueOrNull ??
+              const <String, DayRouteSummary>{})[dayPlanKey(day)];
       return [
         OptimizeResultCard(
           tripId: tripId,
           day: day,
           screen: 'trip',
-          stays: Duration(
-              seconds: remaining
-                  .where((l) => !l.isAccommodation)
-                  .fold<int>(0, (sum, l) => sum + l.stayDuration)),
-          startMinute: dayStartMinute(
-            planStart: plan?.startMinute,
-            sessionStart:
-                session == null ? null : session.hour * 60 + session.minute,
-            now: DateTime.now(),
-          ),
+          stays: _staysAndWaits(plan, remaining, startMinute, summary),
+          startMinute: startMinute,
           onSeeOnMap: () => _seeDayOnMap(day),
           margin: const EdgeInsets.only(top: 12),
           color: dayColor,
@@ -2800,21 +2804,43 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       return null;
     }
     final session = ref.watch(tripStartTimeOverrideProvider);
+    final startMinute = dayStartMinute(
+      planStart: plan.startMinute,
+      sessionStart: session == null ? null : session.hour * 60 + session.minute,
+      now: DateTime.now(),
+    );
     return dayRouteLine(
       travel: summary.travel,
-      stays: Duration(
-          seconds: remaining
-              .where((l) => !l.isAccommodation)
-              .fold<int>(0, (sum, l) => sum + l.stayDuration)),
-      startMinute: dayStartMinute(
-        planStart: plan.startMinute,
-        sessionStart:
-            session == null ? null : session.hour * 60 + session.minute,
-        now: DateTime.now(),
-      ),
+      stays: _staysAndWaits(plan, remaining, startMinute, summary),
+      startMinute: startMinute,
       showEnd: !isPast,
       clock: (m) => formatMinuteOfDay(context, m),
     );
+  }
+
+  /// The stays at the places still to visit, and the time spent waiting
+  /// for the ones held at a set time (flow plan, step 4): what is added to
+  /// the travel to say when the day ends.
+  Duration _staysAndWaits(DayPlan? plan, List<SavedLocation> remaining,
+      int startMinute, DayRouteSummary? summary) {
+    Duration stay(SavedLocation l) =>
+        l.isAccommodation ? Duration.zero : Duration(seconds: l.stayDuration);
+    final stays =
+        remaining.fold<Duration>(Duration.zero, (sum, l) => sum + stay(l));
+    final setTimes = {
+      for (final e in holdsOf(plan).entries)
+        if (e.value.kind == HoldKind.time) e.key: e.value.minute!,
+    };
+    if (setTimes.isEmpty || summary == null) return stays;
+    return stays +
+        setTimeWait(
+          startMinute: startMinute,
+          legSeconds: summary.legSeconds,
+          stops: [
+            for (final l in remaining)
+              (stay: stay(l), setMinute: setTimes[l.id]),
+          ],
+        );
   }
 
   /// The day's colour, by its place in the trip (Day 1 red, Day 2 blue…),
@@ -3222,6 +3248,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     DateTime? day,
     int? routeNumber,
     StopLine? line,
+    StopHold? hold,
   }) {
     String coordAddress(SavedLocation l) =>
         '${l.lat.toStringAsFixed(5)}, ${l.lng.toStringAsFixed(5)}';
@@ -3251,6 +3278,8 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       beforeAction: _ensureMapTrip,
       onMapPressed: () => _showOnMap(location, day),
       line: line,
+      hold: hold,
+      screen: 'trip_page',
     );
   }
 

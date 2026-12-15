@@ -37,6 +37,15 @@ class OptimizeResult {
   /// Optimize kept the stops in the order they already had.
   final bool sameOrder;
 
+  /// Optimize worked around stops held in place (flow plan, step 4). When
+  /// the order the day had breaks a hold, it is not set against the new
+  /// route ([yourTravel] is then null): it is not the same day.
+  final bool aroundHolds;
+
+  /// The day's holds when Optimize ran ([holdsKeyOf]): holding or letting
+  /// go of a stop since makes the card out of date.
+  final String holdsKey;
+
   const OptimizeResult({
     required this.tripId,
     required this.day,
@@ -49,6 +58,8 @@ class OptimizeResult {
     this.yourTravel,
     this.yourDistanceMeters,
     required this.sameOrder,
+    this.aroundHolds = false,
+    this.holdsKey = '',
   });
 
   bool get hasComparison =>
@@ -71,8 +82,14 @@ class OptimizeResult {
 
   /// The card's first line.
   String get headline {
-    if (sameOrder) return 'Your order is already the best route';
-    if (!hasComparison) return 'New route ready';
+    if (sameOrder) {
+      return aroundHolds
+          ? 'Your order already fits your held stops'
+          : 'Your order is already the best route';
+    }
+    if (!hasComparison) {
+      return aroundHolds ? 'Planned around your held stops' : 'New route ready';
+    }
     if (yoursIsQuicker) return 'Your order is quicker';
     if (saved >= const Duration(minutes: 1)) {
       return 'Saves ${_inWords(saved)} compared with your order';
