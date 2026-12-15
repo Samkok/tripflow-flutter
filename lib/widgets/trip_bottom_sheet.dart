@@ -40,6 +40,7 @@ import 'stop_line.dart';
 import 'reordered_by_line.dart';
 import 'optimize_day_button.dart';
 import 'optimize_result_card.dart';
+import 'all_days_to_sort_panel.dart';
 import 'day_strip.dart';
 import 'location_detail_sheet.dart';
 import 'trip_page_parts.dart';
@@ -654,6 +655,12 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
 
     // The day's vitals under its title, as the trip page heads the day.
     final allDays = ref.watch(allDaysModeProvider);
+    // Places waiting for a day: the board's "3 PLACES TO SORT" instead.
+    if (allDays &&
+        ref.watch(unscheduledPlacesProvider).isNotEmpty &&
+        (ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false)) {
+      return const AllDaysToSortPanel();
+    }
     final axis = ref.watch(activeTripDayAxisProvider);
     final placesAll =
         ref.watch(tripProvider.select((s) => s.pinnedLocations.length));

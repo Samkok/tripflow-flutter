@@ -1728,6 +1728,35 @@ class TripNotifier extends StateNotifier<TripState> {
     return true;
   }
 
+  /// Puts every place still to sort (no day) on [day]: the All days
+  /// sheet's "PUT ON DAY 4" (board App-21), offered for an EMPTY day, so no
+  /// day's saved order or route changes. Returns how many places moved.
+  Future<int> putUnscheduledOn(DateTime day) async {
+    if (!await _hasWriteAccess()) return 0;
+    final d = DateTime(day.year, day.month, day.day);
+    final ids = {
+      for (final l in state.pinnedLocations)
+        if (l.scheduledDate == null) l.id
+    };
+    if (ids.isEmpty) return 0;
+    state = state.copyWith(pinnedLocations: [
+      for (final l in state.pinnedLocations)
+        ids.contains(l.id) ? l.copyWith(scheduledDate: d) : l,
+    ]);
+    try {
+      await _ref.read(locationRepositoryProvider).updateLocationsBatch({
+        for (final id in ids)
+          id: {
+            'scheduled_date': d.toIso8601String(),
+            'scheduled_end_date': null,
+          },
+      });
+    } catch (e) {
+      debugPrint('putUnscheduledOn: batch write failed: $e');
+    }
+    return ids.length;
+  }
+
   /// Clears [locationId]'s date: the row moves to the trip's Unscheduled
   /// bucket but stays in the trip. Refused for rows that must keep a day —
   /// accommodations (DB CHECK requires a date), completed places, and
@@ -3334,6 +3363,13 @@ class SortedDaysResult {
 final unscheduledCountProvider = Provider<int>((ref) => ref.watch(
     tripProvider.select((s) =>
         s.pinnedLocations.where((l) => l.scheduledDate == null).length)));
+
+/// The active trip's places on no day (the trip page's TO SORT, the All
+/// days map's hollow rings and its "3 PLACES TO SORT" sheet).
+final unscheduledPlacesProvider = Provider<List<LocationModel>>((ref) => [
+      for (final l in ref.watch(tripProvider.select((s) => s.pinnedLocations)))
+        if (l.scheduledDate == null) l
+    ]);
 
 // A provider to signal the UI to zoom to fit the optimized route
 final zoomToFitRouteTrigger = StateProvider<int>((ref) => 0);

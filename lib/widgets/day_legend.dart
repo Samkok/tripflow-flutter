@@ -1,25 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:voyza/main.dart' show SharedPrefsCache;
+import 'package:voyza/core/lines.dart';
 
 import '../providers/all_days_route_provider.dart';
 import '../utils/day_visibility.dart';
+import 'trip_page_parts.dart' show DayNumberSquare;
 
-/// Colour key for the Entire-trip map: one row per day that has stops, in
-/// the day's route colour, under the search column. The single-day map has
-/// no key: its rings are all the day's colour.
+/// Colour key for the All days map (board App-21): one chip per day of
+/// the trip, "[1] 4", the day's number square and how many places it
+/// holds, under the search column. Empty days show "0" and do nothing.
 ///
-/// Every row is a switch. Tap a day to hide or show its pins and route;
-/// hold a day to show only that day (hold again to bring the others back).
-/// The last visible day can't be hidden — tapping it shows all days — so the
-/// map never goes blank. "Show all" appears in the title row while anything
-/// is hidden. Collapsible like the tag legend; the choice is remembered.
+/// Every other chip is a switch. Tap a day to hide or show its pins and
+/// route; hold a day to show only that day. While a day is hidden a SHOW
+/// ALL chip brings them all back.
 ///
-/// Unlike the tag legend it sits IN the chrome's layout flow, not overflowing
-/// it: a widget can't be tapped outside its parent's bounds, and an
-/// overflowing legend had dead rows. Long trips scroll inside a height cap
-/// instead of pushing the map's fit window down the screen.
+/// Lives in flow under the search column, not Positioned: a widget can't
+/// be tapped outside its parent's bounds, and a positioned key had dead
+/// chips. Long trips scroll inside a height cap instead of pushing the
+/// map's fit window down the screen.
 class DayLegend extends ConsumerStatefulWidget {
   const DayLegend({super.key});
 
@@ -28,18 +27,11 @@ class DayLegend extends ConsumerStatefulWidget {
 }
 
 class _DayLegendState extends ConsumerState<DayLegend> {
-  static const _prefsKey = 'map_day_legend_collapsed';
-
-  late bool _collapsed =
-      SharedPrefsCache.maybeInstance?.getBool(_prefsKey) ?? false;
-
-  void _toggleCollapsed() {
-    setState(() => _collapsed = !_collapsed);
-    SharedPrefsCache.maybeInstance?.setBool(_prefsKey, _collapsed);
-  }
-
-  List<DateTime> _days(List<DayLegendEntry> entries) =>
-      [for (final e in entries) e.day];
+  /// The days a switch acts on: those with places.
+  List<DateTime> _days(List<DayLegendEntry> entries) => [
+        for (final e in entries)
+          if (e.stops > 0) e.day
+      ];
 
   void _tap(DayLegendEntry entry, List<DayLegendEntry> entries) {
     final hidden = ref.read(hiddenTripDaysProvider.notifier);
@@ -61,161 +53,98 @@ class _DayLegendState extends ConsumerState<DayLegend> {
     if (!ref.watch(allDaysModeProvider)) return const SizedBox.shrink();
     final entries = ref.watch(tripDayLegendProvider);
     if (entries.isEmpty) return const SizedBox.shrink();
-    final hiddenCount = entries.where((e) => !e.visible).length;
-
-    final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final textColor = dark ? Colors.white : Colors.black87;
-    final halo = <Shadow>[
-      Shadow(
-        color: dark
-            ? Colors.black.withValues(alpha: 0.9)
-            : Colors.white.withValues(alpha: 0.95),
-        blurRadius: 3,
-      ),
-      Shadow(
-        color: dark
-            ? Colors.black.withValues(alpha: 0.7)
-            : Colors.white.withValues(alpha: 0.8),
-        blurRadius: 6,
-        offset: const Offset(0, 1),
-      ),
-    ];
-    final rowStyle = TextStyle(
-      fontSize: 11.5,
-      fontWeight: FontWeight.w700,
-      color: textColor,
-      shadows: halo,
-      height: 1.2,
-    );
+    final hiddenCount = entries.where((e) => e.stops > 0 && !e.visible).length;
+    final p = LinesPalette.of(context);
 
     return Align(
       alignment: Alignment.centerLeft,
       child: Padding(
-        padding: const EdgeInsets.only(top: 8, left: 2),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
+        padding: const EdgeInsets.only(top: 8),
+        // Capped so a 20-day trip can't push the map's fit window off the
+        // screen; ClampingScrollPhysics only takes drags once there is
+        // something to scroll, so a short key never steals a map pan.
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.3,
+          ),
+          child: SingleChildScrollView(
+            physics: const ClampingScrollPhysics(),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
               children: [
-                // Title doubles as the collapse toggle.
-                InkWell(
-                  onTap: _toggleCollapsed,
-                  borderRadius: BorderRadius.circular(6),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _collapsed
-                              ? Icons.chevron_right_rounded
-                              : Icons.expand_more_rounded,
-                          size: 16,
-                          color: textColor,
-                          shadows: halo,
-                        ),
-                        const SizedBox(width: 2),
-                        Text(
-                          hiddenCount == 0
-                              ? 'Days'
-                              : 'Days · ${entries.length - hiddenCount} of '
-                                  '${entries.length}',
-                          style: rowStyle,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (hiddenCount > 0) ...[
-                  const SizedBox(width: 8),
-                  InkWell(
+                for (final entry in entries) _chip(entry, entries, p),
+                if (hiddenCount > 0)
+                  _box(
+                    p,
+                    key: const ValueKey('day-key-show-all'),
                     onTap: _showAll,
-                    borderRadius: BorderRadius.circular(6),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 4, vertical: 2),
-                      child: Text(
-                        'Show all',
-                        style: rowStyle.copyWith(
-                          color: theme.colorScheme.primary,
-                          decoration: TextDecoration.underline,
-                          decorationColor: theme.colorScheme.primary,
-                        ),
-                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Text('SHOW ALL',
+                          style: LinesType.button(p.ink, size: 14)),
                     ),
                   ),
-                ],
               ],
             ),
-            if (!_collapsed)
-              // Capped so a 20-day trip can't push the map's fit window
-              // off the screen; ClampingScrollPhysics only takes drags once
-              // there is something to scroll, so a short list never steals
-              // a map pan.
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(context).height * 0.3,
-                ),
-                child: SingleChildScrollView(
-                  physics: const ClampingScrollPhysics(),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (final entry in entries)
-                        _row(entry, entries, rowStyle, textColor),
-                    ],
-                  ),
-                ),
-              ),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _row(DayLegendEntry entry, List<DayLegendEntry> entries,
-      TextStyle rowStyle, Color textColor) {
-    return InkWell(
-      onTap: () => _tap(entry, entries),
-      onLongPress: () => _hold(entry, entries),
-      borderRadius: BorderRadius.circular(6),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(4, 3, 6, 1),
+  Widget _box(LinesPalette p,
+      {required Key key,
+      required Widget child,
+      VoidCallback? onTap,
+      VoidCallback? onLongPress,
+      bool strong = true}) {
+    return Material(
+      key: key,
+      color: p.surface,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: strong ? p.ink : p.rule, width: 2),
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: SizedBox(
+          height: 32,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 8, 0),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [child]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _chip(
+      DayLegendEntry entry, List<DayLegendEntry> entries, LinesPalette p) {
+    final empty = entry.stops == 0;
+    final on = entry.visible;
+    return Semantics(
+      label: entry.label,
+      button: !empty,
+      toggled: empty ? null : on,
+      excludeSemantics: true,
+      child: _box(
+        p,
+        key: ValueKey('day-key-${entry.number}'),
+        strong: on,
+        onTap: empty ? null : () => _tap(entry, entries),
+        onLongPress: empty ? null : () => _hold(entry, entries),
         child: Opacity(
-          opacity: entry.visible ? 1 : 0.45,
+          opacity: on || empty ? 1 : 0.4,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Filled dot = drawn on the map; hollow = hidden.
-              Container(
-                width: 11,
-                height: 11,
-                decoration: BoxDecoration(
-                  color: entry.visible ? entry.color : Colors.transparent,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: entry.visible ? Colors.white : entry.color,
-                    width: entry.visible ? 1 : 2,
-                  ),
-                  boxShadow: const [
-                    BoxShadow(color: Colors.black45, blurRadius: 2),
-                  ],
-                ),
-              ),
+              DayNumberSquare(
+                  number: entry.number, color: entry.color, size: 22),
               const SizedBox(width: 6),
-              Text(
-                entry.label,
-                style: entry.visible
-                    ? rowStyle
-                    : rowStyle.copyWith(
-                        decoration: TextDecoration.lineThrough,
-                        decorationColor: textColor,
-                      ),
-              ),
+              Text('${entry.stops}',
+                  style: LinesType.button(on ? p.ink : p.quiet, size: 15)),
             ],
           ),
         ),

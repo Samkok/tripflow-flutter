@@ -465,6 +465,67 @@ class MarkerUtils {
     );
   }
 
+  /// A place on the All days map (board App-21): a small dot in its day's
+  /// [color] with a white rim, a tick when done. [hollow] = a place still
+  /// to sort (no day): a white ring with an ink rim. Anchored on its centre.
+  static Future<MarkerBitmapResult> getDayDotMarker({
+    required Color color,
+    required bool isDarkMode,
+    bool done = false,
+    bool hollow = false,
+  }) async {
+    final double dpr = (WidgetsBinding
+                .instance.platformDispatcher.implicitView?.devicePixelRatio ??
+            3.0)
+        .clamp(1.0, 4.0);
+    final palette = isDarkMode ? LinesPalette.dark : LinesPalette.light;
+    final double d = hollow ? 18 : 16;
+    const double rim = 2.5, pad = 1;
+    final double size = d + pad * 2;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)..scale(dpr);
+    final c = Offset(size / 2, size / 2);
+    if (hollow) {
+      canvas.drawCircle(c, d / 2, Paint()..color = palette.surface);
+      canvas.drawCircle(
+          c,
+          d / 2 - rim / 2,
+          Paint()
+            ..color = palette.ink
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = rim + 0.5);
+    } else {
+      canvas.drawCircle(c, d / 2, Paint()..color = Colors.white);
+      canvas.drawCircle(c, d / 2 - rim, Paint()..color = color);
+      if (done) {
+        final tp = TextPainter(textDirection: TextDirection.ltr)
+          ..text = TextSpan(
+            text: String.fromCharCode(Icons.check_rounded.codePoint),
+            style: TextStyle(
+              fontSize: 10,
+              fontFamily: Icons.check_rounded.fontFamily,
+              package: Icons.check_rounded.fontPackage,
+              color: palette.onDay(color),
+            ),
+          )
+          ..layout();
+        tp.paint(canvas, c - Offset(tp.width / 2, tp.height / 2));
+      }
+    }
+    final img = await recorder
+        .endRecording()
+        .toImage((size * dpr).round(), (size * dpr).round());
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    if (data == null) {
+      return MarkerBitmapResult(
+          BitmapDescriptor.defaultMarker, const Offset(0.5, 1.0));
+    }
+    return MarkerBitmapResult(
+      BitmapDescriptor.bytes(data.buffer.asUint8List(), imagePixelRatio: dpr),
+      const Offset(0.5, 0.5),
+    );
+  }
+
   /// Creates a combined distance label + Open Maps button as one bitmap.
   /// Draws: [ distance chip ] on top, [ OPEN MAPS button ] below, with a gap.
   /// Anchor is set to bottom-center so the whole stack sits above the midpoint.

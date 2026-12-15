@@ -885,7 +885,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final int? shareTotalPlaces;
       List<ShareDayLegendEntry>? shareDayLegend;
       if (allDaysMode) {
-        final legend = ref.read(tripDayLegendProvider);
+        final legend =
+            ref.read(tripDayLegendProvider).where((e) => e.stops > 0).toList();
         final shown = legend.where((e) => e.visible).toList();
         shareDayLegend = [
           for (final e in shown)
@@ -3371,9 +3372,11 @@ class _DayPickerSheet extends ConsumerStatefulWidget {
   static Future<void> show(BuildContext context) {
     return showModalBottomSheet<void>(
       context: context,
+      useSafeArea: true,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withValues(alpha: 0.35),
+      backgroundColor: LinesPalette.of(context).surface,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (_) => const _DayPickerSheet(),
     );
   }
@@ -3387,7 +3390,7 @@ class _DayPickerSheetState extends ConsumerState<_DayPickerSheet> {
 
   // Row heights used to seed the scroll offset so the SELECTED day is
   // already in view when a long trip opens the sheet.
-  static const double _rowExtent = 64;
+  static const double _rowExtent = 48;
 
   ScrollController _controllerFor(int selIndex) {
     if (_scroll != null) return _scroll!;
@@ -3432,7 +3435,7 @@ class _DayPickerSheetState extends ConsumerState<_DayPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     final trip = ref.watch(realtimeActiveTripProvider).valueOrNull;
     final locations = ref.watch(tripProvider.select((s) => s.pinnedLocations));
     final days = contiguousTripDates([
@@ -3474,195 +3477,131 @@ class _DayPickerSheetState extends ConsumerState<_DayPickerSheet> {
 
     final maxHeight = MediaQuery.of(context).size.height * 0.62;
 
-    return ClipRRect(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-        child: Container(
-          constraints: BoxConstraints(maxHeight: maxHeight),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface.withValues(alpha: 0.86),
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-            border: Border.all(
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.08),
+    ButtonStyle outlined(Color ink) => OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 48),
+          foregroundColor: ink,
+          side: BorderSide(color: ink, width: 2),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+        );
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                margin: const EdgeInsets.only(top: 10),
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                    color: p.rule, borderRadius: BorderRadius.circular(2)),
+              ),
             ),
-          ),
-          // SafeArea sits INSIDE the frosted container so the glass runs to
-          // the physical bottom edge (no see-through gap under the buttons)
-          // while the buttons keep the same clearance above the home bar.
-          child: SafeArea(
-            top: false,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(height: 10),
-                Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 14, 24, 6),
-                  child: Row(
-                    children: [
+            if (trip != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 2),
+                child: Text(trip.name.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: LinesType.eyebrow(p.quiet)),
+              ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(20, trip == null ? 16 : 0, 20, 6),
+              child: Text('Pick a day', style: LinesType.heading(p.ink)),
+            ),
+            Flexible(
+              child: days.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                      child: Text(
+                        'Add places or trip dates to build your '
+                        'day-by-day list.',
+                        style: LinesType.body(p.quiet, size: 15),
+                      ),
+                    )
+                  : ListView(
+                      controller: _controllerFor(selIndex),
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.fromLTRB(0, 2, 0, 8),
+                      children: [
+                        _entireTripRow(p, days.length, allDays),
+                        for (var i = 0; i < days.length; i++)
+                          _dayRow(
+                            p,
+                            index: i,
+                            day: days[i],
+                            isSelected:
+                                !allDays && days[i].isAtSameMomentAs(selected),
+                            isToday: days[i].isAtSameMomentAs(today),
+                            routeColor: dayColors[days[i]] ?? p.day(i),
+                            stops: stopCount[days[i]] ?? 0,
+                          ),
+                        if (leftovers.isNotEmpty)
+                          _unvisitedRow(p,
+                              count: leftovers.length, active: previewOn),
+                      ],
+                    ),
+            ),
+            if (canEdit && days.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('day-picker-add-day'),
+                        onPressed: tripEnded ? null : () => _addDay(trip, days),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label:
+                            Text('ADD A DAY', style: LinesType.button(p.ink)),
+                        style: outlined(p.ink),
+                      ),
+                    ),
+                    if (days.length > 1) ...[
+                      const SizedBox(width: 10),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Jump to a day',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            if (trip != null)
-                              Text(
-                                trip.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurface
-                                      .withValues(alpha: 0.6),
-                                ),
-                              ),
-                          ],
+                        child: OutlinedButton.icon(
+                          key: const ValueKey('day-picker-remove-day'),
+                          onPressed:
+                              tripEnded ? null : () => _removeDay(trip, days),
+                          icon: const Icon(Icons.remove_rounded, size: 18),
+                          label: Text('REMOVE LAST',
+                              style: LinesType.button(p.quiet)),
+                          style: outlined(p.rule).copyWith(
+                              foregroundColor: WidgetStatePropertyAll(p.quiet)),
                         ),
                       ),
                     ],
-                  ),
+                  ],
                 ),
-                Flexible(
-                  child: days.isEmpty
-                      ? Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-                          child: Text(
-                            'Add places or trip dates to build your '
-                            'day-by-day list.',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: theme.colorScheme.onSurface
-                                  .withValues(alpha: 0.6),
-                            ),
-                          ),
-                        )
-                      : ListView(
-                          controller: _controllerFor(selIndex),
-                          shrinkWrap: true,
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                          children: [
-                            _entireTripRow(theme, days.length, allDays),
-                            const SizedBox(height: 4),
-                            for (var i = 0; i < days.length; i++) ...[
-                              _dayRow(
-                                theme,
-                                index: i,
-                                day: days[i],
-                                isSelected: !allDays &&
-                                    days[i].isAtSameMomentAs(selected),
-                                isToday: days[i].isAtSameMomentAs(today),
-                                routeColor: dayColors[days[i]],
-                                stops: stopCount[days[i]] ?? 0,
-                              ),
-                              if (i != days.length - 1)
-                                const SizedBox(height: 4),
-                            ],
-                            if (leftovers.isNotEmpty) ...[
-                              const SizedBox(height: 4),
-                              _unvisitedRow(theme,
-                                  count: leftovers.length, active: previewOn),
-                            ],
-                          ],
-                        ),
-                ),
-                if (canEdit && days.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed:
-                                tripEnded ? null : () => _addDay(trip, days),
-                            icon: const Icon(Icons.add_rounded, size: 18),
-                            label: const Text('Add day'),
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              foregroundColor: theme.colorScheme.primary,
-                              side: BorderSide(
-                                color: theme.colorScheme.primary
-                                    .withValues(alpha: 0.6),
-                                width: 1.3,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              textStyle: theme.textTheme.labelLarge?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (days.length > 1) ...[
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: tripEnded
-                                  ? null
-                                  : () => _removeDay(trip, days),
-                              icon: const Icon(Icons.remove_rounded, size: 18),
-                              label: const Text('Remove day'),
-                              style: OutlinedButton.styleFrom(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 12),
-                                foregroundColor: theme
-                                    .textTheme.bodyMedium?.color
-                                    ?.withValues(alpha: 0.7),
-                                side: BorderSide(
-                                  color:
-                                      theme.dividerColor.withValues(alpha: 0.7),
-                                  width: 1.2,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                textStyle: theme.textTheme.labelLarge?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                const SizedBox(height: 4),
-              ],
-            ),
-          ),
+              ),
+          ],
         ),
       ),
     );
   }
 
-  /// "Entire trip" — the sheet twin of the day strip's All chip: every
-  /// day's route on the map at once.
-  Widget _entireTripRow(ThemeData theme, int dayCount, bool active) {
-    final primary = theme.colorScheme.primary;
+  /// ALL DAYS: every day's places on the map at once (board App-21).
+  Widget _entireTripRow(LinesPalette p, int dayCount, bool active) {
     return _pickerRow(
-      theme,
+      p,
+      key: const ValueKey('day-picker-all-days'),
       selected: active,
-      accent: primary,
-      leading: Icon(
-        Icons.layers_rounded,
-        size: 18,
-        color: active
-            ? primary
-            : theme.colorScheme.onSurface.withValues(alpha: 0.65),
+      leading: Container(
+        width: 26,
+        height: 26,
+        decoration: BoxDecoration(
+          border: Border.all(color: p.ink, width: 2),
+          borderRadius: BorderRadius.circular(3),
+        ),
+        child: Icon(Icons.layers_outlined, size: 16, color: p.ink),
       ),
-      title: 'Entire trip',
-      subtitle: 'All $dayCount day${dayCount == 1 ? '' : 's'} on the map',
+      title: 'ALL DAYS',
+      subtitle: '$dayCount day${dayCount == 1 ? '' : 's'} on the map',
       onTap: () {
         ref.read(allDaysModeProvider.notifier).state = true;
         Navigator.of(context).pop();
@@ -3673,35 +3612,16 @@ class _DayPickerSheetState extends ConsumerState<_DayPickerSheet> {
   /// The ended trip's leftovers, as a destination of their own: tapping it
   /// previews them on the map (alone, with a banner), the way a day row
   /// shows that day.
-  Widget _unvisitedRow(ThemeData theme,
+  Widget _unvisitedRow(LinesPalette p,
       {required int count, required bool active}) {
-    const red = Color(0xFFFF5252);
     return _pickerRow(
-      theme,
+      p,
+      key: const ValueKey('day-picker-not-visited'),
       selected: active,
-      accent: red,
-      leading: Icon(
-        Icons.flag_outlined,
-        size: 18,
-        color:
-            active ? red : theme.colorScheme.onSurface.withValues(alpha: 0.65),
-      ),
-      title: 'Not visited',
-      subtitle: 'Trip ended — show these on the map',
-      trailing: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: red.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          '$count place${count == 1 ? '' : 's'}',
-          style: theme.textTheme.labelSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: red,
-          ),
-        ),
-      ),
+      leading: Icon(Icons.flag_outlined, size: 22, color: p.error),
+      title: 'NOT VISITED',
+      subtitle: 'The trip ended: show these on the map',
+      trailing: '$count place${count == 1 ? '' : 's'}',
       onTap: () {
         ref.read(allDaysModeProvider.notifier).state = false;
         ref.read(showUnvisitedOnMapProvider.notifier).state = true;
@@ -3711,49 +3631,27 @@ class _DayPickerSheetState extends ConsumerState<_DayPickerSheet> {
   }
 
   Widget _dayRow(
-    ThemeData theme, {
+    LinesPalette p, {
     required int index,
     required DateTime day,
     required bool isSelected,
     required bool isToday,
-    required Color? routeColor,
+    required Color routeColor,
     required int stops,
   }) {
-    final accent = routeColor ?? theme.colorScheme.primary;
+    final undated = ref.watch(activeTripDayLabelerProvider).tbd;
     return _pickerRow(
-      theme,
+      p,
+      key: ValueKey('day-picker-day-${index + 1}'),
       selected: isSelected,
-      accent: accent,
-      leading: Container(
-        width: 12,
-        height: 12,
-        decoration: BoxDecoration(
-          color:
-              routeColor ?? theme.colorScheme.onSurface.withValues(alpha: 0.25),
-          shape: BoxShape.circle,
-        ),
-      ),
-      title: 'Day ${index + 1}',
-      titleBadge: isToday,
-      subtitle: ref.watch(activeTripDayLabelerProvider).tbd
-          ? null
-          : DateFormat('EEE, MMM d, y').format(day),
-      trailing: stops > 0
-          ? Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.06),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                '$stops stop${stops == 1 ? '' : 's'}',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
-                ),
-              ),
-            )
-          : null,
+      leading: DayNumberSquare(number: index + 1, color: routeColor),
+      title: undated
+          ? 'DAY ${index + 1}'
+          : 'DAY ${index + 1} · '
+              '${DateFormat('EEE d MMM').format(day).toUpperCase()}',
+      badge: isToday ? 'TODAY' : null,
+      trailing:
+          stops > 0 ? '$stops ${stops == 1 ? 'stop' : 'stops'}' : 'No places',
       onTap: () {
         AppHaptics.tick();
         ref.read(allDaysModeProvider.notifier).state = false;
@@ -3764,94 +3662,74 @@ class _DayPickerSheetState extends ConsumerState<_DayPickerSheet> {
     );
   }
 
-  /// Shared row chrome: route-color accent fill + border when selected,
-  /// quiet otherwise — the same treatment as the day strip's chips.
+  /// One row: the day's square, its name in capitals, what it holds on the
+  /// right; the shown day sits on a pale band with a tick.
   Widget _pickerRow(
-    ThemeData theme, {
+    LinesPalette p, {
+    Key? key,
     required bool selected,
-    required Color accent,
     required Widget leading,
     required String title,
     String? subtitle,
-    Widget? trailing,
-    bool titleBadge = false,
+    String? trailing,
+    String? badge,
     required VoidCallback onTap,
   }) {
     return Material(
-      color: selected ? accent.withValues(alpha: 0.12) : Colors.transparent,
-      borderRadius: BorderRadius.circular(16),
+      key: key,
+      color: selected ? p.pale : Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
         onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color:
-                  selected ? accent.withValues(alpha: 0.7) : Colors.transparent,
-              width: 1.4,
-            ),
-          ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 10, 16, 10),
           child: Row(
             children: [
-              SizedBox(width: 24, child: Center(child: leading)),
-              const SizedBox(width: 10),
+              SizedBox(width: 28, child: Center(child: leading)),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
-                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          title,
-                          style: theme.textTheme.bodyLarge?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 15,
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: LinesType.button(p.ink, size: 17),
                           ),
                         ),
-                        if (titleBadge) ...[
-                          const SizedBox(width: 6),
+                        if (badge != null) ...[
+                          const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 6, vertical: 2),
+                                horizontal: 5, vertical: 1),
                             decoration: BoxDecoration(
-                              color:
-                                  Colors.green.shade600.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(999),
+                              color: p.ink,
+                              borderRadius: BorderRadius.circular(2),
                             ),
-                            child: Text(
-                              'Today',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: Colors.green.shade700,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 10,
-                              ),
-                            ),
+                            child: Text(badge,
+                                style: LinesType.button(p.surface, size: 11)),
                           ),
                         ],
                       ],
                     ),
                     if (subtitle != null)
-                      Text(
-                        subtitle,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurface
-                              .withValues(alpha: 0.6),
-                        ),
-                      ),
+                      Text(subtitle, style: LinesType.body(p.quiet, size: 13)),
                   ],
                 ),
               ),
               if (trailing != null) ...[
                 const SizedBox(width: 8),
-                trailing,
+                Text(trailing, style: LinesType.body(p.quiet, size: 14)),
               ],
-              if (selected) ...[
-                const SizedBox(width: 8),
-                Icon(Icons.check_rounded, size: 20, color: accent),
-              ],
+              SizedBox(
+                width: 30,
+                child: selected
+                    ? Icon(Icons.check_rounded, size: 20, color: p.ink)
+                    : null,
+              ),
             ],
           ),
         ),

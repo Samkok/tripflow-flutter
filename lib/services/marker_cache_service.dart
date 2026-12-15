@@ -250,6 +250,24 @@ class MarkerCacheService {
     return result;
   }
 
+  /// The All days map's small day dots (and hollow to-sort rings).
+  Future<MarkerBitmapResult> getDayDot({
+    required Color color,
+    required bool isDarkMode,
+    bool done = false,
+    bool hollow = false,
+  }) async {
+    final key = 'day_dot_${color.toARGB32()}_${isDarkMode}_${done}_$hollow';
+    if (_cache.containsKey(key)) {
+      _moveToEnd(key);
+      return _cache[key]!;
+    }
+    final result = await MarkerUtils.getDayDotMarker(
+        color: color, isDarkMode: isDarkMode, done: done, hollow: hollow);
+    _addToCache(key, result);
+    return result;
+  }
+
   /// Transit stop name labels, one bitmap per distinct name and theme.
   Future<MarkerBitmapResult> getStopLabel(String text,
       {required bool isDarkMode}) async {

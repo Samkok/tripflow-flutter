@@ -160,9 +160,11 @@ final tripDayLegendProvider = Provider<List<DayLegendEntry>>((ref) {
   final undated = ref.watch(activeTripDayLabelerProvider).tbd;
   final hidden =
       effectiveHiddenDays(ref.watch(hiddenTripDaysProvider), stopsByDay.keys);
+  // Every day of the trip, empty ones included (board App-21 shows
+  // "[4] 0"): an empty day is the obvious home for places still to sort.
   return [
     for (var i = 0; i < axis.length; i++)
-      if (stopsByDay[axis[i]] case final stops?)
+      if (stopsByDay[axis[i]] ?? const <LocationModel>[] case final stops)
         DayLegendEntry(
           day: axis[i],
           number: i + 1,
@@ -172,7 +174,7 @@ final tripDayLegendProvider = Provider<List<DayLegendEntry>>((ref) {
             '${stops.length} ${stops.length == 1 ? 'place' : 'places'}',
           ].join(': '),
           stops: stops.length,
-          visible: !hidden.contains(axis[i]),
+          visible: stops.isNotEmpty && !hidden.contains(axis[i]),
         ),
   ];
 });
@@ -369,99 +371,62 @@ String? dayIsoFromAllDaysMarker(String markerId) {
   return parts.length == 3 ? parts[1] : null;
 }
 
-/// Markers for All-days mode: the same numbered, name-labeled marker style as
-/// single-day view (bitmaps via [MarkerCacheService]), tinted per day. The
-/// place name is BAKED INTO the bitmap, so it's always visible next to the
-/// pin — independent of the "show place names" info-window toggle. Numbering
-/// restarts per day (1..n within each day's stops).
+/// Markers for All-days mode (board App-21): every place as a small dot in
+/// its day's colour (a tick when done), and the places still to sort (no
+/// day) as hollow ink rings. No names or numbers: the map shows the shape
+/// of the trip; a tap opens the place's sheet.
 final allDaysMarkersProvider = FutureProvider<Set<Marker>>((ref) async {
   if (!ref.watch(allDaysModeProvider)) return const {};
   final stopsByDay = ref.watch(allDayStopsProvider);
   final colors = ref.watch(tripDayColorsProvider);
-  final axis = ref.watch(activeTripDayAxisProvider);
   final isDarkMode = ref.watch(themeProvider) == ThemeMode.dark;
-
   final markerCache = MarkerCacheService();
-  // Numbers only on the day whose route has been optimized (its stops are
-  // in route order, see allDayStopsProvider); every other day's pins carry
-  // a plain dot — an unordered day has no "stop 3".
-  final routeActive =
-      ref.watch(tripProvider.select((s) => s.optimizedRoute.isNotEmpty));
-  final optimizedDay =
-      routeActive ? _dayKey(ref.watch(selectedDateProvider)) : null;
 
-  // Numbering is order-dependent per day → compute all specs synchronously,
-  // THEN rasterize every bitmap in PARALLEL. The serial awaits here were
-  // why tapping "All" left the map bare for seconds: every location of
-  // every day queued one-by-one through the canvas→PNG pipeline.
-  final specs = <({
-    LocationModel loc,
-    DateTime day,
-    int number,
-    Color color,
-    String dayLabel,
-  })>[];
-  final undated = ref.watch(activeTripDayLabelerProvider).tbd;
+  // Built in parallel: serial awaits left the map bare for seconds on a
+  // long trip (one canvas→PNG round-trip per place, back to back).
+  final specs = <({LocationModel loc, DateTime? day, Color color})>[];
   for (final entry in stopsByDay.entries) {
-    final day = entry.key;
-    final color = colors[day] ?? kDayRouteColors.first;
-    final dayIndex = axis.indexOf(day) + 1;
-    final dayLabel = undated
-        ? 'Day $dayIndex'
-        : 'Day $dayIndex · ${DateFormat('MMM d').format(day)}';
-    // Done stops render with the done treatment (marker number -2, matching
-    // the single-day map) and don't consume a sequence number, so the
-    // remaining stops still read 1..n.
-    var seq = 0;
+    final color = colors[entry.key] ?? kDayRouteColors.first;
     for (final loc in entry.value) {
-      if (!loc.isDone) seq++;
-      specs.add((
-        loc: loc,
-        day: day,
-        number: loc.isDone ? -2 : seq,
-        color: color,
-        dayLabel: dayLabel,
-      ));
+      specs.add((loc: loc, day: entry.key, color: color));
     }
   }
-
-  final results = await Future.wait(specs.map((spec) {
-    // Amber + caution line when Google lists no hours for that weekday —
-    // a "might", never a verdict (Places hours are often stale).
-    final mightBeClosed =
-        !undated && !spec.loc.isDone && spec.loc.mightBeClosedOn(spec.day);
-    return markerCache.getNumberedMarker(
-      isStart: false,
-      number: spec.number,
-      showNumber: optimizedDay != null && spec.day == optimizedDay,
-      name: spec.loc.name,
-      backgroundColor: spec.color,
-      textColor: Colors.white,
-      isDarkMode: isDarkMode,
-      isSkipped: false,
-      isDone: spec.loc.isDone,
-      // Day colour wins over status here: a done stop keeps its day's tint
-      // (with the check glyph) instead of turning green.
-      statusColors: false,
-      warningLine: mightBeClosed ? 'Might be closed this day' : null,
-    );
-  }));
+  // The places to sort, unless the ended trip's leftovers preview is on
+  // (it shows only those).
+  if (!ref.watch(unvisitedPreviewActiveProvider)) {
+    for (final loc in ref.watch(unscheduledPlacesProvider)) {
+      specs.add((loc: loc, day: null, color: kDayRouteColors.first));
+    }
+  }
+  final results = await Future.wait(specs.map((spec) => markerCache.getDayDot(
+        color: spec.color,
+        isDarkMode: isDarkMode,
+        done: spec.loc.isDone,
+        hollow: spec.day == null,
+      )));
 
   final markers = <Marker>{};
   for (var i = 0; i < specs.length; i++) {
     final spec = specs[i];
     final result = results[i];
     markers.add(Marker(
-      markerId: MarkerId('$kAllDaysMarkerIdPrefix${spec.day.toIso8601String()}'
+      markerId: MarkerId('$kAllDaysMarkerIdPrefix'
+          '${spec.day?.toIso8601String() ?? kAllDaysToSortKey}'
           '|${spec.loc.id}'),
       position: spec.loc.coordinates,
       icon: result.bitmap,
       anchor: result.anchor,
-      infoWindow: InfoWindow(title: spec.loc.name, snippet: spec.dayLabel),
+      // Places to sort sit under the days' dots where they overlap.
+      zIndexInt: spec.day == null ? 1 : 2,
+      // The tap opens the place's sheet (map_widget), no platform box.
+      infoWindow: InfoWindow.noText,
     ));
   }
   return markers;
 });
+
+/// The day slot of an All-days marker id for a place still to sort.
+const kAllDaysToSortKey = 'to-sort';
 
 /// The All-days markers for the days the legend shows. Bitmaps are built for
 /// every day once ([allDaysMarkersProvider]); hiding a day only filters
