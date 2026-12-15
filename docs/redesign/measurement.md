@@ -1,0 +1,33 @@
+# Measuring the plan (build step 1)
+
+Added 2026-12-15 on branch `redesign/ux-flow`. Event names are sent to Google Analytics through `lib/services/analytics_service.dart`; no place or trip names are ever sent.
+
+## New events
+
+| Event | When | Parameters |
+|---|---|---|
+| `stop_done` | Stops are ticked done | `count`, `on_trip_day` (1 when it happens on one of the trip's own days), `source` (card, sheet, select, arrival) |
+| `stop_undone` | A done tick is taken back | `count` |
+| `leg_opened` | The travel sheet between two stops opens | `source` (map, list) |
+| `leg_mode_changed` | One leg's travel mode is changed | `mode` (walk, transit, drive, bike, moto) |
+| `leg_route_changed` | Another route option is picked for one leg | |
+| `buddy_invited` | A buddy is added or invited | `permission` (write, read), `result` (added, invited) |
+| `map_trip_switched` | The map starts showing another trip | `source` (open_on_map, switch_sheet, trip_page, no_trip, other) |
+| `trip_exported` | The trip is exported | `format` (pdf, csv); route cards keep their own events |
+| `trip_day_opened` | The app is opened on one of a trip's days, once per trip per day | `day_number` |
+| `traveller_activated` | See below, once per install | |
+| `on_trip_traveller` | See below, once per trip | |
+
+## The two travellers
+
+**Activated traveller.** The install's first route (a successful Optimize) came in its first app session. Counted on the phone: the session counter the review prompt already keeps, and a flag for the first route. Event: `traveller_activated`.
+
+**On-trip traveller.** The app was opened on two or more of one trip's own days, and a stop of that trip was marked done on one of them. Counted on the phone: the days each running trip was opened on, and the done tick. Event: `on_trip_traveller`.
+
+Undated trips have no trip days, so they never count toward the second one.
+
+## Wording fixed in the same step
+
+- After the first place: "First place saved! Add one more, then Optimize puts them in order" (Optimize needs two places, the old toast said "Add 2 more").
+- "Remove from trip" no longer points to the old "Add Locations to Trip" picker; it says to pick "No trip" in the map's trip switcher.
+- Lifecycle emails: "Save two or more places", the first five places and Optimize are free, Pro adds unlimited places. The email function must be deployed for this to reach anyone.

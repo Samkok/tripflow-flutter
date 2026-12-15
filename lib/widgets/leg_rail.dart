@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/optimized_map_overlay_provider.dart';
 import '../models/location_model.dart';
+import '../services/analytics_service.dart';
 import '../models/transit_fare.dart';
 import '../utils/line_badge_colors.dart';
 import '../utils/marker_utils.dart';
@@ -213,6 +214,7 @@ class LegRail extends ConsumerWidget {
         // Same request bus the map's leg chips use — MapScreen owns the
         // sheet (this list lives inside it).
         final distance = ((legData['distance'] as num?) ?? 0).toDouble();
+        AnalyticsService.instance.legOpened('list');
         ref.read(routeLegSheetRequestProvider.notifier).state =
             RouteLegSheetRequest(
           origin: from,

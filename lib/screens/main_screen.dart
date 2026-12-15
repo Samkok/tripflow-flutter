@@ -9,6 +9,7 @@ import 'package:voyza/providers/location_provider.dart';
 import 'package:voyza/providers/onboarding_provider.dart';
 import 'package:voyza/services/trip_link_service.dart';
 import 'package:voyza/services/trip_rollover_service.dart';
+import 'package:voyza/services/traveller_milestones.dart';
 import 'package:voyza/widgets/app_toast.dart';
 import 'dart:ui';
 import 'package:voyza/screens/trip_screen.dart';
@@ -83,6 +84,12 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       // Ongoing trips with "carry unvisited places forward" on: move what
       // wasn't visited on past days to today (once per trip per day).
       if (mounted) unawaited(TripRolloverService.runIfDue(ref));
+      // The app opened on one of a trip's own days (the on-trip traveller,
+      // flow plan section 5). Resumes are counted in main.dart.
+      if (mounted) {
+        unawaited(TravellerMilestones.appOpened(
+            ref.read(userTripsProvider).valueOrNull ?? const []));
+      }
       // Who goes first — see FirstRunCoordinator. The consent/notice, but
       // only once there is a trip; on an empty home it waits for the first
       // one (the listener in build). Then, on ads builds, Apple's tracking

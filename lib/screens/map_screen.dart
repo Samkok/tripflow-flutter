@@ -714,7 +714,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
         ),
       );
       if (markDone == true && mounted) {
-        await ref.read(tripProvider.notifier).markLocationsAsDone({arrived.id});
+        await ref
+            .read(tripProvider.notifier)
+            .markLocationsAsDone({arrived.id}, source: 'arrival');
         if (mounted) {
           AppToast.success(context, '${arrived.name} marked as done ✓');
         }

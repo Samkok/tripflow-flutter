@@ -758,7 +758,8 @@ class LocationDetailSheet extends ConsumerWidget {
                   if (updatedLocation.isDone) {
                     notifier.unmarkLocationsAsDone({updatedLocation.id});
                   } else {
-                    notifier.markLocationsAsDone({updatedLocation.id});
+                    notifier.markLocationsAsDone({updatedLocation.id},
+                        source: 'sheet');
                   }
                 },
               ),

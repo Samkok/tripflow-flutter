@@ -82,8 +82,8 @@ class LocationAddService {
         if (usedAfter != 1) return;
         await Future.delayed(const Duration(milliseconds: 1900));
         if (context.mounted) {
-          AppToast.info(
-              context, 'First place saved! ✨ Add 2 more to unlock Optimize');
+          AppToast.info(context,
+              'First place saved! ✨ Add one more, then Optimize puts them in order');
         }
       }());
     } catch (_) {

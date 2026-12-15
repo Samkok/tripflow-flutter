@@ -10,6 +10,7 @@ import 'package:voyza/providers/theme_provider.dart';
 import '../providers/trip_provider.dart';
 import 'building_outline_provider.dart';
 import '../providers/debounced_settings_provider.dart';
+import '../services/analytics_service.dart';
 import '../services/marker_cache_service.dart';
 import '../utils/zone_utils.dart';
 import '../utils/place_tags.dart';
@@ -1222,6 +1223,7 @@ final routeInfoMarkersProvider = FutureProvider<Set<Marker>>((ref) async {
         zIndex: 100,
         consumeTapEvents: true,
         onTap: () {
+          AnalyticsService.instance.legOpened('map');
           ref.read(routeLegSheetRequestProvider.notifier).state =
               RouteLegSheetRequest(
             origin: fromLoc,
@@ -1283,6 +1285,7 @@ void _onLegGeometryTap(Ref ref, String tappedId, int legIndex) {
     legIndex: legIndex,
   );
   if (request != null) {
+    AnalyticsService.instance.legOpened('map');
     ref.read(routeLegSheetRequestProvider.notifier).state = request;
   }
 }

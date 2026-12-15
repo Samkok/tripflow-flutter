@@ -7,6 +7,7 @@ import '../providers/map_ui_state_provider.dart';
 import '../providers/optimized_map_overlay_provider.dart'
     show RouteLegSheetRequest, formatLegDuration, routeLegSheetRequestFor;
 import '../providers/trip_provider.dart';
+import '../services/analytics_service.dart';
 import '../services/multi_modal_router.dart';
 import '../utils/external_app_links.dart';
 import '../utils/line_badge_colors.dart';
@@ -353,6 +354,7 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
       if (ok) _appliedAltIndex = index;
     });
     if (ok) {
+      AnalyticsService.instance.legRouteChanged();
       // Sheet stays open on purpose: picking a route is a comparison flow,
       // and the map updates live behind the sheet.
       AppToast.success(context, 'Route updated');
@@ -391,6 +393,7 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
     if (!mounted) return;
     setState(() => _switching = null);
     if (ok) {
+      AnalyticsService.instance.legModeChanged(mode);
       if (ModalRoute.of(context)?.isCurrent ?? true) {
         Navigator.of(context).pop();
       }

@@ -35,6 +35,8 @@ import '../services/day_distribution/distribution_models.dart';
 import '../services/day_distribution/model_bridge.dart';
 import 'trip_collaborator_provider.dart';
 import 'onboarding_checklist_provider.dart';
+import 'user_trip_provider.dart';
+import '../services/traveller_milestones.dart';
 
 class TripState {
   final List<LocationModel> pinnedLocations;
@@ -681,7 +683,10 @@ class TripNotifier extends StateNotifier<TripState> {
     }
   }
 
-  Future<void> markLocationsAsDone(Set<String> locationIds) async {
+  /// [source] says where the tick came from: card, sheet, select or
+  /// arrival (analytics only).
+  Future<void> markLocationsAsDone(Set<String> locationIds,
+      {String source = 'card'}) async {
     final hasAccess = await _hasWriteAccess();
     if (!hasAccess) {
       debugPrint('markLocationsAsDone: Permission denied');
@@ -721,6 +726,32 @@ class TripNotifier extends StateNotifier<TripState> {
     }
 
     _maybePromptForReviewAfterDayCompletion(affectedDates, locationIds);
+    _logStopsDone(locationIds, source);
+  }
+
+  /// stop_done, and the on-trip traveller check, for the trip the ticked
+  /// stops belong to.
+  void _logStopsDone(Set<String> locationIds, String source) {
+    try {
+      final tripIds = {
+        for (final l in state.pinnedLocations)
+          if (locationIds.contains(l.id) && l.tripId != null) l.tripId!,
+      };
+      final trips = _ref.read(userTripsProvider).valueOrNull ?? const [];
+      Trip? trip;
+      for (final t in trips) {
+        if (tripIds.contains(t.id)) trip = t;
+      }
+      AnalyticsService.instance.stopDone(
+        count: locationIds.length,
+        onTripDay: trip != null &&
+            TravellerMilestones.tripDayNumber(trip, DateTime.now()) != null,
+        source: source,
+      );
+      unawaited(TravellerMilestones.stopDone(trip));
+    } catch (_) {
+      // Analytics never breaks the tick.
+    }
   }
 
   /// Fires the in-app review request when the user just finished the last
@@ -786,6 +817,7 @@ class TripNotifier extends StateNotifier<TripState> {
     );
     selectLeg(null);
 
+    AnalyticsService.instance.stopUndone(locationIds.length);
     final repository = _ref.read(locationRepositoryProvider);
     for (final id in locationIds) {
       try {
@@ -2162,6 +2194,7 @@ class TripNotifier extends StateNotifier<TripState> {
               .mark(ChecklistStep.optimizeRoute);
         }
         await ReviewPromptService.instance.recordSuccessfulOptimize();
+        unawaited(TravellerMilestones.routeMade());
         await _maybeSignalReviewPrompt();
         // Plan Card: once EVERY day of the active trip has been optimized,
         // the plan is "done" — the pre-trip social-currency moment.

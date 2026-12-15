@@ -61,7 +61,7 @@ class TripBuddyService {
     }
 
     try {
-      return await _addBuddyInner(
+      final result = await _addBuddyInner(
         context,
         ref,
         tripId: tripId,
@@ -70,6 +70,12 @@ class TripBuddyService {
         permission: permission,
         inviteWithoutAsking: inviteWithoutAsking,
       );
+      if (result.status == BuddyAddStatus.added ||
+          result.status == BuddyAddStatus.invited) {
+        AnalyticsService.instance
+            .buddyInvited(permission: permission, result: result.status.name);
+      }
+      return result;
     } catch (e) {
       debugPrint('TripBuddyService.addBuddy: $e');
       return const BuddyAddResult(BuddyAddStatus.error,
@@ -180,7 +186,7 @@ class TripBuddyService {
       return BuddyAddResult(
           BuddyAddStatus.invited,
           '$normalized hasn\'t verified their email yet — they\'ll join '
-              'this trip automatically once they do.');
+          'this trip automatically once they do.');
     }
     return BuddyAddResult(
         BuddyAddStatus.invited,

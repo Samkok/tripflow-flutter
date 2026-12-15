@@ -137,6 +137,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         tripName: _trip.name,
         dayLabeler: _labeler,
       );
+      AnalyticsService.instance.tripExported('csv');
     } on MissingPluginException {
       if (mounted) AppToast.error(context, 'Sharing is not available here.');
     } catch (e) {
@@ -168,6 +169,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         locations: places,
         shareOrigin: origin,
       );
+      AnalyticsService.instance.tripExported('pdf');
     } catch (e) {
       debugPrint('_exportItinerary: $e');
       if (mounted) {

@@ -79,6 +79,11 @@ void main() {
       (tester) async {
     final a = sampleTrip(id: 'a', name: 'Taipei');
     final b = sampleTrip(id: 'b', name: 'Tokyo', start: DateTime(2026, 11, 2));
+    final switched = <Object?>[];
+    AnalyticsService.debugOnFire = (name, p) {
+      if (name == 'map_trip_switched') switched.add(p?['source']);
+    };
+    addTearDown(() => AnalyticsService.debugOnFire = null);
     final h = await _open(tester, trips: [a, b], onMap: 'a');
 
     expect(find.text('Taipei'), findsOneWidget);
@@ -91,6 +96,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(h.mapTrip.state, 'b');
+    expect(switched, ['switch_sheet'], reason: 'map_trip_switched says so');
     expect(h.container.read(mainTabRequestProvider), mapTabIndex);
     expect(find.text('Show on the map'), findsNothing,
         reason: 'the sheet closes after the switch');

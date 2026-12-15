@@ -17,6 +17,7 @@ import 'providers/theme_provider.dart';
 import 'providers/onboarding_checklist_provider.dart';
 import 'providers/trip_collaborator_provider.dart';
 import 'providers/local_active_trip_provider.dart';
+import 'providers/user_trip_provider.dart';
 import 'providers/subscription_provider.dart';
 import 'providers/auth_provider.dart';
 
@@ -39,6 +40,7 @@ import 'services/tracking_permission.dart';
 import 'repositories/location_repository.dart';
 import 'providers/location_provider.dart';
 import 'services/trip_rollover_service.dart';
+import 'services/traveller_milestones.dart';
 import 'services/test_traffic_service.dart';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -411,6 +413,9 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
       // diff-fetch — members' edits and deletes land now, not at the next
       // cold start. No-op for guests.
       unawaited(_reconcileLocationsOnResume());
+      // Opened again on one of a trip's own days (on-trip traveller).
+      final trips = ref.read(userTripsProvider).valueOrNull;
+      if (trips != null) unawaited(TravellerMilestones.appOpened(trips));
       // Write access for the trip on the map may have been decided while
       // offline; ask again now. Cold start delivers a 'resumed' before the
       // prefs cache exists — nothing to re-ask then.

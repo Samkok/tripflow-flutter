@@ -893,9 +893,9 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
 
   /// Confirms and detaches this location from its current trip — the
   /// location itself is preserved, only its `trip_id` is cleared, after
-  /// which it shows up in the "Add Locations to Trip" picker as
-  /// unassigned. The Undo snackbar action re-attaches it to the trip it
-  /// just left.
+  /// which it waits under "No trip" on the map (switch the map's trip),
+  /// where its sheet can add it to a trip again. The Undo snackbar action
+  /// re-attaches it to the trip it just left.
   void _showRemoveFromTripDialog(
       BuildContext context, WidgetRef ref, String? activeTripId) {
     if (activeTripId == null) return;
@@ -909,7 +909,8 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
           title: const Text('Remove from trip'),
           content: Text(
               'Remove "${location.name}" from this trip? The location will '
-              'still be saved — you can add it back from "Add Locations to Trip" later.'),
+              'stay saved without a trip: pick "No trip" in the map\'s trip '
+              'switcher to find it and add it to a trip again.'),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),

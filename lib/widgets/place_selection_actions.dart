@@ -239,7 +239,9 @@ Future<void> moveSelectedPlacesToTrip(
 
 void markSelectedPlacesDone(WidgetRef ref) {
   final selectedIds = ref.read(selectedLocationsProvider);
-  ref.read(tripProvider.notifier).markLocationsAsDone(selectedIds);
+  ref
+      .read(tripProvider.notifier)
+      .markLocationsAsDone(selectedIds, source: 'select');
   clearPlaceSelection(ref);
 }
 

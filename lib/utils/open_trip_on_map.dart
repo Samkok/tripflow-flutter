@@ -10,6 +10,7 @@ import '../providers/map_ui_state_provider.dart';
 import '../providers/onboarding_checklist_provider.dart';
 import '../providers/onboarding_provider.dart';
 import '../providers/trip_provider.dart';
+import '../services/analytics_service.dart';
 import 'trip_dates.dart';
 
 /// Index of the Map tab on the home screen.
@@ -21,11 +22,14 @@ const int mapTabIndex = 1;
 ///
 /// The previous trip's pins and route leave `TripNotifier` at once; the new
 /// trip's pins arrive through the locations stream (it restarts on the id).
-/// Checklist step 3 is the same moment, recorded silently.
-Future<bool> setMapTrip(WidgetRef ref, Trip trip) async {
+/// Checklist step 3 is the same moment, recorded silently. [source] names
+/// the door for the map_trip_switched event.
+Future<bool> setMapTrip(WidgetRef ref, Trip trip,
+    {String source = 'other'}) async {
   if (ref.read(localActiveTripIdProvider) == trip.id) return false;
   ref.read(tripProvider.notifier).clearTrip();
   await ref.read(localActiveTripIdProvider.notifier).setActiveTrip(trip.id);
+  AnalyticsService.instance.mapTripSwitched(source);
   await ref
       .read(checklistProvider.notifier)
       .mark(ChecklistStep.activateTrip, silent: true);
@@ -39,13 +43,15 @@ Future<void> showNoTripOnMap(WidgetRef ref, {DateTime? now}) async {
   if (ref.read(localActiveTripIdProvider) == null) return;
   ref.read(tripProvider.notifier).clearTrip();
   await ref.read(localActiveTripIdProvider.notifier).deactivateTrip();
+  AnalyticsService.instance.mapTripSwitched('no_trip');
   ref.read(allDaysModeProvider.notifier).state = false;
   ref.read(selectedDateProvider.notifier).state = dayKey(now ?? DateTime.now());
 }
 
 /// [setMapTrip], then the landing day and the Map tab.
-Future<void> openTripOnMap(WidgetRef ref, Trip trip, {DateTime? now}) async {
-  await setMapTrip(ref, trip);
+Future<void> openTripOnMap(WidgetRef ref, Trip trip,
+    {DateTime? now, String source = 'open_on_map'}) async {
+  await setMapTrip(ref, trip, source: source);
   requestMapForTrip(ref, trip, now: now);
 }
 
@@ -54,7 +60,7 @@ Future<void> openTripOnMap(WidgetRef ref, Trip trip, {DateTime? now}) async {
 /// its pins to land so the action sees them. Bounded: an empty trip has
 /// nothing to wait for, and a stalled stream gives up after two seconds.
 Future<void> ensureMapTrip(WidgetRef ref, Trip trip) async {
-  if (!await setMapTrip(ref, trip)) return;
+  if (!await setMapTrip(ref, trip, source: 'trip_page')) return;
   bool hasPins(TripState s) =>
       s.pinnedLocations.any((l) => l.tripId == trip.id);
   if (hasPins(ref.read(tripProvider))) return;

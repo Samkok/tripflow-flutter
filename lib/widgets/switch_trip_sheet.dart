@@ -219,7 +219,7 @@ class SwitchTripSheet extends ConsumerWidget {
           onTap: onMap
               ? () => Navigator.of(context).pop()
               : () async {
-                  await openTripOnMap(ref, trip);
+                  await openTripOnMap(ref, trip, source: 'switch_sheet');
                   if (context.mounted) Navigator.of(context).pop();
                 },
         );

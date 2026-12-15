@@ -301,6 +301,61 @@ class AnalyticsService {
   void routeCleared({required bool preview}) =>
       _fire('route_cleared', {'kind': preview ? 'point_to_point' : 'day'});
 
+  // ── On the trip (flow plan, section 5) ───────────────────────────────
+
+  /// [count] stops were marked done at once. [onTripDay]: it happened on
+  /// one of the trip's own days. [source] = card, sheet, select, arrival.
+  void stopDone(
+          {required int count,
+          required bool onTripDay,
+          required String source}) =>
+      _fire('stop_done', {
+        'count': count,
+        'on_trip_day': onTripDay ? 1 : 0,
+        'source': source,
+      });
+
+  /// [count] stops lost their done tick (Undo or Unmark).
+  void stopUndone(int count) => _fire('stop_undone', {'count': count});
+
+  /// The travel sheet between two stops opened. [source] = map, list.
+  void legOpened(String source) => _fire('leg_opened', {'source': source});
+
+  /// The travel mode of one leg was changed. [mode] = walk, transit, drive,
+  /// bike or moto.
+  void legModeChanged(String mode) => _fire('leg_mode_changed', {'mode': mode});
+
+  /// Another route option was picked for one leg.
+  void legRouteChanged() => _fire('leg_route_changed');
+
+  /// A buddy was asked to plan a trip together. [permission] = write or
+  /// read; [result] = added (already had an account) or invited (email).
+  void buddyInvited({required String permission, required String result}) =>
+      _fire('buddy_invited', {'permission': permission, 'result': result});
+
+  /// The map started showing another trip. [source] = where the switch
+  /// came from (open_on_map, switch_sheet, ...).
+  void mapTripSwitched(String source) =>
+      _fire('map_trip_switched', {'source': source});
+
+  /// The trip was exported. [format] = pdf or csv (route cards have their
+  /// own events).
+  void tripExported(String format) =>
+      _fire('trip_exported', {'format': format});
+
+  /// The app was opened on one of a trip's own days. Fired once per trip
+  /// per calendar day; [dayNumber] is 1-based.
+  void tripDayOpened(int dayNumber) =>
+      _fire('trip_day_opened', {'day_number': dayNumber});
+
+  /// THE ACTIVATED TRAVELLER: the first route came in the first session.
+  /// Fired once per install (TravellerMilestones).
+  void travellerActivated() => _fire('traveller_activated');
+
+  /// THE ON-TRIP TRAVELLER: opened the app on two or more of one trip's
+  /// days and marked a stop done there. Fired once per trip.
+  void onTripTraveller() => _fire('on_trip_traveller');
+
   // ── Friction ─────────────────────────────────────────────────────────
 
   /// A getting-started checklist step was tapped. [step] = createTrip,
