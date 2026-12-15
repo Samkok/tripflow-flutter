@@ -89,4 +89,42 @@ void main() {
       DateTime(2026, 10, 6),
     );
   });
+
+  group('cold start', () {
+    final now = DateTime(2026, 9, 28, 9);
+    final today = DateTime(2026, 9, 28);
+
+    test('a trip not underway moves the map off today to its own day', () {
+      expect(
+        mapStartDayFor(trip(start: start, end: end),
+            selected: today, now: now, placeDays: {DateTime(2026, 10, 7)}),
+        DateTime(2026, 10, 7),
+      );
+    });
+
+    test('a day already picked is kept', () {
+      expect(
+        mapStartDayFor(trip(start: start, end: end),
+            selected: DateTime(2026, 10, 6), now: now),
+        isNull,
+      );
+    });
+
+    test('a trip underway stays on today', () {
+      expect(
+        mapStartDayFor(trip(start: start, end: end),
+            selected: DateTime(2026, 10, 8), now: DateTime(2026, 10, 8, 7)),
+        isNull,
+      );
+    });
+
+    test('an undated trip (day anchor) opens on its first day', () {
+      final anchor = DateTime(2100, 1, 1);
+      expect(
+        mapStartDayFor(trip(start: anchor, end: DateTime(2100, 1, 3)),
+            selected: today, now: now),
+        anchor,
+      );
+    });
+  });
 }

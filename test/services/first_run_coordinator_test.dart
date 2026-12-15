@@ -5,18 +5,31 @@ void main() {
   test('tracking waits a session when consent was just asked', () {
     expect(
         FirstRunCoordinator.shouldAskTracking(
-            adsMeasurement: true, hasTrip: true, consentShownThisSession: true),
+            adsMeasurement: true,
+            hasTrip: true,
+            hasMadeRoute: true,
+            consentShownThisSession: true),
         isFalse);
     expect(
         FirstRunCoordinator.shouldAskTracking(
             adsMeasurement: true,
             hasTrip: true,
+            hasMadeRoute: true,
             consentShownThisSession: false),
         isTrue);
     expect(
         FirstRunCoordinator.shouldAskTracking(
             adsMeasurement: true,
+            hasTrip: true,
+            hasMadeRoute: false,
+            consentShownThisSession: false),
+        isFalse,
+        reason: 'never before the first route or ahead of the notice');
+    expect(
+        FirstRunCoordinator.shouldAskTracking(
+            adsMeasurement: true,
             hasTrip: false,
+            hasMadeRoute: true,
             consentShownThisSession: false),
         isFalse);
   });
@@ -45,6 +58,19 @@ void main() {
         FirstRunCoordinator.shouldAskConsentAfterRoute(
             armed: true, alreadyAsked: true),
         isFalse);
+  });
+
+  test('the map asks for location on its own only after the first route', () {
+    final run = FirstRunCoordinator.instance..reset();
+    expect(run.mayPromptLocation, isTrue);
+    run.consentArmedForFirstTrip = true;
+    expect(run.mayPromptLocation, isFalse,
+        reason: 'no route yet: a search must not pop the OS dialog');
+    run
+      ..consentArmedForFirstTrip = false
+      ..consentShown = true;
+    expect(run.mayPromptLocation, isFalse);
+    run.reset();
   });
 
   test('reset clears the session facts', () {

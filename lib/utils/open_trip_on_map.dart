@@ -95,6 +95,30 @@ void requestMapForTrip(WidgetRef ref, Trip trip,
   ref.read(mainTabRequestProvider.notifier).state = mapTabIndex;
 }
 
+/// Cold start (flow plan 4.3, "the map opens on the trip's own day"): the
+/// map's day starts as today, an empty "Off plan" day for a trip that is
+/// not underway. Moves it to [trip]'s own day; see [mapStartDayFor].
+void alignMapDayAtStart(WidgetRef ref, Trip trip) {
+  final day = mapStartDayFor(trip,
+      selected: ref.read(selectedDateProvider),
+      placeDays: _placeDaysOf(ref, trip.id));
+  if (day != null) ref.read(selectedDateProvider.notifier).state = day;
+}
+
+/// The day the map moves to at a cold start, or null to keep its day: only
+/// while the map is still on today (nobody picked a day yet) and [trip]'s
+/// own day ([mapLandingDayFor]) is another one.
+DateTime? mapStartDayFor(Trip trip,
+    {required DateTime selected,
+    DateTime? now,
+    Set<DateTime> placeDays = const {}}) {
+  final today = dayKey(now ?? DateTime.now());
+  if (dayKey(selected) != today) return null;
+  final landing = mapLandingDayFor(trip, now: now, placeDays: placeDays);
+  if (landing == null || landing == today) return null;
+  return landing;
+}
+
 /// The days of [tripId] that have at least one place planned on them.
 Set<DateTime> _placeDaysOf(WidgetRef ref, String tripId) {
   final rows = ref.read(savedLocationsProvider).valueOrNull ?? const [];

@@ -803,7 +803,7 @@ class _NearbyPlacesPickerSheetState extends State<NearbyPlacesPickerSheet> {
                         const SizedBox(width: 4),
                         Flexible(
                           child: Text(
-                            '${_formatDistance(place.distanceMeters)} from where you tapped',
+                            '${_formatDistance(place.distanceMeters)} from ${widget.aroundLabel}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodySmall?.copyWith(

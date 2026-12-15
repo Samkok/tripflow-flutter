@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -131,6 +133,43 @@ class _CardBody extends ConsumerStatefulWidget {
 
 class _CardBodyState extends ConsumerState<_CardBody> {
   bool _busy = false;
+
+  /// Brings a new result into view once the map's sheet has risen (the
+  /// card sits under the day's stops), centred: the sheet runs on under
+  /// the tab bar, so lining it up with the bottom edge hid half of it.
+  /// Cancelled with the card.
+  Timer? _reveal;
+
+  @override
+  void initState() {
+    super.initState();
+    _revealSoon();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CardBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.result, widget.result)) _revealSoon();
+  }
+
+  @override
+  void dispose() {
+    _reveal?.cancel();
+    super.dispose();
+  }
+
+  void _revealSoon() {
+    _reveal?.cancel();
+    _reveal = Timer(const Duration(milliseconds: 450), () {
+      if (!mounted) return;
+      Scrollable.ensureVisible(
+        context,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+        alignment: 0.5,
+      );
+    });
+  }
 
   void _close(String choice) {
     final result = widget.result;

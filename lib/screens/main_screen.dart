@@ -24,6 +24,8 @@ import 'package:voyza/providers/subscription_provider.dart';
 import 'package:voyza/screens/paywall_screen.dart';
 import 'package:voyza/providers/trip_provider.dart';
 import 'package:voyza/providers/user_trip_provider.dart';
+import 'package:voyza/utils/open_trip_on_map.dart';
+import 'package:voyza/providers/trip_listener_provider.dart';
 import 'package:voyza/widgets/analytics_consent_dialog.dart';
 import 'package:voyza/widgets/measurement_consent_dialog.dart';
 
@@ -88,11 +90,11 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         unawaited(TravellerMilestones.appOpened(
             ref.read(userTripsProvider).valueOrNull ?? const []));
       }
-      // Who goes first — see FirstRunCoordinator. The consent/notice, but
-      // only once there is a trip; on an empty home it waits for the first
-      // one (the listener in build). Then, on ads builds, Apple's tracking
-      // question — never in the session that just asked consent, and never
-      // before a trip exists.
+      // Who goes first — see FirstRunCoordinator. The consent/notice only
+      // once a route has been made; until then it waits for the first one
+      // (_runAfterRoute). Then, on ads builds, Apple's tracking question —
+      // never in the session that just asked consent, and never before the
+      // first route.
       final firstRun = FirstRunCoordinator.instance;
       final hasTrip =
           ref.read(userTripsProvider).valueOrNull?.isNotEmpty ?? false;
@@ -114,6 +116,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
           FirstRunCoordinator.shouldAskTracking(
             adsMeasurement: MeasurementConfig.adsMeasurement,
             hasTrip: hasTrip,
+            hasMadeRoute: hasRoute,
             consentShownThisSession: firstRun.consentShown,
           )) {
         await maybeAskTrackingPermission(context);
@@ -132,6 +135,23 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   /// Analytics names of the tabs, in [_widgetOptions] order.
   static const _tabNames = ['trips', 'map', 'settings'];
+
+  /// The map's day was moved to the trip's own day this session (once,
+  /// at the start; see [alignMapDayAtStart]).
+  bool _mapDayAligned = false;
+
+  /// Watched only until done: the map's trip and the places, then moves
+  /// the map's day to the trip's own day.
+  void _alignMapDayOnce() {
+    if (_mapDayAligned) return;
+    final trip = ref.watch(realtimeActiveTripProvider).valueOrNull;
+    final rows = ref.watch(savedLocationsProvider).valueOrNull;
+    if (trip == null || rows == null) return;
+    _mapDayAligned = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) alignMapDayAtStart(ref, trip);
+    });
+  }
 
   /// The prompts after a route, while they run (one run at a time).
   Future<void>? _afterRoute;
@@ -152,17 +172,23 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     if (!mounted || !context.mounted) return;
 
     final firstRun = FirstRunCoordinator.instance;
+    var asked = false;
     if (FirstRunCoordinator.shouldAskConsentAfterRoute(
         armed: firstRun.consentArmedForFirstTrip,
         alreadyAsked: firstRun.firstTripConsentAsked)) {
       firstRun.firstTripConsentAsked = true;
       final shown = await _askConsent();
       firstRun.consentShown = firstRun.consentShown || shown;
+      asked = shown;
       if (!mounted || !context.mounted) return;
       if (shown) await Future<void>.delayed(const Duration(milliseconds: 500));
     }
     if (!mounted || !context.mounted) return;
-    await _maybeShowOptimizeUpsell();
+    asked = await _maybeShowOptimizeUpsell() || asked;
+    // Nothing asked: the reward may take the slot (the map's plan card).
+    if (!asked && mounted) {
+      ref.read(afterRouteSlotProvider.notifier).state++;
+    }
   }
 
   /// Waits while the card after Optimize is on screen (until "Keep this
@@ -184,20 +210,22 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   /// Once per person, after a route by someone without Pro: the paywall
   /// they can close, framed on what they just saw. Marked as shown only
   /// when it is shown.
-  Future<void> _maybeShowOptimizeUpsell() async {
-    if (ref.read(isProProvider)) return;
+  /// True when it was shown.
+  Future<bool> _maybeShowOptimizeUpsell() async {
+    if (ref.read(isProProvider)) return false;
     final userId =
         ref.read(currentUserIdProvider) ?? await AnonymousUserService.id;
     final service = OnboardingService.instance;
     if (await service.hasCelebrated(
         userId, OnboardingMilestone.optimizeUpsell)) {
-      return;
+      return false;
     }
-    if (!mounted || !context.mounted || ref.read(isProProvider)) return;
+    if (!mounted || !context.mounted || ref.read(isProProvider)) return false;
     await service.markCelebrated(userId, OnboardingMilestone.optimizeUpsell);
     AnalyticsService.instance.paywallViewed('first_optimize');
-    if (!mounted || !context.mounted) return;
+    if (!mounted || !context.mounted) return false;
     await showPaywall(context, trigger: PaywallTrigger.firstOptimize);
+    return true;
   }
 
   /// The one-time measurement prompt for this build: consent in the EEA,
@@ -260,6 +288,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   @override
   Widget build(BuildContext context) {
+    _alignMapDayOnce();
     // Watch the sync manager so it re-evaluates when connectivity/auth changes,
     // ensuring the realtime subscription is re-established after reconnects.
     ref.watch(syncManagerProvider);

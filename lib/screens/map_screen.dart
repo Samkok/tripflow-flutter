@@ -13,6 +13,7 @@ import '../widgets/map_poi_sheet.dart';
 import '../services/map_poi_taps.dart';
 import 'package:voyza/core/haptics.dart';
 import 'package:voyza/core/lines.dart';
+import 'package:voyza/models/optimize_result.dart';
 import 'package:voyza/widgets/static_glow.dart';
 import 'package:voyza/widgets/clear_route_button.dart';
 import 'package:voyza/widgets/route_leg_sheet.dart';
@@ -78,6 +79,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
   late final MapPoiTaps _poiTaps = MapPoiTaps(_onPoiTap);
   bool _preparingShare = false;
   DraggableScrollableController? _sheetController;
+
+  /// The plan card is ready and waits for a route's free slot.
+  bool _planCardWaiting = false;
+
+  /// The trip and day the camera was last framed for ([_frameKey]).
+  String? _framedFor;
+  String _frameKey() =>
+      '${ref.read(localActiveTripIdProvider)}|${ref.read(selectedDateProvider)}';
   bool _isTrackingLocation = false;
   int? _highlightedLocationIndex;
 
@@ -319,8 +328,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// to the Map tab.
   void _openLocationGate() {
     // No automatic location prompt in the session that showed the consent
-    // prompt (My location still asks).
-    if (FirstRunCoordinator.instance.consentShown) return;
+    // prompt, nor before the first route (My location still asks).
+    if (!FirstRunCoordinator.instance.mayPromptLocation) return;
     _locationGateOpen = true;
     // From here on the OS dialog is allowed — the map is what the user is
     // looking at, so the request finally has context.
@@ -1078,7 +1087,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       day: ref.read(selectedDateProvider),
       initial: AddPlaceSegment.nearby,
       nearbyCenter: center,
-      nearbyCenterLabel: center == null ? null : 'this area of the map',
+      nearbyCenterLabel: center == null ? null : 'the middle of the map',
     );
   }
 
@@ -1333,11 +1342,36 @@ class _MapScreenState extends ConsumerState<MapScreen>
         // User deliberately switched to the map — an unambiguous
         // "I'm looking at the map now" signal.
         _openLocationGate();
+        // The trip or day changed while the map was out of sight (the
+        // cold-start move to the trip's own day): frame it now.
+        if (_framedFor != _frameKey()) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _updateCameraForCurrentDate();
+          });
+        }
       }
       // Battery: stop GPS + compass whenever the map tab is hidden and
       // restart them on return (see _syncSensorsToTabVisibility).
       _syncSensorsToTabVisibility(next == 1);
     });
+    // A route made on the map: the result card (the reward) sits under the
+    // day's stops, out of sight while the sheet is folded. Raise the sheet;
+    // the card scrolls itself into view.
+    ref.listen<OptimizeResult?>(optimizeResultProvider, (previous, next) {
+      if (next == null || identical(next, previous) || next.screen != 'map') {
+        return;
+      }
+      final ctrl = _sheetController;
+      if (ctrl == null || !ctrl.isAttached) return;
+      if (ctrl.size < 0.5) {
+        ctrl.animateTo(
+          0.85,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+
     // Location card's map button → collapse the plan sheet and fly to the
     // spot. Listen is safe: the tap happens on this (onstage) screen.
     ref.listen<MapZoomToLocationRequest?>(mapZoomToLocationRequestProvider,
@@ -1423,10 +1457,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
     // Plan Card: the active trip's plan just became fully optimized — the
     // pre-trip "my plan is ready" social-currency moment. Shown once per
-    // trip; this listener owns the shown flag (celebration pattern).
+    // trip; this listener owns the shown flag (celebration pattern). It
+    // waits for the route's free slot: after a route comes one thing at a
+    // time (flow plan 4.3), and a privacy question or the paywall takes
+    // the slot (MainScreen._runAfterRoute).
     ref.listen<int>(planCardReadyTrigger, (previous, next) {
       if (next <= (previous ?? 0)) return;
-      Future.delayed(const Duration(milliseconds: 1500), () async {
+      _planCardWaiting = true;
+    });
+    ref.listen<int>(afterRouteSlotProvider, (previous, next) {
+      if (next <= (previous ?? 0) || !_planCardWaiting) return;
+      _planCardWaiting = false;
+      Future.delayed(const Duration(milliseconds: 300), () async {
         if (!mounted) return;
         final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
         if (trip == null) return;
@@ -2416,6 +2458,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// dialog or snackbar the way the manual "My location" FAB does.
   void _updateCameraForCurrentDate() {
     if (_mapController == null) return;
+    _framedFor = _frameKey();
     final locations = ref.read(locationsForSelectedDateProvider);
     if (locations.isNotEmpty) {
       _zoomToFitTrip();

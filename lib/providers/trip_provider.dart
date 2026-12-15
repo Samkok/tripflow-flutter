@@ -2860,7 +2860,9 @@ class TripNotifier extends StateNotifier<TripState> {
         }
         await ReviewPromptService.instance.recordSuccessfulOptimize();
         unawaited(TravellerMilestones.routeMade());
-        await _maybeSignalReviewPrompt();
+        // No review prompt here: flow plan, "the review prompt after a
+        // finished day" (_maybePromptForReviewAfterDayCompletion). After a
+        // route comes one thing at a time (MainScreen._runAfterRoute).
         // Plan Card: once EVERY day of the active trip has been optimized,
         // the plan is "done" — the pre-trip social-currency moment.
         if (optimizeSucceeded) {
@@ -3271,6 +3273,11 @@ final optimizeResultProvider = StateProvider<OptimizeResult?>((ref) => null);
 /// Bumped after every successful Optimize, for the prompts that follow a
 /// route (MainScreen runs them one at a time, after the result card).
 final routeMadeTriggerProvider = StateProvider<int>((ref) => 0);
+
+/// Bumped by MainScreen when the prompts after a route asked nothing (no
+/// privacy question, no paywall): the route's one free slot for a reward,
+/// the plan card (flow plan 4.3: one thing at a time after a route).
+final afterRouteSlotProvider = StateProvider<int>((ref) => 0);
 
 /// Set (to the offending stop count) when an optimize attempt was refused
 /// because the day exceeds [MultiModalRouter.maxRoutableStopsPerDay].

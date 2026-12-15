@@ -334,7 +334,9 @@ class _PlanCardDialogState extends State<_PlanCardDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('🏅', style: TextStyle(fontSize: 44)),
+            // An icon, not an emoji: the medal emoji drew as a missing
+            // glyph under the Lines fonts on iOS.
+            Icon(Icons.task_alt, size: 44, color: theme.colorScheme.onSurface),
             const SizedBox(height: 10),
             Text(
               'Your ${widget.tripName} plan is ready',

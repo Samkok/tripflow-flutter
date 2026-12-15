@@ -405,7 +405,10 @@ class _CreateTripScreenState extends ConsumerState<CreateTripScreen> {
             ),
             child: Row(
               children: [
-                Icon(Icons.radio_button_checked,
+                Icon(
+                    _picked?.placeId == p.placeId
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked,
                     size: 18,
                     color: _picked?.placeId == p.placeId
                         ? lines.ink
