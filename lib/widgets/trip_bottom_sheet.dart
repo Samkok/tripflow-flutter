@@ -36,6 +36,7 @@ import 'leg_rail.dart';
 import 'unvisited_places_sheet.dart';
 import 'optimized_location_card.dart';
 import 'stop_line.dart';
+import 'reordered_by_line.dart';
 import 'optimize_day_button.dart';
 import 'optimize_result_card.dart';
 import 'static_glow.dart';
@@ -111,6 +112,11 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
   final ValueNotifier<String> _searchQuery = ValueNotifier<String>('');
   final ValueNotifier<String> _listQuery = ValueNotifier<String>('');
   Timer? _searchSettleTimer;
+
+  // Auto-scroll while a stop is carried near the top or bottom of the
+  // list, as on the trip page: the finger's y on screen, and the ticker.
+  double? _dragPointerY;
+  Timer? _dragScrollTimer;
   Set<String>? _lastListMatchIds;
   static const _searchSettle = Duration(milliseconds: 150);
 
@@ -152,6 +158,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
   @override
   void dispose() {
     _summaryCompact.dispose();
+    _dragScrollTimer?.cancel();
     _listScrollController.dispose();
     _searchSettleTimer?.cancel();
     _searchController.dispose();
@@ -1591,6 +1598,35 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     ];
   }
 
+  void _startDragScroll() {
+    _dragScrollTimer ??= Timer.periodic(
+        const Duration(milliseconds: 16), (_) => _dragScrollTick());
+  }
+
+  void _stopDragScroll() {
+    _dragScrollTimer?.cancel();
+    _dragScrollTimer = null;
+    _dragPointerY = null;
+  }
+
+  /// Scrolls the list while the carried stop is in a hot zone at either
+  /// end, faster the deeper the finger goes.
+  void _dragScrollTick() {
+    final y = _dragPointerY;
+    if (y == null || !_listScrollController.hasClients) return;
+    final pos = _listScrollController.position;
+    final box = pos.context.notificationContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    // A smaller zone than the trip page's: the sheet's list is short.
+    final delta =
+        dragScrollStep(y, top: top, bottom: top + box.size.height, zone: 90);
+    if (delta == 0) return;
+    final target =
+        (pos.pixels + delta).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if (target != pos.pixels) _listScrollController.jumpTo(target);
+  }
+
   List<Widget> _buildLocationsListWidgets(BuildContext context, WidgetRef ref,
       List<LocationModel> locations, ScrollController scrollController,
       {String query = ''}) {
@@ -1750,6 +1786,18 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           ],
         ),
       ));
+      final trip = ref.watch(realtimeActiveTripProvider).valueOrNull;
+      if (trip != null) {
+        widgets.add(ReorderedByLine(
+          tripId: trip.id,
+          ownerId: trip.userId,
+          day: ref.watch(selectedDateProvider),
+          plan: dayPlan,
+          canEdit:
+              ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false,
+          padding: const EdgeInsets.only(left: 4, right: 4, bottom: 6),
+        ));
+      }
     }
 
     // Drag to reorder inside the day (flow plan, step 3), for members who
@@ -1780,7 +1828,13 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     for (var idx = 0; idx < visibleRows.length; idx++) {
       final location = visibleRows[idx];
       final handle = canReorder
-          ? StopDragHandle<LocationModel>(data: location, label: location.name)
+          ? StopDragHandle<LocationModel>(
+              data: location,
+              label: location.name,
+              onDragStarted: _startDragScroll,
+              onDragUpdate: (at) => _dragPointerY = at.dy,
+              onDragEnded: _stopDragScroll,
+            )
           : null;
       final Widget card;
       if (location.isDone) {

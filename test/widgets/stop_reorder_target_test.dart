@@ -56,4 +56,16 @@ void main() {
   testWidgets('dropped back on itself, nothing moves', (tester) async {
     expect(await dragAndDrop(tester, 'b', 'b'), isEmpty);
   });
+
+  test('a carried stop scrolls the list only near its ends', () {
+    // A list from y 100 to y 900; hot zones of 130 at each end.
+    double step(double y) => dragScrollStep(y, top: 100, bottom: 900);
+    expect(step(500), 0, reason: 'the middle stays still');
+    expect(step(230), 0, reason: 'just outside the top zone');
+    expect(step(165), closeTo(-8, 0.01), reason: 'half way in: half speed');
+    expect(step(100), -16, reason: 'at the top edge: full speed up');
+    expect(step(40), -16, reason: 'above the list: no faster');
+    expect(step(835), closeTo(8, 0.01));
+    expect(step(900), 16, reason: 'at the bottom edge: full speed down');
+  });
 }

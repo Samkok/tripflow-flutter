@@ -37,6 +37,7 @@ import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:voyza/widgets/add_place_sheet.dart';
 import 'package:voyza/widgets/optimized_location_card.dart';
 import 'package:voyza/widgets/stop_line.dart';
+import 'package:voyza/widgets/reordered_by_line.dart';
 import 'package:voyza/widgets/optimize_day_button.dart';
 import 'package:voyza/widgets/optimize_result_card.dart';
 import 'package:voyza/widgets/place_selection_actions.dart';
@@ -2613,6 +2614,15 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                   folded: folded,
                   onToggleFold: foldable ? toggleFold : null,
                   canAdd: canAddHere,
+                ),
+                // Lines up with the summary under the date (badge + gap).
+                ReorderedByLine(
+                  tripId: widget.trip.id,
+                  ownerId: widget.trip.userId,
+                  day: day,
+                  plan: plan,
+                  canEdit: hasWriteAccess,
+                  padding: const EdgeInsets.only(left: 38),
                 ),
                 ..._buildDayTimeLines(day),
                 if (!folded) ...[

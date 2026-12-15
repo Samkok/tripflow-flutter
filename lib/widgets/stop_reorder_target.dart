@@ -77,12 +77,16 @@ class StopDragHandle<T extends Object> extends StatelessWidget {
     required this.label,
     this.onDragStarted,
     this.onDragEnded,
+    this.onDragUpdate,
   });
 
   final T data;
   final String label;
   final VoidCallback? onDragStarted;
   final VoidCallback? onDragEnded;
+
+  /// Where the finger is, on screen, while the stop is carried.
+  final ValueChanged<Offset>? onDragUpdate;
 
   @override
   Widget build(BuildContext context) {
@@ -95,6 +99,8 @@ class StopDragHandle<T extends Object> extends StatelessWidget {
         HapticFeedback.mediumImpact();
         onDragStarted?.call();
       },
+      onDragUpdate:
+          onDragUpdate == null ? null : (d) => onDragUpdate!(d.globalPosition),
       onDragEnd: (_) => onDragEnded?.call(),
       feedback: Material(
         color: Colors.transparent,
@@ -132,4 +138,22 @@ class StopDragHandle<T extends Object> extends StatelessWidget {
       ),
     );
   }
+}
+
+/// How far a list scrolls in one 16 ms tick while a stop is carried at
+/// screen height [y] over a list spanning [top]..[bottom]: nothing in the
+/// middle, up to [maxStep] px in the [zone] at either end, faster the
+/// deeper the finger goes. Negative scrolls up.
+double dragScrollStep(double y,
+    {required double top,
+    required double bottom,
+    double zone = 130,
+    double maxStep = 16}) {
+  if (y < top + zone) {
+    return -maxStep * ((top + zone - y) / zone).clamp(0.0, 1.0);
+  }
+  if (y > bottom - zone) {
+    return maxStep * ((y - (bottom - zone)) / zone).clamp(0.0, 1.0);
+  }
+  return 0;
 }
