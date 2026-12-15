@@ -6,6 +6,7 @@ import '../models/location_model.dart';
 import '../providers/map_ui_state_provider.dart';
 import '../providers/trip_provider.dart';
 import '../providers/trip_simulation_provider.dart';
+import '../services/timing_fixes.dart';
 import '../services/timing_simulation.dart';
 import 'app_toast.dart';
 
@@ -101,42 +102,17 @@ class _TimingWarningsSheetState extends ConsumerState<TimingWarningsSheet> {
   /// Mid-day "not open yet" with a tolerable wait (<45 min, owner-tuned):
   /// informational, no buttons. First-stop waits get the Start-later fix
   /// instead, and 45+ min waits earn the Move option.
-  bool _isInfoOnly(_ProblemEntry p) {
-    final w = p.stop.warnings.first;
-    return w.kind == WarningKind.notOpenYet &&
-        p.location.id != _firstStopLocationId &&
-        (w.wait ?? Duration.zero) < const Duration(minutes: 45);
-  }
+  bool _isInfoOnly(_ProblemEntry p) => isInfoOnlyTiming(p.stop,
+      isFirstStop: p.location.id == _firstStopLocationId);
 
   /// The one-tap global repair: the start time that makes this stop's
   /// timing work. Null when no sane start exists (outside 05:00–22:00,
   /// or the place is closed all day).
   TimeOfDay? _computeStartAt(_ProblemEntry p) {
-    final w = p.stop.warnings.first;
-    final current = ref.read(effectiveTripStartTimeProvider);
-    DateTime? t;
-    switch (w.kind) {
-      case WarningKind.notOpenYet:
-        // Only the day's first stop: arrive right as the doors open.
-        if (p.location.id == _firstStopLocationId && w.wait != null) {
-          t = current.add(w.wait!);
-        }
-      case WarningKind.willOverrunClose:
-        if (w.overrun != null) t = current.subtract(w.overrun!);
-      case WarningKind.closedOnArrival:
-        // Gap past close (carried in overrun) + a 45-min real visit.
-        if (w.overrun != null) {
-          t = current.subtract(w.overrun! + const Duration(minutes: 45));
-        }
-      case WarningKind.closedAllDay:
-        t = null; // No start time can open a closed day — Move only.
-      case WarningKind.missesSetTime:
-        // Start as much earlier as the stop is late for its set time.
-        if (w.overrun != null) t = current.subtract(w.overrun!);
-    }
-    if (t == null) return null;
-    if (t.hour < 5 || t.hour >= 22) return null;
-    return TimeOfDay.fromDateTime(t);
+    final t = startThatFixes(p.stop,
+        currentStart: ref.read(effectiveTripStartTimeProvider),
+        isFirstStop: p.location.id == _firstStopLocationId);
+    return t == null ? null : TimeOfDay.fromDateTime(t);
   }
 
   /// Immediate global fix: set the new start, close, re-optimize. The
@@ -146,17 +122,8 @@ class _TimingWarningsSheetState extends ConsumerState<TimingWarningsSheet> {
     if (_applying) return;
     setState(() => _applying = true);
     final navigator = Navigator.of(context);
-    final notifier = ref.read(tripProvider.notifier);
-    final currentStartId = ref.read(tripProvider).startLocationId;
-    final currentFinalId = ref.read(tripProvider).finalLocationId;
-    final selectedDate = ref.read(selectedDateProvider);
-    ref.read(tripStartTimeOverrideProvider.notifier).state = t;
     try {
-      await notifier.generateOptimizedRoute(
-        selectedDate: selectedDate,
-        startLocationId: currentStartId.isEmpty ? null : currentStartId,
-        finalLocationId: currentFinalId.isEmpty ? null : currentFinalId,
-      );
+      await restartDayAt(ref, t);
       if (mounted) navigator.pop();
     } catch (e) {
       if (mounted) {

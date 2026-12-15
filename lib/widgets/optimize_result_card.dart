@@ -9,14 +9,20 @@ import '../models/day_plan.dart';
 import '../models/day_route_summary.dart';
 import '../models/optimize_result.dart';
 import '../models/stop_hold.dart';
+import '../providers/all_days_route_provider.dart'
+    show activeTripDayAxisProvider;
 import '../providers/day_plan_provider.dart';
 import '../providers/trip_provider.dart';
 import '../providers/trip_simulation_provider.dart';
 import '../repositories/day_route_summary_store.dart';
 import '../services/analytics_service.dart';
 import '../services/day_order_actions.dart';
+import '../services/timing_fixes.dart';
+import '../utils/optimize_result_text.dart';
 import '../utils/trip_times.dart';
+import 'app_toast.dart';
 import 'timing_warnings_sheet.dart';
+import 'trip_page_parts.dart' show DayNumberSquare;
 
 /// The card after Optimize (flow plan, step 3): the new route set against
 /// the traveller's own order — travel time, distance, when the day ends —
@@ -203,202 +209,545 @@ class _CardBodyState extends ConsumerState<_CardBody> {
             startMinute: widget.startMinute),
       );
 
+  /// "Keep this route": the card goes, and a toast offers Undo for a
+  /// few seconds (the day's order before Optimize comes back).
+  void _keepRoute() {
+    AppHaptics.medium();
+    final r = widget.result;
+    final repo = ref.read(dayPlanRepositoryProvider);
+    AppToast.success(
+      context,
+      'Route kept',
+      duration: const Duration(seconds: 6),
+      actionLabel: 'Undo',
+      onAction: () {
+        AppHaptics.light();
+        undoDayOrder(repo, tripId: r.tripId, day: r.day, source: 'result_card');
+      },
+    );
+    _close('route');
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final p = LinesPalette.of(context);
-    final primary = widget.color ?? theme.colorScheme.primary;
-    final onPrimary =
-        widget.color != null ? p.onDay(primary) : theme.colorScheme.onPrimary;
-    final muted = theme.colorScheme.onSurfaceVariant;
+    final dayColor = widget.color ?? p.day(0);
+    final onDay = p.onDay(dayColor);
     final r = widget.result;
     final compare = r.hasComparison;
     final yoursFirst = r.yoursIsQuicker;
 
-    Widget cell(String text, {bool strong = false, Color? color}) => Expanded(
-          child: Text(
-            text,
-            textAlign: TextAlign.end,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: strong ? FontWeight.w800 : FontWeight.w500,
-              color: color,
-            ),
-          ),
-        );
-    Widget row(String label, String yours, String now) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 72,
-                child: Text(label,
-                    style: theme.textTheme.bodySmall?.copyWith(color: muted)),
-              ),
-              if (compare) cell(yours, color: muted),
-              cell(now, strong: true),
-            ],
-          ),
-        );
+    // The day's number, and the next day's for the move fix.
+    final axis = ref.watch(activeTripDayAxisProvider);
+    final index = axis.indexWhere((d) =>
+        d.year == r.day.year && d.month == r.day.month && d.day == r.day.day);
+    final dayNumber = index >= 0 ? index + 1 : null;
+    final nextDayNumber =
+        index >= 0 && index + 1 < axis.length ? index + 2 : null;
 
-    // The quicker of the two is the filled button.
-    Widget button(String label, {required bool filled, VoidCallback? onTap}) =>
-        filled
-            ? FilledButton(
-                onPressed: onTap,
-                style: FilledButton.styleFrom(
-                  backgroundColor: primary,
-                  foregroundColor: onPrimary,
+    // The new order as a numbered line, numbered as the map numbers it.
+    final plan =
+        ref.watch(dayPlansProvider(r.tripId)).valueOrNull?[dayPlanKey(r.day)];
+    final holds = holdsOf(plan);
+    final byId = {
+      for (final l in ref.watch(tripProvider.select((s) => s.pinnedLocations)))
+        l.id: l,
+    };
+    final stops = [
+      for (final id in r.savedOrder)
+        if (byId[id] case final l? when !l.isDone && !l.isSkipped) l,
+    ];
+    final numbers = routeNumbers([for (final l in stops) l.id], plan?.startRef);
+
+    final saved = r.saved >= const Duration(minutes: 1) ? r.saved : null;
+    // No badge to say it: the card's sentence ("Your order is quicker").
+    final sentence = saved == null ? r.headline : null;
+
+    Widget fullButton(String label,
+            {required bool filled, required Key key, VoidCallback? onTap}) =>
+        SizedBox(
+          width: double.infinity,
+          height: 52,
+          child: filled
+              ? FilledButton(
+                  key: key,
+                  onPressed: onTap,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: dayColor,
+                    foregroundColor: onDay,
+                    disabledBackgroundColor: dayColor.withValues(alpha: 0.45),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(4)),
+                  ),
+                  child: Text(label, style: LinesType.button(onDay, size: 17)),
+                )
+              : OutlinedButton(
+                  key: key,
+                  onPressed: onTap,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: p.ink,
+                    side: BorderSide(color: p.ink, width: 2),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(4)),
+                  ),
+                  child: Text(label, style: LinesType.button(p.ink, size: 17)),
                 ),
-                child: Text(label),
-              )
-            : OutlinedButton(onPressed: onTap, child: Text(label));
-    final keepRoute = r.sameOrder
-        ? button('Done', filled: true, onTap: () => _close('route'))
-        : button('Keep this route',
-            filled: !yoursFirst,
-            onTap: _busy
-                ? null
-                : () {
-                    AppHaptics.medium();
-                    _close('route');
-                  });
-    final keepYours = r.sameOrder
-        ? null
-        : button('Keep my order',
-            filled: yoursFirst, onTap: _busy ? null : _keepYours);
+        );
 
     return Container(
       key: const Key('optimize-result-card'),
       margin: widget.margin,
-      padding: const EdgeInsets.fromLTRB(14, 10, 6, 12),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
       decoration: BoxDecoration(
-        color: primary.withValues(alpha: 0.06),
+        color: p.surface,
         borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: primary.withValues(alpha: 0.55), width: 1.5),
+        border: Border.all(color: p.ink, width: 2),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Icon(Icons.route_rounded, size: 18, color: primary),
-              const SizedBox(width: 8),
+              if (dayNumber != null) ...[
+                DayNumberSquare(number: dayNumber, color: dayColor, size: 28),
+                const SizedBox(width: 10),
+              ],
               Expanded(
                 child: Text(
-                  r.headline.toUpperCase(),
-                  style: LinesType.heading(p.ink, size: 18),
+                  r.sameOrder ? 'YOUR ORDER' : 'NEW ROUTE',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: LinesType.heading(p.ink, size: 24),
                 ),
               ),
-              IconButton(
-                tooltip: 'Close',
-                visualDensity: VisualDensity.compact,
-                onPressed: () => _close('closed'),
-                icon: const Icon(Icons.close_rounded, size: 18),
-              ),
+              if (saved != null)
+                Container(
+                  key: const Key('optimize-result-saved'),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: dayColor,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  child: Text(savedBadge(saved),
+                      style: LinesType.button(onDay, size: 13)),
+                ),
             ],
           ),
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: Column(
-              children: [
-                if (compare)
-                  Row(
-                    children: [
-                      const SizedBox(width: 72),
-                      cell('Your order', color: muted),
-                      cell('New route', color: p.ink, strong: true),
-                    ],
+          if (sentence != null) ...[
+            const SizedBox(height: 4),
+            Text(sentence, style: LinesType.body(p.quiet)),
+          ],
+          const SizedBox(height: 14),
+          if (compare) ...[
+            _TravelBar(
+              label: 'YOUR ORDER',
+              travel: r.yourTravel!,
+              of: _longer(r.yourTravel!, r.travel),
+              color: p.rule,
+              strong: false,
+              detail:
+                  '${formatRouteDistance(r.yourDistanceMeters!)} · ends ${_ends(r.yourTravel!)}',
+            ),
+            const SizedBox(height: 12),
+          ],
+          _TravelBar(
+            label: r.sameOrder ? 'YOUR ORDER' : 'NEW ROUTE',
+            travel: r.travel,
+            of: compare ? _longer(r.yourTravel!, r.travel) : r.travel,
+            color: dayColor,
+            strong: true,
+            detail:
+                '${formatRouteDistance(r.distanceMeters)} · ends ${_ends(r.travel)}',
+          ),
+          if (stops.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _StopLine(
+              color: dayColor,
+              stops: [
+                for (final l in stops)
+                  (
+                    name: l.name,
+                    number: numbers[l.id],
+                    held: holds[l.id] != null
                   ),
-                row('Travel', formatTravelTime(r.yourTravel ?? Duration.zero),
-                    formatTravelTime(r.travel)),
-                row('Distance', formatRouteDistance(r.yourDistanceMeters ?? 0),
-                    formatRouteDistance(r.distanceMeters)),
-                row('Day ends', _ends(r.yourTravel ?? Duration.zero),
-                    _ends(r.travel)),
               ],
             ),
-          ),
-          _TimingLine(),
-          const SizedBox(height: 10),
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: Row(
-              children: [
-                if (keepYours != null) ...[
-                  Expanded(child: keepYours),
-                  const SizedBox(width: 10),
-                ],
-                Expanded(child: keepRoute),
-              ],
-            ),
-          ),
-          if (widget.onSeeOnMap != null)
+          ],
+          _TimingCard(nextDayNumber: nextDayNumber),
+          const SizedBox(height: 16),
+          if (r.sameOrder)
+            fullButton('DONE',
+                key: const Key('optimize-result-keep-route'),
+                filled: true,
+                onTap: () => _close('route'))
+          else ...[
+            fullButton('KEEP THIS ROUTE',
+                key: const Key('optimize-result-keep-route'),
+                filled: !yoursFirst,
+                onTap: _busy ? null : _keepRoute),
+            const SizedBox(height: 10),
+            fullButton('KEEP MY ORDER',
+                key: const Key('optimize-result-keep-yours'),
+                filled: yoursFirst,
+                onTap: _busy ? null : _keepYours),
+          ],
+          if (widget.onSeeOnMap != null) ...[
+            const SizedBox(height: 6),
             Align(
               alignment: Alignment.center,
               child: TextButton.icon(
                 onPressed: widget.onSeeOnMap,
+                style: TextButton.styleFrom(foregroundColor: p.ink),
                 icon: const Icon(Icons.map_outlined, size: 18),
-                label: const Text('See it on the map'),
+                label: Text('SEE IT ON THE MAP',
+                    style: LinesType.button(p.ink, size: 15)),
+              ),
+            ),
+          ],
+          if (!r.sameOrder)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'Saved for everyone on this trip. You can undo it.',
+                textAlign: TextAlign.center,
+                style: LinesType.body(p.quiet, size: 12),
               ),
             ),
         ],
       ),
     );
   }
+
+  static Duration _longer(Duration a, Duration b) => a > b ? a : b;
 }
 
-/// Timing problems on the new route, with the way to fix them (the same
-/// fixes as the map's timing sheet: start earlier, move to the next day).
-class _TimingLine extends ConsumerWidget {
+/// One route's travel time as a bar (board App-08): its name and when the
+/// day ends above, the bar as long as its share of the longer route, the
+/// time at its end.
+class _TravelBar extends StatelessWidget {
+  const _TravelBar({
+    required this.label,
+    required this.travel,
+    required this.of,
+    required this.color,
+    required this.strong,
+    required this.detail,
+  });
+
+  final String label;
+  final Duration travel;
+
+  /// The longer of the two routes: a full bar.
+  final Duration of;
+  final Color color;
+  final bool strong;
+  final String detail;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    final share = of.inSeconds <= 0
+        ? 1.0
+        : (travel.inSeconds / of.inSeconds).clamp(0.06, 1.0).toDouble();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Text(label,
+                style: LinesType.button(strong ? p.ink : p.quiet, size: 15)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(detail,
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: LinesType.body(p.quiet, size: 13)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        LayoutBuilder(
+          builder: (context, c) => Row(
+            children: [
+              Container(
+                width: (c.maxWidth - 84) * share,
+                height: 16,
+                color: color,
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(resultDuration(travel),
+                    maxLines: 1, style: LinesType.heading(p.ink, size: 20)),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The new order as a line of numbered circles in the day's colour, names
+/// under them (board App-08). A held stop is filled in; the day's start,
+/// when it is one of the stops, carries the start flag as on the map.
+/// Scrolls sideways when the stops do not fit.
+class _StopLine extends StatelessWidget {
+  const _StopLine({required this.stops, required this.color});
+
+  final List<({String name, int? number, bool held})> stops;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return LayoutBuilder(builder: (context, c) {
+      final n = stops.length;
+      final fits = c.maxWidth / n >= 60;
+      final slot = fits ? c.maxWidth / n : 68.0;
+      final line = SizedBox(
+        key: const Key('optimize-result-stops'),
+        width: slot * n,
+        child: Stack(
+          children: [
+            if (n > 1)
+              Positioned(
+                left: slot / 2,
+                right: slot / 2,
+                top: 15,
+                child: Container(height: 2, color: color),
+              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final s in stops)
+                  SizedBox(
+                    width: slot,
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 32,
+                          height: 32,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: s.held ? p.ink : p.surface,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                                color: s.held ? p.ink : color, width: 2.5),
+                          ),
+                          child: s.number == 0
+                              ? Icon(Icons.flag_rounded,
+                                  size: 16, color: s.held ? p.surface : p.ink)
+                              : Text(
+                                  s.number == null ? '' : '${s.number}',
+                                  style: LinesType.button(
+                                      s.held ? p.surface : p.ink,
+                                      size: 15),
+                                ),
+                        ),
+                        const SizedBox(height: 4),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: Text(
+                            s.name,
+                            textAlign: TextAlign.center,
+                            // Two lines break between words only: a
+                            // one-word name is cut, not split mid-word.
+                            maxLines: s.name.contains(' ') ? 2 : 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: LinesType.body(p.ink, size: 11),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      );
+      return fits
+          ? line
+          : SingleChildScrollView(
+              scrollDirection: Axis.horizontal, child: line);
+    });
+  }
+}
+
+/// The new route's first timing problem with its fixes (board App-08):
+/// the place and what is wrong, what the day's start leads to, and the
+/// same fixes as the timing sheet: start the day earlier (or later), or
+/// move the stop to the next day. More problems open the timing sheet.
+class _TimingCard extends ConsumerStatefulWidget {
+  const _TimingCard({required this.nextDayNumber});
+
+  /// The day after the card's, for "MOVE TO DAY n"; null past the trip.
+  final int? nextDayNumber;
+
+  @override
+  ConsumerState<_TimingCard> createState() => _TimingCardState();
+}
+
+class _TimingCardState extends ConsumerState<_TimingCard> {
+  bool _busy = false;
+
+  Future<void> _run(Future<void> Function() fix, String failed) async {
+    if (_busy) return;
+    AppHaptics.medium();
+    setState(() => _busy = true);
+    try {
+      await fix();
+    } catch (e) {
+      if (mounted) AppToast.error(context, failed);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final sim = ref.watch(tripSimulationProvider);
     final acked = ref.watch(acknowledgedTimingWarningsProvider);
-    if (sim == null) return const SizedBox.shrink();
+    if (sim == null || sim.stops.isEmpty) return const SizedBox.shrink();
+    final firstId = sim.stops.first.locationId;
     final problems = sim.stops
         .where((s) => s.warnings.isNotEmpty && !acked.contains(s.locationId))
         .toList();
     if (problems.isEmpty) return const SizedBox.shrink();
-    final first = problems.first;
-    final name = ref
-            .watch(tripProvider)
-            .pinnedLocations
-            .where((l) => l.id == first.locationId)
-            .firstOrNull
-            ?.name ??
-        'A stop';
+    // A problem with a fix first; a short mid-day wait is only a fact.
+    final stop = problems.firstWhere(
+        (s) => !isInfoOnlyTiming(s, isFirstStop: s.locationId == firstId),
+        orElse: () => problems.first);
+    final place = ref
+        .watch(tripProvider)
+        .pinnedLocations
+        .where((l) => l.id == stop.locationId)
+        .firstOrNull;
+    if (place == null) return const SizedBox.shrink();
+    final isFirst = stop.locationId == firstId;
+    final infoOnly = isInfoOnlyTiming(stop, isFirstStop: isFirst);
+    final start = ref.watch(effectiveTripStartTimeProvider);
+    // "4:00 PM" never splits across lines.
+    String clock(DateTime t) =>
+        formatMinuteOfDay(context, t.hour * 60 + t.minute)
+            .replaceAll(' ', '\u00A0');
+    final text = timingProblemText(
+        name: place.name, stop: stop, start: clock(start), clock: clock);
+    final fixAt = infoOnly
+        ? null
+        : startThatFixes(stop, currentStart: start, isFirstStop: isFirst);
     final more = problems.length - 1;
-    const amber = Color(0xFFF5A623);
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: 8, right: 8),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
-        decoration: BoxDecoration(
-          color: amber.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: amber.withValues(alpha: 0.5)),
-        ),
-        child: Row(
-          children: [
-            const Icon(Icons.warning_amber_rounded, size: 16, color: amber),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                '$name: ${first.warnings.first.message}'
-                '${more > 0 ? ' · $more more' : ''}',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: amber, fontWeight: FontWeight.w700),
+    final p = LinesPalette.of(context);
+
+    final shape =
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(4));
+    return Container(
+      key: const Key('optimize-result-timing'),
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: p.error, width: 2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(Icons.schedule_rounded, size: 18, color: p.error),
               ),
-            ),
-            TextButton(
-              onPressed: () => TimingWarningsSheet.show(context),
-              child: const Text('Fix'),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(text.title,
+                        style: LinesType.body(p.error,
+                            size: 15, weight: FontWeight.w700)),
+                    const SizedBox(height: 2),
+                    Text(text.line, style: LinesType.body(p.quiet, size: 13)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (!infoOnly) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                if (fixAt != null) ...[
+                  Expanded(
+                    child: SizedBox(
+                      height: 44,
+                      child: FilledButton(
+                        key: const Key('optimize-result-start-fix'),
+                        onPressed: _busy
+                            ? null
+                            : () => _run(
+                                () => restartDayAt(
+                                    ref, TimeOfDay.fromDateTime(fixAt)),
+                                'Could not change the start time'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: p.ink,
+                          foregroundColor: p.surface,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          shape: shape,
+                        ),
+                        child: FittedBox(
+                          child: Text(startShiftLabel(start, fixAt),
+                              style: LinesType.button(p.surface, size: 14)),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: SizedBox(
+                    height: 44,
+                    child: OutlinedButton(
+                      key: const Key('optimize-result-move-fix'),
+                      onPressed: _busy
+                          ? null
+                          : () => _run(
+                              () => moveToNextDayAndOptimize(ref, place),
+                              'Could not move ${place.name}'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: p.ink,
+                        side: BorderSide(color: p.ink, width: 2),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        shape: shape,
+                      ),
+                      child: FittedBox(
+                        child: Text(moveLabel(widget.nextDayNumber),
+                            style: LinesType.button(p.ink, size: 14)),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
-        ),
+          if (more > 0)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => TimingWarningsSheet.show(context),
+                style: TextButton.styleFrom(
+                  foregroundColor: p.ink,
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: Text(
+                    '$more MORE ${more == 1 ? 'PROBLEM' : 'PROBLEMS'} · REVIEW',
+                    style: LinesType.button(p.ink, size: 13)),
+              ),
+            ),
+        ],
       ),
     );
   }
