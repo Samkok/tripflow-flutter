@@ -67,6 +67,10 @@ class LocationModel {
   /// looked up yet, '' = none. Mirrors [SavedLocation.floor].
   final String? floor;
 
+  /// When the stop was marked visited; null while not done or not known.
+  /// Mirrors [SavedLocation.doneAt].
+  final DateTime? doneAt;
+
   LocationModel({
     required this.id,
     required this.name,
@@ -93,6 +97,7 @@ class LocationModel {
     this.tag,
     List<String>? placeTypes,
     this.floor,
+    this.doneAt,
   })  : placeTypes = placeTypes ?? const [],
         photoReferences = photoReferences ??
             (photoReference != null && photoReference.isNotEmpty
@@ -127,6 +132,7 @@ class LocationModel {
       'tag': tag,
       'placeTypes': placeTypes,
       'floor': floor,
+      'doneAt': doneAt?.toIso8601String(),
     };
   }
 
@@ -173,6 +179,9 @@ class LocationModel {
       placeTypes:
           (json['placeTypes'] as List?)?.map((e) => e.toString()).toList(),
       floor: json['floor'] as String?,
+      doneAt: json['doneAt'] != null
+          ? DateTime.parse(json['doneAt'] as String)
+          : null,
     );
   }
 
@@ -209,6 +218,8 @@ class LocationModel {
     Object? tag = _unset,
     List<String>? placeTypes,
     String? floor,
+    // Sentinel-nullable: `copyWith(doneAt: null)` really clears the time.
+    Object? doneAt = _unset,
   }) {
     return LocationModel(
       id: id ?? this.id,
@@ -242,6 +253,7 @@ class LocationModel {
       tag: identical(tag, _unset) ? this.tag : tag as String?,
       placeTypes: placeTypes ?? this.placeTypes,
       floor: floor ?? this.floor,
+      doneAt: identical(doneAt, _unset) ? this.doneAt : doneAt as DateTime?,
     );
   }
 
@@ -322,6 +334,7 @@ extension ToLocationModel on SavedLocation {
       tag: tag,
       placeTypes: placeTypes,
       floor: floor,
+      doneAt: doneAt,
     );
   }
 }

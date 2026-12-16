@@ -181,6 +181,14 @@ class SavedLocation extends HiveObject {
   @HiveField(28)
   final String? floor;
 
+  /// When the stop was marked visited ("Visited 09:34"). Set by this
+  /// device at the tap, so a tap made offline keeps its own moment; the
+  /// server trigger stamps rows from builds that only send `is_done`.
+  /// Null while not done, and for stops ticked before the column existed.
+  /// Server column `done_at`.
+  @HiveField(29)
+  final DateTime? doneAt;
+
   SavedLocation({
     required this.id,
     required this.userId,
@@ -211,6 +219,7 @@ class SavedLocation extends HiveObject {
     this.placeTypes,
     this.handedOver = false,
     this.floor,
+    this.doneAt,
   });
 
   /// Effective gallery list: prefers [photoReferences]; falls back to a
@@ -263,6 +272,8 @@ class SavedLocation extends HiveObject {
     List<String>? placeTypes,
     bool? handedOver,
     String? floor,
+    // Sentinel-nullable: `copyWith(doneAt: null)` really clears the time.
+    Object? doneAt = _unset,
   }) {
     return SavedLocation(
       id: id ?? this.id,
@@ -300,6 +311,7 @@ class SavedLocation extends HiveObject {
       placeTypes: placeTypes ?? this.placeTypes,
       handedOver: handedOver ?? this.handedOver,
       floor: floor ?? this.floor,
+      doneAt: identical(doneAt, _unset) ? this.doneAt : doneAt as DateTime?,
     );
   }
 
@@ -358,6 +370,9 @@ class SavedLocation extends HiveObject {
       placeTypes:
           (json['place_types'] as List?)?.map((e) => e.toString()).toList(),
       floor: json['floor'] as String?,
+      doneAt: json['done_at'] != null
+          ? DateTime.parse(json['done_at'] as String)
+          : null,
     );
   }
 
@@ -402,6 +417,12 @@ class SavedLocation extends HiveObject {
       'tag': tag,
       'place_types': placeTypes,
       'floor': floor,
+      // Only when known: the upload is an upsert of the whole row, and a
+      // device that never saw the time (a stop ticked before 9k, or on
+      // another phone and not echoed yet) must not erase the server's.
+      // Un-marking needs no null either: the trigger clears done_at
+      // whenever is_done is false.
+      if (doneAt != null) 'done_at': doneAt!.toUtc().toIso8601String(),
     };
   }
 
@@ -442,6 +463,7 @@ class SavedLocation extends HiveObject {
       tag ?? '',
       placeTypes?.join('|') ?? '',
       floor ?? '',
+      doneAt?.toUtc().millisecondsSinceEpoch ?? '',
     ].join('');
   }
 

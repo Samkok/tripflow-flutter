@@ -42,6 +42,7 @@ import 'package:voyza/widgets/lines_action_sheet.dart';
 import 'package:voyza/utils/place_tags.dart';
 import 'package:voyza/services/timing_simulation.dart' show StopTiming;
 import 'package:voyza/utils/stop_times_text.dart';
+import 'package:voyza/utils/visited_label.dart';
 
 /// The place card — one widget for the map's plan sheet and the trip page.
 ///
@@ -411,11 +412,18 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     final muted = location.isSkipped || location.isDone;
     final tag = placeTagFromKey(location.tag);
     final stay = _leanStay(location.stayDuration);
-    final parts = [
-      if (location.isSkipped) 'Not visited' else if (location.isDone) 'Done',
-      if (tag != null) placeTagLabel(tag, location.placeTypes),
-      if (stay != null && !location.isAccommodation) stay,
-    ];
+    // A visited stop says when (board App-11: "Visited 09:34"); what it
+    // is and how long to stay no longer matter once it's behind you.
+    final parts = location.isDone
+        ? [
+            visitedLabel(
+                location, (minute) => formatMinuteOfDay(context, minute)),
+          ]
+        : [
+            if (location.isSkipped) 'Not visited',
+            if (tag != null) placeTagLabel(tag, location.placeTypes),
+            if (stay != null && !location.isAccommodation) stay,
+          ];
     final mightBeClosed = !location.isDone &&
         !location.isSkipped &&
         _hoursSubtitle() == kMightBeClosedLabel;

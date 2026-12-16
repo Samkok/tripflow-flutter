@@ -37,7 +37,7 @@ Color _ring(WidgetTester tester) {
 final _past = DateTime(2020, 1, 1);
 final _trip = sampleTrip(id: 't1', start: DateTime(2020, 1, 1), days: 3000);
 
-LocationModel _loc({bool done = false}) => LocationModel(
+LocationModel _loc({bool done = false, DateTime? doneAt}) => LocationModel(
       id: 'l1',
       name: 'Kiyomizu-dera',
       address: 'Higashiyama',
@@ -46,6 +46,7 @@ LocationModel _loc({bool done = false}) => LocationModel(
       scheduledDate: _past,
       tripId: 't1',
       isDone: done,
+      doneAt: doneAt,
     );
 
 void main() {
@@ -140,6 +141,47 @@ void main() {
     expect(find.byKey(const ValueKey('stop-line-l1')), findsOneWidget);
     expect(find.text('Done'), findsNothing);
     expect(find.text('Options'), findsNothing);
+  });
+
+  testWidgets('a visited stop says when: "Visited 09:34" (board App-11)',
+      (tester) async {
+    await useMockPrefs();
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    final visited = _loc(
+        done: true,
+        doneAt: DateTime(_past.year, _past.month, _past.day, 9, 34));
+    await pumpVoyza(
+      tester,
+      MediaQuery(
+        data: const MediaQueryData(alwaysUse24HourFormat: true),
+        child: SingleChildScrollView(
+          child: OptimizedLocationCard(
+            location: visited,
+            number: -2,
+            scrollController: scroll,
+            sheetController: null,
+            onLocationTap: null,
+            tripId: 't1',
+            day: _past,
+            labeler: DayLabeler.forTrip(_trip),
+            line: const StopLine(color: _red, routed: true),
+          ),
+        ),
+      ),
+      theme: AppTheme.lightTheme,
+      overrides: [
+        tripProvider.overrideWith(
+            (ref) => FakeTripNotifier(TripState(pinnedLocations: [visited]))),
+        hasWriteAccessProvider.overrideWith((ref, id) async => true),
+        localActiveTripIdProvider
+            .overrideWith((ref) => FakeLocalActiveTripNotifier('t1')),
+      ],
+    );
+    await tester.pumpAndSettle();
+    final line =
+        tester.widget<Text>(find.byKey(const ValueKey('stop-line-l1')));
+    expect(line.data, 'Visited 09:34');
   });
 
   group('Optimize in the day colour', () {

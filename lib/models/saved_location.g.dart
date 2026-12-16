@@ -89,13 +89,14 @@ class SavedLocationAdapter extends TypeAdapter<SavedLocation> {
       placeTypes: (fields[26] as List?)?.cast<String>(),
       handedOver: fields[27] == null ? false : fields[27] as bool,
       floor: fields[28] as String?,
+      doneAt: fields[29] as DateTime?,
     );
   }
 
   @override
   void write(BinaryWriter writer, SavedLocation obj) {
     writer
-      ..writeByte(29)
+      ..writeByte(30)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -153,7 +154,9 @@ class SavedLocationAdapter extends TypeAdapter<SavedLocation> {
       ..writeByte(27)
       ..write(obj.handedOver)
       ..writeByte(28)
-      ..write(obj.floor);
+      ..write(obj.floor)
+      ..writeByte(29)
+      ..write(obj.doneAt);
   }
 
   @override
