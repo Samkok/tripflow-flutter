@@ -60,6 +60,8 @@ import 'package:voyza/services/trip_day_service.dart';
 import 'package:voyza/services/trip_rollover_service.dart';
 import 'package:voyza/widgets/trip_page_parts.dart';
 import 'package:voyza/services/trip_actions.dart';
+import 'package:voyza/services/missed_places.dart';
+import 'package:voyza/providers/pin_clock_provider.dart';
 import 'package:voyza/widgets/the_trip_sheet.dart';
 import 'package:voyza/utils/trip_page_lines.dart';
 import 'package:voyza/utils/trip_progress.dart';
@@ -1264,6 +1266,18 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           sliver: SliverList.list(children: [
+            if (autoRollOfferDue(ref, _trip,
+                isOwner: ref
+                        .watch(isTripOwnerProvider(widget.trip.id))
+                        .valueOrNull ??
+                    false))
+              AutoRollOffer(
+                trip: _trip,
+                onTurnOn: () async {
+                  await _setAutoRoll(true);
+                  return _trip.autoRollUnvisited;
+                },
+              ),
             if (g.unvisited.isNotEmpty) ...[
               NotVisitedRow(
                 count: g.unvisited.length,
@@ -1327,10 +1341,25 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         : 'Add day $n · ${DateFormat('EEE d MMM').format(next)}';
   }
 
-  /// What a day's row asks for under its line (flow A): Remove day on an
-  /// empty last day.
+  /// What a day's row asks for under its line (flow A): the places a
+  /// passed day missed, "Move to tomorrow" in today's evening, or Remove
+  /// day on an empty last day.
   Widget? _dayFooter(DateTime day, _TripGroups g,
       {required bool hasWriteAccess}) {
+    if (hasWriteAccess) {
+      final missed = missedForDay(_trip, _allTripLocations, day,
+          now: ref.watch(pinClockProvider));
+      if (missed != null) {
+        return MissedDayBox(
+          key: ValueKey('missed-day-${_dayNumber(day)}'),
+          count: missed.rows.length,
+          color: _dayColor(day),
+          toTomorrow: missed.toTomorrow,
+          onMove: () => moveMissedPlaces(context, ref,
+              trip: _trip, rows: missed.rows, to: missed.to),
+        );
+      }
+    }
     final isLast = g.allDates.isNotEmpty && day == g.allDates.last;
     if (isLast &&
         hasWriteAccess &&

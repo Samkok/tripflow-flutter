@@ -47,6 +47,9 @@ import 'all_days_to_sort_panel.dart';
 import 'day_strip.dart';
 import 'location_detail_sheet.dart';
 import 'trip_page_parts.dart';
+import '../services/missed_places.dart';
+import '../models/trip.dart';
+import '../utils/trip_dates.dart' show dayKey;
 import '../providers/maps_app_provider.dart';
 import '../services/analytics_service.dart';
 import '../utils/external_app_links.dart';
@@ -698,7 +701,8 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                                   locationsForSelectedDateProvider
                                       .select((l) => l.isEmpty)) &&
                               ref.watch(endedTripUnvisitedProvider
-                                  .select((l) => l.isEmpty));
+                                  .select((l) => l.isEmpty)) &&
+                              _missedSlot(ref) == null;
                           var noMatches = false;
                           if (searching && !selectedDateEmpty) {
                             final scope =
@@ -1425,47 +1429,53 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     );
   }
 
-  /// The ended trip's leftovers, as one line: how many never got a visit
-  /// and the way to the review sheet (delete or move). The cards live on
-  /// the trip page; the map preview is the Jump sheet's row. Empty while
-  /// the trip runs or when nothing is left over.
+  /// The top of the day's list, when something there wants an answer:
+  /// an ended trip's places nobody got to (the way to the review sheet:
+  /// delete or move), or, while the trip runs and today is shown,
+  /// yesterday's missed places with Add to today (flow A, board A6) and,
+  /// right after that move, the "each morning by itself" offer (A7).
   List<Widget> _buildUnvisitedRow(BuildContext context, WidgetRef ref) {
     final count = ref.watch(endedTripUnvisitedProvider.select((l) => l.length));
-    if (count == 0) return const [];
-    final theme = Theme.of(context);
-    const red = Color(0xFFFF5252);
-    return [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
-        child: Row(
-          children: [
-            const Icon(Icons.flag_outlined, size: 18, color: red),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                count == 1
-                    ? '1 place you didn\'t visit'
-                    : '$count places you didn\'t visit',
-                style: theme.textTheme.bodyMedium
-                    ?.copyWith(color: red, fontWeight: FontWeight.w600),
-              ),
-            ),
-            TextButton(
-              onPressed: () {
-                final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
-                if (trip == null) return;
-                showUnvisitedPlacesSheet(context,
-                    trip: trip, places: ref.read(endedTripUnvisitedProvider));
-              },
-              style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8)),
-              child: const Text('Review'),
-            ),
-          ],
+    if (count > 0) {
+      return [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
+          child: NotVisitedRow(
+            count: count,
+            canEdit: ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ??
+                false,
+            onReview: () {
+              final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
+              if (trip == null) return;
+              showUnvisitedPlacesSheet(context,
+                  trip: trip, places: ref.read(endedTripUnvisitedProvider));
+            },
+          ),
         ),
-      ),
+      ];
+    }
+    final missed = _missedSlot(ref);
+    if (missed == null) return const [];
+    return [
+      MissedPlacesSlot(
+          trip: missed.trip, canEdit: true, isOwner: missed.isOwner),
     ];
+  }
+
+  /// Today's missed-places slot, when it shows (null otherwise).
+  ({Trip trip, bool isOwner})? _missedSlot(WidgetRef ref) {
+    final trip = ref.watch(realtimeActiveTripProvider).valueOrNull;
+    if (trip == null) return null;
+    final selected = ref.watch(selectedDateProvider);
+    if (dayKey(selected) != dayKey(DateTime.now())) return null;
+    final canEdit =
+        ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false;
+    final isOwner =
+        ref.watch(isTripOwnerProvider(trip.id)).valueOrNull ?? false;
+    if (!missedSlotShows(ref, trip, canEdit: canEdit, isOwner: isOwner)) {
+      return null;
+    }
+    return (trip: trip, isOwner: isOwner);
   }
 
   void _startDragScroll() {

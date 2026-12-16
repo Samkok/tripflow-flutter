@@ -11,6 +11,7 @@ import 'package:voyza/providers/auth_provider.dart';
 import 'package:voyza/providers/day_plan_provider.dart';
 import 'package:voyza/providers/location_provider.dart';
 import 'package:voyza/providers/onboarding_checklist_provider.dart';
+import 'package:voyza/providers/pin_clock_provider.dart';
 import 'package:voyza/providers/trip_collaborator_provider.dart';
 import 'package:voyza/repositories/day_route_summary_store.dart';
 import 'package:voyza/repositories/location_repository.dart';
@@ -65,10 +66,19 @@ final _places = [
 ];
 
 class _Repo extends Fake implements LocationRepository {
+  _Repo([List<SavedLocation>? places]) : places = places ?? _places;
+  final List<SavedLocation> places;
+  final batches = <Map<String, Map<String, dynamic>>>[];
+
   @override
-  Stream<List<SavedLocation>> watchLocations() => Stream.value(_places);
+  Stream<List<SavedLocation>> watchLocations() => Stream.value(places);
   @override
   Future<bool> fetchRemoteLocations() async => true;
+  @override
+  Future<void> updateLocationsBatch(
+      Map<String, Map<String, dynamic>> updatesById) async {
+    batches.add(updatesById);
+  }
 }
 
 Future<void> _pump(
@@ -76,17 +86,21 @@ Future<void> _pump(
   DateTime? day,
   ThemeData? theme,
   GlobalKey? boundaryKey,
+  Trip? trip,
+  _Repo? repo,
+  DateTime? clock,
 }) async {
   await tester.runAsync(loadAppFonts);
   await useMockPrefs();
   await pumpVoyza(
     tester,
-    TripDetailsScreen(trip: _kyoto, day: day),
+    TripDetailsScreen(trip: trip ?? _kyoto, day: day),
     scaffold: false,
     theme: theme,
     boundaryKey: boundaryKey,
     overrides: [
-      locationRepositoryProvider.overrideWithValue(_Repo()),
+      locationRepositoryProvider.overrideWithValue(repo ?? _Repo()),
+      if (clock != null) pinClockProvider.overrideWith((ref) => clock),
       currentUserIdProvider.overrideWithValue('u1'),
       hasWriteAccessProvider.overrideWith((ref, id) async => true),
       isTripOwnerProvider.overrideWith((ref, id) async => true),
@@ -230,6 +244,59 @@ void main() {
     await tester.tap(find.byKey(const Key('trip-search-done')));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('KYOTO'), findsOneWidget);
+    await _settleTimers(tester);
+  });
+
+  testWidgets('a passed day offers its missed places, one tap to today',
+      (tester) async {
+    final running = Trip(
+      id: 'kyoto',
+      userId: 'u1',
+      name: 'Kyoto',
+      startDate: _day(-1),
+      endDate: _day(2),
+      createdAt: _day(-20),
+      updatedAt: _day(-1),
+    );
+    final repo = _Repo([
+      _place('m1', 'Tofuku-ji', _day(-1)),
+      _place('m2', 'Kinkaku-ji', _day(0)),
+    ]);
+    await _pump(tester,
+        trip: running,
+        repo: repo,
+        clock: DateTime(_now.year, _now.month, _now.day, 10));
+
+    expect(find.byKey(const Key('missed-day-1')), findsOneWidget);
+    expect(find.text('1 NOT VISITED'), findsOneWidget);
+    final out = Platform.environment['VOYZA_TRIP_PAGE_SHOTS_OUT'];
+    if (out != null) {
+      final key = GlobalKey();
+      await _pump(tester,
+          trip: running,
+          repo: repo,
+          boundaryKey: key,
+          theme: AppTheme.lightTheme,
+          clock: DateTime(_now.year, _now.month, _now.day, 10));
+      await exportShot(tester, key, '$out/trip-missed-light.png');
+    }
+    // Today in the morning: nothing to move yet.
+    expect(find.byKey(const Key('missed-day-2')), findsNothing);
+
+    await tester.tap(find.descendant(
+        of: find.byKey(const Key('missed-day-1')),
+        matching: find.byKey(const Key('missed-day-move'))));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(repo.batches.single.keys, ['m1']);
+    expect(repo.batches.single['m1']!['scheduled_date'], _day(0));
+    expect(find.text('Moved 1 to today'), findsOneWidget);
+    // Asked right then: do this each morning by itself?
+    expect(find.byKey(const Key('auto-roll-offer')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('auto-roll-offer-close')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('auto-roll-offer')), findsNothing);
     await _settleTimers(tester);
   });
 
