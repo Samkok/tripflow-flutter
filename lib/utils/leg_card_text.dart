@@ -1,4 +1,5 @@
 import '../models/location_model.dart';
+import '../services/timing_simulation.dart' show nearestWeekGap;
 
 /// The words on the travel-between-stops sheet (board App-10): its
 /// eyebrow, and the title and second line of each way-to-travel card.
@@ -218,14 +219,6 @@ String? legDepartsLine({String? departs, int? everyMinutes, String? fare}) {
 /// nothing to check against, so it stays off.
 bool legDepartureFits(DateTime departs, DateTime? leaveAt) {
   if (leaveAt == null) return false;
-  const week = Duration(days: 7);
-  var gap = departs.difference(leaveAt);
-  // Into (-3.5 days, 3.5 days]: the nearest week.
-  while (gap > week ~/ 2) {
-    gap -= week;
-  }
-  while (gap <= -(week ~/ 2)) {
-    gap += week;
-  }
+  final gap = nearestWeekGap(departs, leaveAt);
   return gap >= const Duration(minutes: -1) && gap <= const Duration(hours: 2);
 }

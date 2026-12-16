@@ -12,9 +12,38 @@ import 'package:voyza/services/multi_modal_router.dart';
 
 const _poly = '_p~iF~ps|U_ulLnnqC_mqNvxq`@';
 
+/// A short line (about 45 m) for a walk Google would draw.
+String _shortLine() {
+  final out = StringBuffer();
+  var prev = [0, 0];
+  for (final p in const [
+    [37.6000, 126.98],
+    [37.6004, 126.98],
+  ]) {
+    final cur = [(p[0] * 1e5).round(), (p[1] * 1e5).round()];
+    for (var k = 0; k < 2; k++) {
+      final v = cur[k] - prev[k];
+      var x = v < 0 ? ~(v << 1) : v << 1;
+      while (x >= 0x20) {
+        out.writeCharCode((0x20 | (x & 0x1f)) + 63);
+        x >>= 5;
+      }
+      out.writeCharCode(x + 63);
+    }
+    prev = cur;
+  }
+  return out.toString();
+}
+
 /// Answers every Routes call with one 5-minute leg per hop and keeps the
 /// requests, so a test can read the departure each transit leg asked for.
+/// With [rideAfter], a transit call gets a real ride: six minutes' walk,
+/// then a bus that leaves [rideAfter] after the time asked for and rides
+/// six minutes (a 12-minute leg, as Google counts it from the walk).
 class _EchoAdapter implements HttpClientAdapter {
+  _EchoAdapter({this.rideAfter});
+
+  final Duration? rideAfter;
   final requests = <Map<String, dynamic>>[];
 
   @override
@@ -23,6 +52,61 @@ class _EchoAdapter implements HttpClientAdapter {
     final body = Map<String, dynamic>.from(options.data as Map);
     requests.add(body);
     final hops = ((body['intermediates'] as List?)?.length ?? 0) + 1;
+    final asked = body['departureTime'] as String?;
+    if (rideAfter != null && body['travelMode'] == 'TRANSIT' && asked != null) {
+      final departs = DateTime.parse(asked).add(rideAfter!);
+      final line = {'encodedPolyline': _shortLine()};
+      return ResponseBody.fromString(
+        jsonEncode({
+          'routes': [
+            {
+              'legs': [
+                {
+                  'duration': '720s',
+                  'distanceMeters': 2000,
+                  'polyline': line,
+                  'steps': [
+                    {
+                      'travelMode': 'WALK',
+                      'staticDuration': '360s',
+                      'distanceMeters': 45,
+                      'polyline': line,
+                    },
+                    {
+                      'travelMode': 'TRANSIT',
+                      'staticDuration': '360s',
+                      'distanceMeters': 1955,
+                      'polyline': line,
+                      'transitDetails': {
+                        'stopDetails': {
+                          'departureStop': {'name': 'A'},
+                          'arrivalStop': {'name': 'B'},
+                          'departureTime': departs.toUtc().toIso8601String(),
+                          'arrivalTime': departs
+                              .add(const Duration(minutes: 6))
+                              .toUtc()
+                              .toIso8601String(),
+                        },
+                        'transitLine': {
+                          'nameShort': '402',
+                          'vehicle': {'type': 'BUS'},
+                        },
+                        'headsign': 'B',
+                        'stopCount': 3,
+                      },
+                    },
+                  ],
+                }
+              ],
+            }
+          ],
+        }),
+        200,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+    }
     return ResponseBody.fromString(
       jsonEncode({
         'routes': [
@@ -70,6 +154,13 @@ DateTime? _firstTransitDeparture(_EchoAdapter adapter) {
   }
   return null;
 }
+
+/// Every transit departure asked for, in order, as local times.
+List<DateTime> _transitDepartures(_EchoAdapter adapter) => [
+      for (final r in adapter.requests)
+        if (r['travelMode'] == 'TRANSIT')
+          DateTime.parse(r['departureTime'] as String).toLocal(),
+    ];
 
 /// The day's times on the list count the first stop's visit, each stop's
 /// own stay and a wait for a set time (timing_simulation.dart). The router
@@ -165,5 +256,24 @@ void main() {
     // 9:00 + 5 minutes' walk + 30 minutes there.
     expect(
         _firstTransitDeparture(adapter), nine.add(const Duration(minutes: 35)));
+  });
+  test('the next leg leaves after waiting for the bus before it', () async {
+    final adapter = _EchoAdapter(rideAfter: const Duration(minutes: 15));
+    GoogleMapsService.dioForTesting.httpClientAdapter = adapter;
+    await MultiModalRouter.routeItinerary(
+      origin: const LatLng(37.6026, 126.98),
+      originId: 'start',
+      orderedStops: [_stop('b', 37.6106), _stop('c', 37.6206)],
+      profile: 'walk',
+      departureAnchor: nine,
+      legModeOverrides: const {'start>b': 'transit', 'b>c': 'transit'},
+      keepOrder: true,
+    );
+    // Asked at 9:00, the bus leaves 9:15: set off 9:09, at b 9:21, leave
+    // after 30 minutes there.
+    expect(_transitDepartures(adapter), [
+      nine,
+      nine.add(const Duration(minutes: 51)),
+    ]);
   });
 }

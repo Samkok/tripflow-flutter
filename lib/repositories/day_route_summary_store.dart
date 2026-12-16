@@ -44,10 +44,10 @@ class DayRouteSummaryStore {
     final days = _summaries[tripId] ??= {};
     final dayKey = dayPlanKey(day);
     final old = days[dayKey];
+    // Every number counts: a route asked for at another time can keep its
+    // travel but catch other buses.
     if (old != null &&
-        old.key == summary.key &&
-        old.travelSeconds == summary.travelSeconds &&
-        old.distanceMeters == summary.distanceMeters) {
+        jsonEncode(old.toJson()) == jsonEncode(summary.toJson())) {
       return;
     }
     days[dayKey] = summary;

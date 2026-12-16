@@ -26,7 +26,8 @@ import 'stop_reorder_target.dart';
 import '../providers/trip_listener_provider.dart';
 import '../providers/trip_provider.dart';
 import '../providers/trip_simulation_provider.dart';
-import '../services/timing_simulation.dart' show StopTiming;
+import '../services/timing_simulation.dart'
+    show StopTiming, walkBeforeFirstRide;
 import '../utils/date_picker_utils.dart';
 import '../screens/trip_details_screen.dart';
 import 'plan_sheet.dart';
@@ -2176,23 +2177,30 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
       arrivalStart: arrivalDayStart(
           ref.watch(realtimeActiveTripProvider).valueOrNull, day),
     );
-    // Waiting for stops held at a set time (flow plan, step 4) counts as
-    // part of the day, as on the trip page.
+    // Waiting for each first bus or train, and for stops held at a set
+    // time (flow plan, step 4), counts as part of the day, as on the list
+    // and the trip page.
     final setTimes = ref.watch(daySetTimesProvider);
-    if (setTimes.isNotEmpty) {
-      stays += setTimeWait(
-        startMinute: startMinute,
-        legSeconds: [
-          for (final leg in legs)
-            leg['duration'] is Duration
-                ? (leg['duration'] as Duration).inSeconds
-                : 0,
-        ],
-        stops: [
-          for (final l in remaining) (stay: stay(l), setMinute: setTimes[l.id]),
-        ],
-      );
-    }
+    stays += dayWaits(
+      startMinute: startMinute,
+      day: day,
+      legSeconds: [
+        for (final leg in legs)
+          leg['duration'] is Duration
+              ? (leg['duration'] as Duration).inSeconds
+              : 0,
+      ],
+      legArrives: [for (final leg in legs) leg['toId'] as String?],
+      legDeparts: [for (final leg in legs) leg['departureTime'] as String?],
+      legWalkSeconds: [
+        for (final leg in legs)
+          walkBeforeFirstRide(leg['transitSteps'] as List?)
+      ],
+      stops: [
+        for (final l in remaining)
+          (id: l.id, stay: stay(l), setMinute: setTimes[l.id]),
+      ],
+    );
     return (travel: travel, stays: stays, startMinute: startMinute);
   }
 

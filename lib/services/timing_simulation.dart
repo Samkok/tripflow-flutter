@@ -13,6 +13,63 @@ const kNeverCloses = 1440;
 /// missed: travel times are estimates.
 const kSetTimeSlack = Duration(minutes: 5);
 
+/// The gap from [anchor] to [t], with the same weekday and time a whole
+/// number of weeks away counted as the same moment: the result lies in
+/// (-3.5 days, 3.5 days]. Timetables are asked for whole weeks earlier
+/// when the day is further off than Google's window
+/// (GoogleMapsService._transitQueryTime), so a ride's stored departure
+/// can be a week or more before the plan's day.
+Duration nearestWeekGap(DateTime t, DateTime anchor) {
+  const week = Duration(days: 7);
+  var gap = t.difference(anchor);
+  while (gap > week ~/ 2) {
+    gap -= week;
+  }
+  while (gap <= -(week ~/ 2)) {
+    gap += week;
+  }
+  return gap;
+}
+
+/// How long a transit leg waits at the stop it leaves before setting off.
+/// Google times a ride from its first step, the walk to the first stop or
+/// station, and that ride runs to a timetable: someone who leaves at
+/// [leave] sets off at the first ride's departure less the walk to it.
+/// [departs] is that departure as Google gave it (ISO, a legDetails
+/// 'departureTime'); [steps] the leg's walk and ride runs, each with
+/// 'durationSeconds' (its 'transitSteps'). Zero for a leg without a ride,
+/// when setting off is not after [leave], and when the departure is
+/// before [leave] or more than two hours after it: a time routed for
+/// another clock, which the day's list does not show either.
+Duration transitWait(String? departs, List<dynamic>? steps, DateTime leave) =>
+    rideWait(departs, walkBeforeFirstRide(steps), leave);
+
+/// [transitWait] with the walk to the first ride already added up
+/// ([walkSeconds]), as a day's kept numbers hold it.
+Duration rideWait(String? departs, int walkSeconds, DateTime leave) {
+  final t = departs == null ? null : DateTime.tryParse(departs)?.toLocal();
+  if (t == null) return Duration.zero;
+  final gap = nearestWeekGap(t, leave);
+  if (gap < const Duration(minutes: -1) || gap > const Duration(hours: 2)) {
+    return Duration.zero;
+  }
+  final wait = gap - Duration(seconds: walkSeconds);
+  return wait.isNegative ? Duration.zero : wait;
+}
+
+/// The seconds a transit leg walks before its first ride: its runs
+/// ('transitSteps', each with 'mode' and 'durationSeconds') up to the
+/// first 'TRANSIT' one.
+int walkBeforeFirstRide(List<dynamic>? steps) {
+  var walk = 0;
+  for (final s in steps ?? const []) {
+    if (s is! Map) continue;
+    if (s['mode'] == 'TRANSIT') break;
+    walk += ((s['durationSeconds'] as num?) ?? 0).toInt();
+  }
+  return walk;
+}
+
 /// Per-stop timing produced by [simulateTrip].
 @immutable
 class StopTiming {
@@ -129,6 +186,7 @@ class HoursInterval {
 /// - [legDetails]: the optimizer's `legDetails` array. Each entry must have a
 ///   `'duration'` field of type [Duration]. The list length should be
 ///   `orderedStops.length - 1`; missing legs are treated as zero duration.
+///   A transit leg also waits for its first ride ([transitWait]).
 ///
 /// Effective-hours rules (per stop):
 /// - `userClosingMinuteOverride != null` → single interval
@@ -168,23 +226,25 @@ TimingSimulationResult simulateTrip({
   // it after that leg, and every later stop one leg further on. Legs say
   // where they arrive ('toId'); a route that starts at its first stop has
   // none into it.
-  Duration travelOf(Map<String, dynamic>? leg) {
+  Duration travelOf(Map<String, dynamic>? leg, DateTime leave) {
     final d = leg?['duration'];
-    return d is Duration ? d : Duration.zero;
+    return transitWait(leg?['departureTime'] as String?,
+            leg?['transitSteps'] as List?, leave) +
+        (d is Duration ? d : Duration.zero);
   }
 
   var next = 0;
   if (legDetails.isNotEmpty &&
       legDetails.first['toId'] != null &&
       legDetails.first['toId'] == orderedStops.first.id) {
-    cursor = cursor.add(travelOf(legDetails.first));
+    cursor = cursor.add(travelOf(legDetails.first, cursor));
     next = 1;
   }
 
   for (var i = 0; i < orderedStops.length; i++) {
     if (i > 0) {
-      cursor = cursor
-          .add(travelOf(next < legDetails.length ? legDetails[next] : null));
+      cursor = cursor.add(
+          travelOf(next < legDetails.length ? legDetails[next] : null, cursor));
       next++;
     }
 

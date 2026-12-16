@@ -2439,8 +2439,9 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
   }
 
   /// The stays at the places still to visit, and the time spent waiting
-  /// for the ones held at a set time (flow plan, step 4): what is added to
-  /// the travel to say when the day ends.
+  /// for each first bus or train and for the places held at a set time
+  /// (flow plan, step 4): what is added to the travel to say when the day
+  /// ends.
   Duration _staysAndWaits(DayPlan? plan, List<SavedLocation> remaining,
       int startMinute, DayRouteSummary? summary) {
     Duration stay(SavedLocation l) =>
@@ -2451,14 +2452,18 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       for (final e in holdsOf(plan).entries)
         if (e.value.kind == HoldKind.time) e.key: e.value.minute!,
     };
-    if (setTimes.isEmpty || summary == null) return stays;
+    if (summary == null || plan == null) return stays;
     return stays +
-        setTimeWait(
+        dayWaits(
           startMinute: startMinute,
+          day: plan.day,
           legSeconds: summary.legSeconds,
+          legArrives: summary.legArrives,
+          legDeparts: summary.legDeparts,
+          legWalkSeconds: summary.legWalkSeconds,
           stops: [
             for (final l in remaining)
-              (stay: stay(l), setMinute: setTimes[l.id]),
+              (id: l.id, stay: stay(l), setMinute: setTimes[l.id]),
           ],
         );
   }

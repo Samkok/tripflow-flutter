@@ -1,4 +1,5 @@
 import '../services/day_distribution/distribution_constants.dart';
+import '../services/timing_simulation.dart' show rideWait, walkBeforeFirstRide;
 import 'day_plan.dart';
 
 /// What a day's drawn route adds up to (flow plan, build step 3): the
@@ -14,15 +15,28 @@ class DayRouteSummary {
   final int travelSeconds;
   final int distanceMeters;
 
-  /// Each leg's travel, in visit order: what [setTimeWait] walks the day
+  /// Each leg's travel, in visit order: what [dayWaits] walks the day
   /// with. Empty for numbers kept before step 4.
   final List<int> legSeconds;
+
+  /// Each leg's end: the stop it reaches ('toId'). Empty for numbers kept
+  /// before rides were waited for.
+  final List<String?> legArrives;
+
+  /// Each leg's first ride: when it leaves (Google's ISO time, null for a
+  /// leg without one) and the seconds walked to it ([rideWait]). Empty
+  /// for numbers kept before rides were waited for.
+  final List<String?> legDeparts;
+  final List<int> legWalkSeconds;
 
   const DayRouteSummary({
     required this.key,
     required this.travelSeconds,
     required this.distanceMeters,
     this.legSeconds = const [],
+    this.legArrives = const [],
+    this.legDeparts = const [],
+    this.legWalkSeconds = const [],
   });
 
   Duration get travel => Duration(seconds: travelSeconds);
@@ -32,6 +46,11 @@ class DayRouteSummary {
         'travel_s': travelSeconds,
         'distance_m': distanceMeters,
         if (legSeconds.isNotEmpty) 'legs_s': legSeconds,
+        if (legArrives.isNotEmpty) 'legs_to': legArrives,
+        if (legDeparts.any((d) => d != null)) ...{
+          'legs_dep': legDeparts,
+          'legs_walk_s': legWalkSeconds,
+        },
       };
 
   static DayRouteSummary? fromJson(Object? json) {
@@ -41,6 +60,10 @@ class DayRouteSummary {
     final distance = json['distance_m'];
     if (key is! String || travel is! num || distance is! num) return null;
     final legs = json['legs_s'];
+    List<String?> strings(Object? list) => list is List
+        ? [for (final s in list) s is String ? s : null]
+        : const [];
+    final walks = json['legs_walk_s'];
     return DayRouteSummary(
       key: key,
       travelSeconds: travel.toInt(),
@@ -50,6 +73,11 @@ class DayRouteSummary {
               for (final s in legs)
                 if (s is num) s.toInt()
             ]
+          : const [],
+      legArrives: strings(json['legs_to']),
+      legDeparts: strings(json['legs_dep']),
+      legWalkSeconds: walks is List
+          ? [for (final s in walks) s is num ? s.toInt() : 0]
           : const [],
     );
   }
@@ -72,6 +100,12 @@ class DayRouteSummary {
       travelSeconds: travel.inSeconds,
       distanceMeters: distance.round(),
       legSeconds: legSeconds,
+      legArrives: [for (final leg in legs) leg['toId'] as String?],
+      legDeparts: [for (final leg in legs) leg['departureTime'] as String?],
+      legWalkSeconds: [
+        for (final leg in legs)
+          walkBeforeFirstRide(leg['transitSteps'] as List?)
+      ],
     );
   }
 }
@@ -133,21 +167,53 @@ int dayEndMinute({
 }) =>
     (startMinute + (travel + stays).inMinutes) % (24 * 60);
 
-/// How long a day waits for its stops held at a set time (flow plan,
-/// step 4), to add to its stays when saying when it ends. [stops] are the
-/// places still to visit, in order: the first is reached at [startMinute],
-/// each next one [legSeconds] later (a missing leg counts as none, as on
-/// the map), and each is left after its stay. One reached before its set
-/// time waits for it.
-Duration setTimeWait({
+/// How long a day waits, to add to its stays when saying when it ends:
+/// for each transit leg's first ride ([rideWait]) and for stops held at a
+/// set time (flow plan, step 4), as the day's list counts them
+/// (simulateTrip). [stops] are the places still to visit, in order; the
+/// day starts at [startMinute] on [day]. The legs, in visit order:
+/// [legSeconds] their travel, [legArrives] the stop each reaches,
+/// [legDeparts] and [legWalkSeconds] their first ride and the walk to it.
+/// A leg that reaches the first stop comes before it (a day started from
+/// the phone's position); otherwise the first stop is reached at the
+/// start, and each next one a leg later. A missing leg counts as none.
+/// Each stop is left after its stay; one reached before its set time
+/// waits for it.
+Duration dayWaits({
   required int startMinute,
+  required DateTime day,
   required List<int> legSeconds,
-  required List<({Duration stay, int? setMinute})> stops,
+  required List<({String id, Duration stay, int? setMinute})> stops,
+  List<String?> legArrives = const [],
+  List<String?> legDeparts = const [],
+  List<int> legWalkSeconds = const [],
 }) {
+  final midnight = DateTime(day.year, day.month, day.day);
   var clock = startMinute * 60; // seconds after midnight
   var waited = 0;
+  void travel(int k) {
+    if (k >= legSeconds.length) return;
+    if (k < legDeparts.length) {
+      final wait = rideWait(
+        legDeparts[k],
+        k < legWalkSeconds.length ? legWalkSeconds[k] : 0,
+        midnight.add(Duration(seconds: clock)),
+      ).inSeconds;
+      waited += wait;
+      clock += wait;
+    }
+    clock += legSeconds[k];
+  }
+
+  var next = 0;
+  if (stops.isNotEmpty &&
+      legArrives.isNotEmpty &&
+      legArrives.first == stops.first.id) {
+    travel(0);
+    next = 1;
+  }
   for (var i = 0; i < stops.length; i++) {
-    if (i > 0 && i - 1 < legSeconds.length) clock += legSeconds[i - 1];
+    if (i > 0) travel(next++);
     final set = stops[i].setMinute;
     if (set != null && clock < set * 60) {
       waited += set * 60 - clock;

@@ -45,6 +45,20 @@ void main() {
             key: 'k2', travelSeconds: 660, distanceMeters: 950));
     await Future<void>.delayed(Duration.zero);
     expect(emits, before + 1);
+    // The same travel catching another bus is new numbers too.
+    await store.save(
+        'trip',
+        day,
+        const DayRouteSummary(
+            key: 'k2',
+            travelSeconds: 660,
+            distanceMeters: 950,
+            legSeconds: [660],
+            legArrives: ['b'],
+            legDeparts: ['2027-04-10T01:45:00.000Z'],
+            legWalkSeconds: [360]));
+    await Future<void>.delayed(Duration.zero);
+    expect(emits, before + 2);
     await sub.cancel();
   });
 }

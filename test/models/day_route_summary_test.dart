@@ -33,38 +33,118 @@ void main() {
     const stay = Duration(minutes: 30);
     // 9:00 start at a, 25 min to b, 12 min to c, which is booked at 14:00:
     // c is reached at 10:37 and waits until 14:00.
-    final wait = setTimeWait(
+    final wait = dayWaits(
       startMinute: 540,
+      day: day,
       legSeconds: const [1500, 720],
       stops: const [
-        (stay: stay, setMinute: null),
-        (stay: stay, setMinute: null),
-        (stay: stay, setMinute: 840),
+        (id: 'a', stay: stay, setMinute: null),
+        (id: 'b', stay: stay, setMinute: null),
+        (id: 'c', stay: stay, setMinute: 840),
       ],
     );
     expect(wait, const Duration(hours: 3, minutes: 23));
     // Reached after its time: no wait.
     expect(
-        setTimeWait(
+        dayWaits(
           startMinute: 540,
+          day: day,
           legSeconds: const [1500],
           stops: const [
-            (stay: stay, setMinute: null),
-            (stay: stay, setMinute: 560),
+            (id: 'a', stay: stay, setMinute: null),
+            (id: 'b', stay: stay, setMinute: 560),
           ],
         ),
         Duration.zero);
-    // No set times: no wait.
+    // No set times and no rides: no wait.
     expect(
-        setTimeWait(
+        dayWaits(
           startMinute: 540,
+          day: day,
           legSeconds: const [1500],
           stops: const [
-            (stay: stay, setMinute: null),
-            (stay: stay, setMinute: null),
+            (id: 'a', stay: stay, setMinute: null),
+            (id: 'b', stay: stay, setMinute: null),
           ],
         ),
         Duration.zero);
+  });
+
+  // The list waits for each leg's first bus or train (timing_simulation),
+  // so the day ends later by as much (Seoul, 2026-12-16: the list ended at
+  // 1:00 PM, the heading at 12:35 PM).
+  group('waiting for rides', () {
+    const stay = Duration(minutes: 30);
+    String iso(int hour, int minute) =>
+        DateTime(2027, 4, 10, hour, minute).toUtc().toIso8601String();
+
+    test('each first ride is waited for, the walk to it included', () {
+      // Leave a at 9:30; the bus leaves 9:45 after 6 min of walking (wait
+      // 9); 12 min to b, so b 9:51 to 10:21; the next bus is a week ahead
+      // as Google was asked, 10:30 after 3 min (wait 6).
+      final wait = dayWaits(
+        startMinute: 540,
+        day: day,
+        legSeconds: const [720, 600],
+        legArrives: const ['b', 'c'],
+        legDeparts: [
+          iso(9, 45),
+          DateTime(2027, 4, 17, 10, 30).toUtc().toIso8601String(),
+        ],
+        legWalkSeconds: const [360, 180],
+        stops: const [
+          (id: 'a', stay: stay, setMinute: null),
+          (id: 'b', stay: stay, setMinute: null),
+          (id: 'c', stay: stay, setMinute: null),
+        ],
+      );
+      expect(wait, const Duration(minutes: 15));
+    });
+
+    test('a leg into the first stop comes before it', () {
+      // From the phone at 9:00: bus at 9:10 after 4 min (wait 6), 20 min
+      // to a, a 9:26 to 9:56; walk on to b.
+      final wait = dayWaits(
+        startMinute: 540,
+        day: day,
+        legSeconds: const [1200, 300],
+        legArrives: const ['a', 'b'],
+        legDeparts: [iso(9, 10), null],
+        legWalkSeconds: const [240, 0],
+        stops: const [
+          (id: 'a', stay: stay, setMinute: null),
+          (id: 'b', stay: stay, setMinute: 600),
+        ],
+      );
+      // 6 for the bus, then b reached 10:01, after its 10:00: no more.
+      expect(wait, const Duration(minutes: 6));
+    });
+
+    test('a drawn route keeps its rides for the trip page', () {
+      final s = DayRouteSummary.fromLegs('k', [
+        {
+          'duration': const Duration(minutes: 12),
+          'distance': 2000,
+          'toId': 'b',
+          'departureTime': iso(9, 45),
+          'transitSteps': const [
+            {'mode': 'WALK', 'durationSeconds': 360},
+            {'mode': 'TRANSIT', 'durationSeconds': 360},
+          ],
+        },
+        {'duration': const Duration(minutes: 5), 'distance': 300, 'toId': 'c'},
+      ]);
+      final back = DayRouteSummary.fromJson(s.toJson())!;
+      expect(back.legArrives, ['b', 'c']);
+      expect(back.legDeparts, [iso(9, 45), null]);
+      expect(back.legWalkSeconds, [360, 0]);
+      // A day without rides keeps no ride fields.
+      final walked = DayRouteSummary.fromLegs('k', [
+        {'duration': const Duration(minutes: 5), 'distance': 300, 'toId': 'b'},
+      ]);
+      expect(walked.toJson().containsKey('legs_dep'), isFalse);
+      expect(DayRouteSummary.fromJson(walked.toJson())!.legDeparts, isEmpty);
+    });
   });
 
   test('the key changes with the order, the start and the stops left', () {

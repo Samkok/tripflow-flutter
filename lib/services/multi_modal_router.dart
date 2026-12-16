@@ -10,6 +10,7 @@ import '../models/transit_fare.dart';
 import '../utils/routing_place_id.dart';
 import 'google_maps_service.dart';
 import 'hold_planner.dart';
+import 'timing_simulation.dart' show transitWait;
 
 /// One routed leg of an itinerary, in whatever mode the ladder (or the user)
 /// chose. `mode` ∈ drive | walk | bicycle | two_wheeler | transit | direct
@@ -913,10 +914,13 @@ class MultiModalRouter {
       leg ??= _directFallback(from, to);
       resolved.add(leg);
 
-      // Advance the clock as the list's times do: the travel, a wait for a
-      // set time reached early, then the stop's own stay (its real one,
-      // even zero; it used to be a flat hour when zero).
-      clock = clock.add(leg.duration);
+      // Advance the clock as the list's times do: a wait for the first
+      // ride, the travel, a wait for a set time reached early, then the
+      // stop's own stay (its real one, even zero; it used to be a flat
+      // hour when zero).
+      clock = clock
+          .add(transitWait(leg.departureTime, leg.steps, clock))
+          .add(leg.duration);
       final setMinute = setMinutes[stops[i].id];
       if (setMinute != null) {
         final due = dayStart.add(Duration(minutes: setMinute));
