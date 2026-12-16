@@ -51,6 +51,7 @@ import 'accommodation_prompts.dart';
 import 'add_to_trip_sheet.dart';
 import 'app_toast.dart';
 import 'location_photo_gallery.dart';
+import 'lines_calendar.dart';
 import 'place_tag_sheet.dart';
 
 class LocationDetailSheet extends ConsumerWidget {
@@ -1329,6 +1330,9 @@ class LocationDetailSheet extends ConsumerWidget {
         firstDate: firstPickable,
         lastDate: DateTime(now.year + 5),
         highlightedDates: datesWithLocations,
+        eyebrow: updatedLocation.name,
+        title: 'Move to which day?',
+        confirmLabel: 'Move to',
       );
     }
     if (newDate == null) return;
@@ -2302,13 +2306,14 @@ class LocationDetailSheet extends ConsumerWidget {
         initial: DateTimeRange(start: initialStart, end: initialEnd),
       );
     } else {
-      picked = await showDateRangePicker(
-        context: context,
+      picked = await showLinesDateRangePicker(
+        context,
         firstDate: firstDate,
         lastDate: lastDate,
-        initialDateRange: DateTimeRange(start: initialStart, end: initialEnd),
-        helpText: 'Stay range',
-        saveText: 'Set',
+        initial: DateTimeRange(start: initialStart, end: initialEnd),
+        eyebrow: 'Stay range',
+        title: 'Which days?',
+        confirmLabel: 'Set',
       );
     }
     if (picked == null) return;

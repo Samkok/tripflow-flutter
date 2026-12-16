@@ -49,6 +49,7 @@ import 'package:voyza/core/haptics.dart';
 import 'package:voyza/core/lines.dart';
 import 'package:voyza/utils/trips_overview.dart';
 import 'package:voyza/widgets/lines_action_sheet.dart';
+import '../widgets/lines_calendar.dart';
 import 'package:voyza/widgets/trips_overview.dart';
 
 /// Home-list filter. "Gone" = the trip's last day is already past;
@@ -2241,11 +2242,12 @@ class _EditTripDialogState extends State<_EditTripDialog> {
     final initialRange = (_startDate != null && _endDate != null)
         ? DateTimeRange(start: _startDate!, end: _endDate!)
         : null;
-    final picked = await showDateRangePicker(
-      context: context,
-      initialDateRange: initialRange,
+    final picked = await showLinesDateRangePicker(
+      context,
+      initial: initialRange,
       firstDate: DateTime(today.year - 1),
       lastDate: DateTime(today.year + 5),
+      eyebrow: 'Trip dates',
     );
     if (picked == null) return;
     setState(() {

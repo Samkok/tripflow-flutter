@@ -17,6 +17,7 @@ import '../services/places_service.dart';
 import '../utils/trip_dates.dart';
 import '../widgets/app_toast.dart';
 import 'copy_trip_wizard.dart';
+import '../widgets/lines_calendar.dart';
 import 'trip_details_screen.dart';
 
 /// Signature of the date-range picker the form opens; a test seam.
@@ -154,12 +155,13 @@ class _CreateTripScreenState extends ConsumerState<CreateTripScreen> {
     } else {
       final now = DateTime.now();
       final today = DateTime(now.year, now.month, now.day);
-      picked = await showDateRangePicker(
-        context: context,
-        initialDateRange: _dates,
+      picked = await showLinesDateRangePicker(
+        context,
+        initial: _dates,
         // Trips can't start in the past.
         firstDate: today,
         lastDate: DateTime(today.year + 5),
+        eyebrow: 'New trip',
       );
     }
     if (picked == null || !mounted) return;

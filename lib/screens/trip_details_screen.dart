@@ -2118,6 +2118,8 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         firstDate: earliest,
         lastDate: DateTime(now.year + 5),
         highlightedDates: highlighted,
+        title: 'Schedule on which day?',
+        confirmLabel: 'Schedule on',
       );
     }
     if (picked == null || !mounted) return;

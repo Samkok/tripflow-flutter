@@ -19,6 +19,7 @@ import '../screens/paywall_screen.dart';
 import 'app_toast.dart';
 import 'trip_times_sheet.dart';
 import '../utils/trip_dates.dart';
+import 'lines_calendar.dart';
 import '../utils/trip_times.dart';
 
 /// Opens the Auto-plan sheet: cluster the active trip's places into cities,
@@ -203,10 +204,11 @@ class _AutoPlanPanelState extends ConsumerState<AutoPlanPanel> {
     final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
     if (trip == null) return;
     final now = DateTime.now();
-    final picked = await showDateRangePicker(
-      context: context,
+    final picked = await showLinesDateRangePicker(
+      context,
       firstDate: DateTime(now.year, now.month, now.day),
       lastDate: DateTime(now.year + 5),
+      eyebrow: 'Trip dates',
     );
     if (picked == null || !mounted) return;
     try {

@@ -1528,6 +1528,7 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
         labeler: labeler,
         selected: widget.day ?? ref.read(selectedDateProvider),
         marked: highlightedDates,
+        title: isCopy ? 'Copy to which day?' : 'Move to which day?',
       );
     } else {
       newDate = await DatePickerUtils.showCustomDatePicker(
@@ -1537,6 +1538,9 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
         lastDate: DateTime.now().add(const Duration(days: 365 * 5)),
         highlightedDates: highlightedDates,
         highlightRange: activeTripDateRange(ref),
+        eyebrow: location.name,
+        title: isCopy ? 'Copy to which day?' : 'Move to which day?',
+        confirmLabel: isCopy ? 'Copy to' : 'Move to',
       );
     }
 

@@ -1104,6 +1104,9 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
         lastDate: DateTime.now().add(const Duration(days: 365 * 5)),
         highlightedDates: highlightedDates,
         highlightRange: activeTripDateRange(ref),
+        eyebrow: 'Plan',
+        title: 'Show which day?',
+        confirmLabel: 'Show',
       );
     }
     if (newDate != null) {

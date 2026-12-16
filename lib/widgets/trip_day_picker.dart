@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
-import '../core/theme.dart';
+import '../core/haptics.dart';
+import '../core/lines.dart';
 import '../utils/trip_day_labels.dart';
 import '../utils/trip_dates.dart';
+import 'lines_kit.dart';
 
 /// Day picker for trips without dates: a list of "Day 1 … Day N" instead
 /// of a calendar. [days] is the trip's day list ([contiguousTripDates]);
@@ -17,17 +19,16 @@ Future<DateTime?> showTripDayPicker(
   Set<DateTime> marked = const {},
   String title = 'Pick a day',
 }) {
-  return showModalBottomSheet<DateTime>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    barrierColor: AppTheme.sheetBarrierColor(context),
-    builder: (ctx) => _DayListSheet(
+  return showLinesSheet<DateTime>(
+    context,
+    eyebrow: 'No dates yet · days are numbered',
+    title: title,
+    titleSize: 32,
+    builder: (ctx) => _DayList(
       days: days,
       labeler: labeler,
       selected: selected == null ? null : dayKey(selected),
       marked: {for (final d in marked) dayKey(d)},
-      title: title,
     ),
   );
 }
@@ -63,115 +64,79 @@ Future<DateTimeRange?> showTripDayRangePicker(
   return DateTimeRange(start: first, end: last);
 }
 
-class _DayListSheet extends StatelessWidget {
+/// The days as Lines rows: the day's colour square with its number,
+/// "DAY 3", "Has places", a tick on the current one.
+class _DayList extends StatelessWidget {
   final List<DateTime> days;
   final DayLabeler labeler;
   final DateTime? selected;
   final Set<DateTime> marked;
-  final String title;
 
-  const _DayListSheet({
+  const _DayList({
     required this.days,
     required this.labeler,
     required this.selected,
     required this.marked,
-    required this.title,
   });
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final primary = theme.colorScheme.primary;
-    final maxHeight = MediaQuery.of(context).size.height * 0.6;
-    return SafeArea(
-      top: false,
-      child: Container(
-        margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-        decoration: BoxDecoration(
-          color: theme.scaffoldBackgroundColor,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: AppTheme.sheetBorderColor(context)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 12),
-                decoration: BoxDecoration(
-                  color: theme.dividerColor,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Text(
-                title,
-                style: theme.textTheme.titleLarge
-                    ?.copyWith(fontWeight: FontWeight.bold),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
-              child: Text(
-                'This trip has no dates yet — its days are numbered.',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: maxHeight),
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: days.length,
-                itemBuilder: (context, i) {
-                  final day = dayKey(days[i]);
-                  final isSelected = selected != null && day == selected;
-                  final hasPlaces = marked.contains(day);
-                  return ListTile(
-                    dense: true,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+    final p = LinesPalette.of(context);
+    return ConstrainedBox(
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.55),
+      child: ListView.separated(
+        shrinkWrap: true,
+        itemCount: days.length,
+        separatorBuilder: (_, __) =>
+            Divider(height: 1, thickness: 1, color: p.rule),
+        itemBuilder: (context, i) {
+          final day = dayKey(days[i]);
+          final isSelected = selected != null && day == selected;
+          final n = labeler.dayNumber(day);
+          return InkWell(
+            key: Key('trip-day-$n'),
+            onTap: () {
+              AppHaptics.tick();
+              Navigator.of(context).pop(day);
+            },
+            child: Container(
+              color: isSelected ? p.pale : null,
+              constraints: const BoxConstraints(minHeight: 56),
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+              child: Row(
+                children: [
+                  Container(
+                    width: 30,
+                    height: 30,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: p.day(n - 1),
+                      borderRadius: BorderRadius.circular(4),
                     ),
-                    selected: isSelected,
-                    selectedTileColor: primary.withValues(alpha: 0.10),
-                    leading: CircleAvatar(
-                      radius: 16,
-                      backgroundColor: isSelected
-                          ? primary
-                          : primary.withValues(alpha: 0.12),
-                      foregroundColor:
-                          isSelected ? theme.colorScheme.onPrimary : primary,
-                      child: Text(
-                        '${labeler.dayNumber(day)}',
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w700, fontSize: 13),
-                      ),
+                    child: Text('$n',
+                        style: LinesType.heading(Colors.white, size: 17)),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(labeler(day).toUpperCase(),
+                            style: LinesType.heading(p.ink, size: 19)),
+                        if (marked.contains(day))
+                          Text('Has places',
+                              style: LinesType.body(p.quiet, size: 13)),
+                      ],
                     ),
-                    title: Text(
-                      labeler(day),
-                      style: theme.textTheme.bodyLarge?.copyWith(
-                        fontWeight:
-                            isSelected ? FontWeight.w700 : FontWeight.w500,
-                      ),
-                    ),
-                    subtitle: hasPlaces ? const Text('Has places') : null,
-                    trailing: isSelected
-                        ? Icon(Icons.check_rounded, color: primary)
-                        : null,
-                    onTap: () => Navigator.of(context).pop(day),
-                  );
-                },
+                  ),
+                  if (isSelected)
+                    Icon(Icons.check_rounded, color: p.actionText, size: 22),
+                ],
               ),
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }

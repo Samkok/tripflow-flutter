@@ -119,7 +119,9 @@ Future<DateTime?> _pickPlanDay(
   WidgetRef ref, {
   required Set<DateTime> highlightedDates,
   required DateTime earliestDate,
+  bool copy = false,
 }) {
+  final title = copy ? 'Copy to which day?' : 'Move to which day?';
   final labeler = ref.read(activeTripDayLabelerProvider);
   if (labeler.tbd) {
     return showTripDayPicker(
@@ -128,6 +130,7 @@ Future<DateTime?> _pickPlanDay(
       labeler: labeler,
       selected: ref.read(selectedDateProvider),
       marked: highlightedDates,
+      title: title,
     );
   }
   return DatePickerUtils.showCustomDatePicker(
@@ -137,6 +140,9 @@ Future<DateTime?> _pickPlanDay(
     lastDate: DateTime.now().add(const Duration(days: 365 * 5)),
     highlightedDates: highlightedDates,
     highlightRange: activeTripDateRange(ref),
+    eyebrow: 'Selected places',
+    title: title,
+    confirmLabel: copy ? 'Copy to' : 'Move to',
   );
 }
 
@@ -178,7 +184,9 @@ Future<void> _moveOrCopySelectedToDay(
       : DateTime.now();
 
   final newDate = await _pickPlanDay(context, ref,
-      highlightedDates: highlightedDates, earliestDate: earliestDate);
+      highlightedDates: highlightedDates,
+      earliestDate: earliestDate,
+      copy: copy);
   if (newDate == null) return;
 
   final activeTrip = ref.read(realtimeActiveTripProvider).valueOrNull;
