@@ -4,7 +4,6 @@ import 'package:voyza/models/user_profile.dart';
 import 'package:voyza/providers/auth_provider.dart';
 import 'package:voyza/providers/email_verified_provider.dart';
 import 'package:voyza/widgets/app_toast.dart';
-import 'package:voyza/widgets/rotating_globe_background.dart';
 
 // Provider to fetch and cache the current user's profile
 final userProfileProvider =
@@ -97,7 +96,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         Positioned.fill(
           child: ColoredBox(
             color: Theme.of(context).scaffoldBackgroundColor,
-            child: const RotatingGlobeBackground(),
           ),
         ),
         Scaffold(

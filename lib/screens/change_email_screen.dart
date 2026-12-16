@@ -9,7 +9,6 @@ import '../services/email_otp_service.dart';
 import '../services/supabase_service.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/otp_entry_sheet.dart';
-import '../widgets/rotating_globe_background.dart';
 
 /// Moves the account to a new email address. The new address must prove
 /// itself with a 6-digit code before the server swaps anything, so a typo
@@ -134,7 +133,6 @@ class _ChangeEmailScreenState extends ConsumerState<ChangeEmailScreen> {
         Positioned.fill(
           child: ColoredBox(
             color: theme.scaffoldBackgroundColor,
-            child: const RotatingGlobeBackground(),
           ),
         ),
         Scaffold(

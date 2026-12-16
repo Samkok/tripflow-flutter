@@ -3,20 +3,24 @@ import 'package:flutter/material.dart';
 import '../core/lines.dart';
 import '../utils/passport.dart';
 
-/// The passport at the top of the You tab (Lines mockup "App-16-You"):
-/// places, cities, countries and time saved, then the six milestones as
-/// stations on one line, filled in day colours once earned.
+/// The passport at the top of the You tab (Lines board "B · You"): a blue
+/// band naming it, places, cities, countries and time saved, then the six
+/// milestones as stations on one line, filled in day colours once earned.
 class PassportCard extends StatelessWidget {
   final Passport passport;
   final bool isPro;
 
-  /// A line under the card (guests: keep it by signing up).
+  /// A guest's passport: the band says it lives on this phone.
+  final bool onThisPhone;
+
+  /// A line under the card.
   final Widget? footer;
 
   const PassportCard({
     super.key,
     required this.passport,
     this.isPro = false,
+    this.onThisPhone = false,
     this.footer,
   });
 
@@ -24,60 +28,79 @@ class PassportCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final lines = LinesPalette.of(context);
     final since = passport.sinceYear;
+    final name = onThisPhone
+        ? 'PASSPORT · ON THIS PHONE'
+        : since == null
+            ? 'PASSPORT'
+            : 'PASSPORT · SINCE $since';
     return Container(
       key: const ValueKey('passport-card'),
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: lines.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: lines.ink, width: 2),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: lines.actionLine, width: 2),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  since == null ? 'PASSPORT' : 'PASSPORT · SINCE $since',
-                  style: LinesType.eyebrow(lines.quiet, size: 11),
+          Container(
+            key: const ValueKey('passport-band'),
+            color: lines.action,
+            padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(name,
+                      style: LinesType.eyebrow(lines.onAction, size: 12)),
                 ),
-              ),
-              if (isPro)
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                   decoration: BoxDecoration(
                     color: lines.accent,
                     borderRadius: BorderRadius.circular(3),
                   ),
-                  child: Text('PRO',
-                      style: LinesType.eyebrow(lines.onAccent, size: 11)),
+                  child: Text(isPro ? 'PRO' : 'FREE',
+                      style: LinesType.heading(lines.onAccent, size: 14)),
                 ),
-            ],
+              ],
+            ),
           ),
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              _Stat(value: '${passport.places}', label: 'PLACES'),
-              _Stat(value: '${passport.cities}', label: 'CITIES'),
-              _Stat(value: '${passport.countries}', label: 'COUNTRIES'),
-              _Stat(
-                value: Passport.savedLabel(passport.saved),
-                label: 'SAVED',
-              ),
-            ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    _Stat(value: '${passport.places}', label: 'PLACES'),
+                    _Stat(
+                        value: '${passport.cities}',
+                        label: passport.cities == 1 ? 'CITY' : 'CITIES'),
+                    _Stat(
+                        value: '${passport.countries}',
+                        label:
+                            passport.countries == 1 ? 'COUNTRY' : 'COUNTRIES'),
+                    _Stat(
+                      value: Passport.savedLabel(passport.saved),
+                      label: 'SAVED',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Container(height: 2, color: lines.actionLine),
+                const SizedBox(height: 10),
+                _Milestones(milestones: passport.milestones),
+                if (footer != null) ...[
+                  const SizedBox(height: 12),
+                  footer!,
+                ],
+              ],
+            ),
           ),
-          const SizedBox(height: 10),
-          Container(height: 2, color: lines.actionLine),
-          const SizedBox(height: 12),
-          _Milestones(milestones: passport.milestones),
-          if (footer != null) ...[
-            const SizedBox(height: 12),
-            footer!,
-          ],
         ],
       ),
     );
@@ -99,10 +122,10 @@ class _Stat extends StatelessWidget {
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(value, style: LinesType.title(lines.ink, size: 30)),
+            child: Text(value, style: LinesType.title(lines.ink, size: 34)),
           ),
           const SizedBox(height: 2),
-          Text(label, style: LinesType.eyebrow(lines.quiet, size: 11)),
+          Text(label, style: LinesType.eyebrow(lines.quiet, size: 12)),
         ],
       ),
     );
@@ -115,7 +138,7 @@ class _Milestones extends StatelessWidget {
   final List<PassportMilestone> milestones;
   const _Milestones({required this.milestones});
 
-  static const _dot = 32.0;
+  static const _dot = 40.0;
 
   @override
   Widget build(BuildContext context) {
@@ -126,12 +149,12 @@ class _Milestones extends StatelessWidget {
         Positioned(
           left: 0,
           right: 0,
-          top: _dot / 2 - 1.5,
+          top: _dot / 2 - 1,
           child: LayoutBuilder(builder: (context, c) {
             final cell = c.maxWidth / milestones.length;
             return Padding(
               padding: EdgeInsets.symmetric(horizontal: cell / 2),
-              child: Container(height: 3, color: lines.ink),
+              child: Container(height: 2, color: lines.rule),
             );
           }),
         ),
@@ -192,13 +215,10 @@ class _Station extends StatelessWidget {
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: earned ? color : lines.surface,
-        border: Border.all(
-          color: earned ? lines.ink : lines.paleStrong,
-          width: 2,
-        ),
+        border: earned ? null : Border.all(color: lines.rule, width: 3),
       ),
       child: earned
-          ? Icon(Icons.check_rounded, size: 18, color: lines.onDay(color))
+          ? Icon(Icons.check_rounded, size: 22, color: lines.onDay(color))
           : null,
     );
   }

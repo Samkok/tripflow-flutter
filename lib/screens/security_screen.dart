@@ -6,7 +6,6 @@ import 'package:voyza/providers/email_verified_provider.dart';
 import 'package:voyza/services/supabase_service.dart';
 import 'package:voyza/widgets/app_toast.dart';
 import 'package:voyza/widgets/otp_entry_sheet.dart';
-import 'package:voyza/widgets/rotating_globe_background.dart';
 
 class SecurityScreen extends ConsumerStatefulWidget {
   const SecurityScreen({super.key});
@@ -214,7 +213,6 @@ class _SecurityScreenState extends ConsumerState<SecurityScreen> {
         Positioned.fill(
           child: ColoredBox(
             color: Theme.of(context).scaffoldBackgroundColor,
-            child: const RotatingGlobeBackground(),
           ),
         ),
         Scaffold(

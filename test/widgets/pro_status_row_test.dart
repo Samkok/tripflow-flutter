@@ -30,11 +30,11 @@ Future<FakeSubscriptionNotifier> _pump(
 }
 
 void main() {
-  testWidgets('free sells, with an Upgrade pill', (tester) async {
+  testWidgets('free sells what Pro adds', (tester) async {
     await _pump(tester, ProStatus.free);
-    expect(find.text('VoyZa Pro'), findsOneWidget);
+    expect(find.text('VOYZA PRO'), findsOneWidget);
     expect(find.text('Add places and Auto-plan your days'), findsOneWidget);
-    expect(find.text('Upgrade'), findsOneWidget);
+    expect(find.byKey(const Key('pro-status-upgrade')), findsOneWidget);
   });
 
   testWidgets('a trial says when it ends', (tester) async {
@@ -43,9 +43,9 @@ void main() {
         ProStatus(
             tier: ProTier.trial,
             expiresAt: _now.add(const Duration(days: 2, hours: 2))));
-    expect(find.text('VoyZa Pro trial'), findsOneWidget);
+    expect(find.text('VOYZA PRO TRIAL'), findsOneWidget);
     expect(find.text('Ends in 3 days'), findsOneWidget);
-    expect(find.text('Upgrade'), findsNothing);
+    expect(find.byKey(const Key('pro-status-upgrade')), findsNothing);
   });
 
   testWidgets('pro says when it renews', (tester) async {
@@ -66,7 +66,7 @@ void main() {
   testWidgets('a tap opens the subscription screen and refreshes on return',
       (tester) async {
     final subs = await _pump(tester, ProStatus.free);
-    await tester.tap(find.text('Upgrade'));
+    await tester.tap(find.byKey(const Key('pro-status-upgrade')));
     await tester.pumpAndSettle();
     expect(find.text('Subscription'), findsOneWidget, reason: 'the screen');
     expect(find.text('Free Plan'), findsOneWidget);

@@ -9,7 +9,6 @@ import '../providers/subscription_provider.dart';
 import '../utils/pro_status_copy.dart';
 import '../widgets/app_toast.dart';
 import 'paywall_screen.dart';
-import 'package:voyza/widgets/rotating_globe_background.dart';
 import '../services/analytics_service.dart';
 
 /// Screen for managing subscription and accessing customer center
@@ -54,7 +53,6 @@ class _SubscriptionManagementScreenState
         Positioned.fill(
           child: ColoredBox(
             color: Theme.of(context).scaffoldBackgroundColor,
-            child: const RotatingGlobeBackground(),
           ),
         ),
         Scaffold(
