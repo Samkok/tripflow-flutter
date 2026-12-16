@@ -805,6 +805,11 @@ class MarkerUtils {
     );
   }
 
+  /// The box on a tapped leg (Lines board "B · the route box on the map"):
+  /// a white card edged in the day's colour, the mode glyph in that colour,
+  /// "12 MIN" in capitals with the distance beside it, "From → To" under
+  /// them, and a small point at the bottom touching the line. Navy in dark
+  /// mode.
   static Future<MarkerBitmapResult> getRouteLegChipMarker({
     required String distanceLabel,
     String? durationLabel,
@@ -819,25 +824,38 @@ class MarkerUtils {
     // far. Long names are trimmed per side so both ends always survive.
     String? fromName,
     String? toName,
+    // The day's colour: the edge, the point and the glyph.
+    Color? accent,
+    bool isDarkMode = false,
   }) async {
     double dpr = (WidgetsBinding
                 .instance.platformDispatcher.implicitView?.devicePixelRatio ??
             3.0)
         .clamp(1.0, 4.0);
 
-    const double hPad = 11.0;
-    const double vPad = 8.0;
+    const double hPad = 10.0;
+    const double vPad = 7.0;
     const double gap = 6.0;
-    const double chevronDiameter = 22.0;
-    const double shadowExtra = 5.0;
-    const Color cyan = Color(0xFF00D4FF);
+    const double chevronWidth = 16.0;
+    const double pointHeight = 8.0;
+    const double pointHalf = 7.0;
+    const double border = 2.0;
+    const double shadowExtra = 3.0;
+    final Color fill =
+        isDarkMode ? const Color(0xFF0D1622) : const Color(0xFFFFFFFF);
+    final Color ink =
+        isDarkMode ? const Color(0xFFE6EDF6) : const Color(0xFF0F1F33);
+    final Color quiet =
+        isDarkMode ? const Color(0xFF9AA9BD) : const Color(0xFF526075);
+    final Color edge = accent ??
+        (isDarkMode ? const Color(0xFF4C9BFF) : const Color(0xFF1A6FDC));
 
     final IconData modeIcon = legModeIcon(mode, vehicleType: vehicleType);
     final iconPainter = TextPainter(
       text: TextSpan(
         text: String.fromCharCode(modeIcon.codePoint),
         style: TextStyle(
-            fontSize: 15, fontFamily: modeIcon.fontFamily, color: Colors.white),
+            fontSize: 17, fontFamily: modeIcon.fontFamily, color: edge),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
@@ -886,16 +904,34 @@ class MarkerUtils {
         : badgePainters.fold<double>(0, (w, b) => w + badgeWidthOf(b.painter)) +
             badgeGap * (badgePainters.length - 1);
 
-    // "4.4 km · 12 min" — the middle dot is dropped when the route service
-    // gave us no duration for this leg.
-    final label = (durationLabel == null || durationLabel.isEmpty)
-        ? distanceLabel
-        : '$distanceLabel · $durationLabel';
+    // "12 MIN  4.4 km": the time in capitals first, the distance quieter
+    // beside it. The distance alone (in capitals) when the route service
+    // gave no time for this leg.
+    final hasDuration = durationLabel != null && durationLabel.isNotEmpty;
     final textPainter = TextPainter(
       text: TextSpan(
-        text: label,
-        style: const TextStyle(
-            color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+        children: [
+          TextSpan(
+            text: (hasDuration ? durationLabel : distanceLabel).toUpperCase(),
+            style: TextStyle(
+              color: ink,
+              fontFamily: LinesType.display,
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.3,
+            ),
+          ),
+          if (hasDuration)
+            TextSpan(
+              text: '  $distanceLabel',
+              style: TextStyle(
+                color: quiet,
+                fontFamily: LinesType.text,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+        ],
       ),
       textDirection: TextDirection.ltr,
     )..layout();
@@ -905,15 +941,13 @@ class MarkerUtils {
       text: TextSpan(
         text: String.fromCharCode(chevronIcon.codePoint),
         style: TextStyle(
-            fontSize: 17,
-            fontFamily: chevronIcon.fontFamily,
-            color: const Color(0xFF17263C)),
+            fontSize: 18, fontFamily: chevronIcon.fontFamily, color: quiet),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
 
     // "From → To" endpoint line — quieter than the stats row (smaller, and
-    // dimmed) so it reads as context, not competition. Each name is trimmed
+    // grey) so it reads as context, not competition. Each name is trimmed
     // on its own so a long "from" can never push the "to" out of the chip.
     String trimName(String s) => s.length > 18 ? '${s.substring(0, 17)}…' : s;
     final bool hasRouteLine = (fromName != null && fromName.isNotEmpty) ||
@@ -924,22 +958,21 @@ class MarkerUtils {
             text: TextSpan(
               text: '${trimName(fromName ?? '')} → ${trimName(toName ?? '')}',
               style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.78),
-                fontSize: 10.5,
+                color: quiet,
+                fontFamily: LinesType.text,
+                fontSize: 11,
                 fontWeight: FontWeight.w500,
-                letterSpacing: 0.1,
               ),
             ),
             maxLines: 1,
             ellipsis: '…',
             textDirection: TextDirection.ltr,
           )..layout(maxWidth: 230));
-    const double routeLineGap = 3.0;
+    const double routeLineGap = 2.0;
 
     final double contentHeight = [
       iconPainter.height,
       textPainter.height,
-      chevronDiameter,
     ].reduce((a, b) => a > b ? a : b);
     final double chipHeight = vPad +
         contentHeight +
@@ -951,14 +984,15 @@ class MarkerUtils {
         (badgePainters.isEmpty ? 0 : badgesWidth + gap) +
         textPainter.width +
         gap +
-        chevronDiameter +
-        hPad;
+        chevronWidth +
+        hPad -
+        4;
     final double chipWidth = routePainter == null
         ? mainRowWidth
         : (routePainter.width + hPad * 2 > mainRowWidth
             ? routePainter.width + hPad * 2
             : mainRowWidth);
-    final double totalHeight = chipHeight + shadowExtra;
+    final double totalHeight = chipHeight + pointHeight + shadowExtra;
     // A chip wider than the atlas allows (long endpoint names at 4×) is
     // rendered at a lower pixel ratio instead of vanishing: the SDK scales
     // the bitmap by [imagePixelRatio], so it keeps its logical size and
@@ -971,29 +1005,31 @@ class MarkerUtils {
     final Canvas canvas = Canvas(pictureRecorder);
     canvas.scale(dpr);
 
-    final chipRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0, 0, chipWidth, chipHeight),
-      Radius.circular(chipHeight / 2),
-    );
+    // The card and its point as one outline, so the edge runs round both.
+    const inset = border / 2;
+    final double midX = chipWidth / 2;
+    final outline = Path()
+      ..addRRect(RRect.fromRectAndRadius(
+        Rect.fromLTWH(inset, inset, chipWidth - border, chipHeight - border),
+        const Radius.circular(4),
+      ));
+    final point = Path()
+      ..moveTo(midX - pointHalf, chipHeight - border)
+      ..lineTo(midX, chipHeight + pointHeight - inset)
+      ..lineTo(midX + pointHalf, chipHeight - border)
+      ..close();
+    final shape = Path.combine(PathOperation.union, outline, point);
 
-    canvas.drawShadow(
-      Path()
-        ..addRRect(RRect.fromRectAndRadius(
-          Rect.fromLTWH(0, 2, chipWidth, chipHeight),
-          Radius.circular(chipHeight / 2),
-        )),
-      Colors.black.withValues(alpha: 0.45),
-      4.0,
-      true,
-    );
-    // Near-opaque navy so the label stays readable over any map tile.
-    canvas.drawRRect(chipRect, Paint()..color = const Color(0xF01B2A3F));
-    canvas.drawRRect(
-      chipRect,
+    canvas.drawShadow(shape.shift(const Offset(0, 1)),
+        Colors.black.withValues(alpha: 0.35), 3.0, true);
+    canvas.drawPath(shape, Paint()..color = fill);
+    canvas.drawPath(
+      shape,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..color = cyan.withValues(alpha: 0.45),
+        ..strokeWidth = border
+        ..strokeJoin = StrokeJoin.round
+        ..color = edge,
     );
 
     // Main row is vertically centred in its own band (the top row) so the
@@ -1009,7 +1045,7 @@ class MarkerUtils {
       final badgeHeight = b.painter.height + 4;
       final badgeRect = RRect.fromRectAndRadius(
         Rect.fromLTWH(x, rowMid - badgeHeight / 2, w, badgeHeight),
-        const Radius.circular(5),
+        const Radius.circular(3),
       );
       canvas.drawRRect(badgeRect, Paint()..color = b.fill);
       b.painter
@@ -1017,20 +1053,12 @@ class MarkerUtils {
       x += w + (i == badgePainters.length - 1 ? gap : badgeGap);
     }
     textPainter.paint(canvas, Offset(x, rowMid - textPainter.height / 2));
-    x += textPainter.width + gap;
+    x += textPainter.width + gap - 4;
 
-    // Cyan affordance dot — signals "there is more behind this".
-    canvas.drawCircle(
-      Offset(x + chevronDiameter / 2, rowMid),
-      chevronDiameter / 2,
-      Paint()..color = cyan,
-    );
+    // A chevron: the box opens the leg sheet.
     chevronPainter.paint(
       canvas,
-      Offset(
-        x + (chevronDiameter - chevronPainter.width) / 2,
-        rowMid - chevronPainter.height / 2,
-      ),
+      Offset(x, rowMid - chevronPainter.height / 2),
     );
 
     // Endpoint line, centred under the stats row.
@@ -1051,10 +1079,11 @@ class MarkerUtils {
           BitmapDescriptor.defaultMarker, const Offset(0.5, 0.5));
     }
 
-    // Centred on the leg midpoint so the chip straddles the polyline.
+    // Anchored at the tip of the point, so the box stands just above the
+    // tapped line and points at it.
     return MarkerBitmapResult(
       BitmapDescriptor.bytes(data.buffer.asUint8List(), imagePixelRatio: dpr),
-      const Offset(0.5, 0.5),
+      Offset(0.5, (chipHeight + pointHeight - inset) / totalHeight),
     );
   }
 

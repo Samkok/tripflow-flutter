@@ -289,8 +289,12 @@ class MarkerCacheService {
     List<ChipBadge> badges = const [],
     String? fromName,
     String? toName,
+    Color? accent,
+    bool isDarkMode = false,
   }) async {
-    final key = 'leg_chip_${mode}_${vehicleType ?? ''}_'
+    final key =
+        'leg_chip_${isDarkMode ? 'd' : 'l'}_${accent?.toARGB32() ?? ''}_'
+        '${mode}_${vehicleType ?? ''}_'
         '${badges.map((b) => b.key).join('|')}_'
         '${distanceLabel}_${durationLabel ?? ''}_'
         '${fromName ?? ''}>${toName ?? ''}';
@@ -306,6 +310,8 @@ class MarkerCacheService {
       badges: badges,
       fromName: fromName,
       toName: toName,
+      accent: accent,
+      isDarkMode: isDarkMode,
     );
     _addToCache(key, result);
     return result;

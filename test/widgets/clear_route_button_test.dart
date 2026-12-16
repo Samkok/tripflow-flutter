@@ -14,7 +14,7 @@ void main() {
       tester,
       Center(child: ClearRouteButton(onPressed: () => taps++)),
     );
-    expect(find.text('Clear route'), findsOneWidget);
+    expect(find.text('CLEAR ROUTE'), findsOneWidget);
     expect(find.bySemanticsLabel('Clear route'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('map-clear-route')));

@@ -1218,6 +1218,12 @@ final routeInfoMarkersProvider = FutureProvider<Set<Marker>>((ref) async {
     }
   }
 
+  // Edged in the day's colour (board "B · the route box on the map").
+  final chipDark = ref.watch(themeProvider) == ThemeMode.dark;
+  final chipDay = ref.watch(selectedDateProvider);
+  final chipAccent = ref.watch(tripDayColorsProvider)[
+          DateTime(chipDay.year, chipDay.month, chipDay.day)] ??
+      (chipDark ? LinesPalette.dark : LinesPalette.light).day(0);
   final chipResult = await markerCache.getRouteLegChipMarker(
     distanceLabel: chipDistanceLabel,
     durationLabel: chipDurationLabel,
@@ -1226,12 +1232,14 @@ final routeInfoMarkersProvider = FutureProvider<Set<Marker>>((ref) async {
     badges: chipBadges,
     fromName: chipFromName,
     toName: chipToName,
+    accent: chipAccent,
+    isDarkMode: chipDark,
   );
 
-  // anchor=(0.5, 0.5) → the chip straddles the tapped geometry's midpoint
-  // (the leg's, or the tapped run's), so the line reads through on both
-  // sides of it. Tapping the chip always opens the FULL leg sheet — the
-  // run chip is a caption, the sheet is the journey.
+  // Anchored at the box's point → it stands just above the tapped
+  // geometry's midpoint (the leg's, or the tapped run's) and points at
+  // it. Tapping the chip always opens the FULL leg sheet — the run chip is
+  // a caption, the sheet is the journey.
   return {
     Marker(
         // Keyed by the tapped id (leg or run), not the leg index: a run
