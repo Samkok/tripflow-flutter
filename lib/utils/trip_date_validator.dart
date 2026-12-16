@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/trip.dart';
+import '../widgets/lines_kit.dart';
 import 'countries.dart';
 
 enum TripDateCheckResult {
@@ -174,41 +175,21 @@ Future<bool> ensureLocationsFitNewTripRange(
 
   if (outside.isEmpty) return true;
 
-  final fmt = DateFormat('MMM d, y');
+  final fmt = DateFormat('EEE d MMM');
   final rangeStr = (s != null && e != null)
-      ? '${fmt.format(s)} - ${fmt.format(e)}'
-      : (s != null ? 'starting ${fmt.format(s)}' : 'ending ${fmt.format(e!)}');
-
-  final result = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: const Row(
-        children: [
-          Icon(Icons.warning_amber_rounded, color: Colors.orange),
-          SizedBox(width: 12),
-          Expanded(child: Text('Locations outside new dates')),
-        ],
-      ),
-      content: Text(
-        '${outside.length} location${outside.length == 1 ? '' : 's'} '
-        'in "$tripName" ${outside.length == 1 ? 'is' : 'are'} scheduled '
-        'outside the new range ($rangeStr). They will stay on their current '
-        'dates. Update anyway?',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(ctx, true),
-          child: const Text('Update anyway'),
-        ),
-      ],
-    ),
+      ? '${fmt.format(s)} – ${fmt.format(e)}'
+      : (s != null ? 'from ${fmt.format(s)}' : 'until ${fmt.format(e!)}');
+  final n = outside.length;
+  return showLinesConfirm(
+    context,
+    eyebrow: 'New dates',
+    title: 'Places outside the dates',
+    message: '$n place${n == 1 ? '' : 's'} in "$tripName" '
+        '${n == 1 ? 'is' : 'are'} planned outside the new dates ($rangeStr). '
+        '${n == 1 ? 'It stays' : 'They stay'} on '
+        '${n == 1 ? 'its' : 'their'} current day.',
+    confirmLabel: 'Save the dates',
   );
-  return result == true;
 }
 
 /// Confirms with the user when an added location is in a different country

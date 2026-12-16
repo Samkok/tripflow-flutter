@@ -130,7 +130,9 @@ void main() {
     // Day 1 is a route and Day 4 has one place (nothing to order); Day 2
     // is not in order yet.
     expect(find.text('2 OF 3 DAYS IN ORDER'), findsOneWidget);
-    expect(find.text('2 waiting to go on a day ›'), findsOneWidget);
+    // Places wait, so Sort into days sits on the band (flow A).
+    expect(find.text('2 waiting ›'), findsOneWidget);
+    expect(find.byKey(const Key('to-sort-sort')), findsOneWidget);
 
     expect(find.text('3 stops · in order'), findsOneWidget);
     expect(find.text('2 places · not in order yet'), findsOneWidget);
@@ -178,23 +180,44 @@ void main() {
     await _settleTimers(tester);
   });
 
-  testWidgets("the trip's menu holds its settings", (tester) async {
+  testWidgets("the trip's buttons sit where they're needed", (tester) async {
     await _pump(tester);
-    await tester.tap(find.byKey(const Key('trip-menu')));
+    // No menu: Find a place is in the top bar.
+    expect(find.byKey(const Key('trip-menu')), findsNothing);
+
+    // The end of the list: add a day, then the rare actions, quiet.
+    await tester.scrollUntilVisible(find.byKey(const Key('trip-delete')), 200);
+    expect(find.byKey(const Key('add-day-row')), findsOneWidget);
+    expect(find.textContaining('ADD DAY 5 · '), findsOneWidget);
+    expect(find.byKey(const Key('trip-duplicate')), findsOneWidget);
+    expect(find.byKey(const Key('trip-leave')), findsNothing);
+    // Places still wait in To sort, so "sort again" isn't offered twice.
+    expect(find.byKey(const Key('trip-sort-again')), findsNothing);
+    // Day 4 has a place, so no Remove day.
+    expect(find.byKey(const Key('remove-last-day')), findsNothing);
+
+    // The dates under the name open "The trip".
+    await tester.scrollUntilVisible(
+        find.byKey(const Key('trip-page-dates')), -200);
+    await tester.tap(find.byKey(const Key('trip-page-dates')));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(find.text('NAME AND COUNTRY'), findsOneWidget);
+    expect(find.byKey(const Key('the-trip-dates-change')), findsOneWidget);
+    expect(find.byKey(const Key('the-trip-no-dates')), findsOneWidget);
+    expect(find.byKey(const Key('the-trip-times-change')), findsOneWidget);
+    expect(
+        find.byKey(const Key('the-trip-morning-note-switch')), findsOneWidget);
+    expect(find.byKey(const Key('the-trip-missed-switch')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('lines-sheet-close')));
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 200));
     }
 
-    expect(find.text('FIND A PLACE'), findsOneWidget);
-    expect(find.text('SORT INTO DAYS'), findsOneWidget);
-    expect(find.text('SWITCH TO NO DATES'), findsOneWidget);
-    expect(find.text('ARRIVAL AND DEPARTURE TIMES'), findsOneWidget);
-    expect(find.text('CARRY UNVISITED PLACES FORWARD'), findsOneWidget);
-    expect(find.textContaining('ADD A DAY ('), findsOneWidget);
-    expect(find.text('REMOVE THE LAST DAY'), findsOneWidget);
-
     // Find a place: the matches with their cards, under their day.
-    await tester.tap(find.byKey(const Key('lines-action-find')));
+    await tester.scrollUntilVisible(find.byKey(const Key('trip-search')), -200);
+    await tester.tap(find.byKey(const Key('trip-search')));
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 200));
     }
@@ -226,6 +249,21 @@ void main() {
             boundaryKey: key);
         await exportShot(tester, key,
             '$out/trip-${day == null ? 'page' : 'day'}-${dark ? 'dark' : 'light'}.png');
+        if (day == null) {
+          await tester.scrollUntilVisible(
+              find.byKey(const Key('trip-delete')), 300);
+          await tester.pump(const Duration(milliseconds: 300));
+          await exportShot(
+              tester, key, '$out/trip-end-${dark ? 'dark' : 'light'}.png');
+          await tester.scrollUntilVisible(
+              find.byKey(const Key('trip-page-dates')), -300);
+          await tester.tap(find.byKey(const Key('trip-page-dates')));
+          for (var i = 0; i < 6; i++) {
+            await tester.pump(const Duration(milliseconds: 200));
+          }
+          await exportShot(
+              tester, key, '$out/the-trip-${dark ? 'dark' : 'light'}.png');
+        }
         await _settleTimers(tester);
       }
     }

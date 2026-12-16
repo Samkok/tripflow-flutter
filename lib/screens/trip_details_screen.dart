@@ -55,12 +55,12 @@ import 'package:voyza/widgets/trip_times_lines.dart';
 import 'package:voyza/widgets/trip_times_sheet.dart';
 import 'package:voyza/widgets/trip_day_picker.dart';
 import 'package:voyza/widgets/unvisited_places_sheet.dart';
-import 'package:voyza/services/trip_dates_service.dart';
 import 'package:voyza/services/itinerary_pdf_service.dart';
 import 'package:voyza/services/trip_day_service.dart';
 import 'package:voyza/services/trip_rollover_service.dart';
-import 'package:voyza/widgets/lines_action_sheet.dart';
 import 'package:voyza/widgets/trip_page_parts.dart';
+import 'package:voyza/services/trip_actions.dart';
+import 'package:voyza/widgets/the_trip_sheet.dart';
 import 'package:voyza/utils/trip_page_lines.dart';
 import 'package:voyza/utils/trip_progress.dart';
 import 'package:voyza/utils/trips_overview.dart';
@@ -1022,82 +1022,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     return last != null && _dayKey(last).isBefore(_dayKey(DateTime.now()));
   }
 
-  /// "No Date" on a dated trip (owner): the dates come off, the days stay
-  /// as Day 1 … N with every place in place.
-  Future<void> _clearTripDates() async {
-    final trip = _trip;
-    final start = trip.startDate;
-    final end = trip.endDate ?? start;
-    final days = start == null || end == null
-        ? null
-        : daySpanDays(dayKey(start), dayKey(end)) + 1;
-    final proceed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Switch to No Date?'),
-        content: Text(
-          'The dates come off "${trip.name}". '
-          '${days == null ? 'Its days' : 'Its $days ${days == 1 ? 'day stays' : 'days stay'}'} '
-          'as Day 1${days == null || days == 1 ? '' : ' – Day $days'} with '
-          'every place where it is, and you can set new dates any time.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Switch'),
-          ),
-        ],
-      ),
-    );
-    if (proceed != true || !mounted) return;
-    try {
-      final updated = await TripDatesService.clearDates(ref, trip);
-      if (!mounted) return;
-      setState(() => _tripOverride = updated);
-      AppToast.success(context, '"${trip.name}" has no dates now');
-    } catch (e) {
-      debugPrint('_clearTripDates: $e');
-      if (mounted) {
-        AppToast.error(context, 'Couldn\'t remove the dates — try again.');
-      }
-    }
-  }
-
-  /// "Set dates" on a trip planned without them (owner): Day 1 lands on
-  /// the picked day and every place keeps its day number.
-  Future<void> _setTripDates() async {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: today,
-      firstDate: today,
-      lastDate: DateTime(today.year + 5),
-      helpText: 'First day of the trip',
-    );
-    if (picked == null || !mounted) return;
-    try {
-      final updated = await TripDatesService.setStartDate(ref, _trip, picked);
-      if (!mounted) return;
-      setState(() => _tripOverride = updated);
-      final fmt = DateFormat('MMM d');
-      AppToast.success(
-          context,
-          'Dates set — ${fmt.format(updated.startDate!)} to '
-          '${fmt.format(updated.endDate!)}');
-    } catch (e) {
-      debugPrint('_setTripDates: $e');
-      if (mounted) {
-        AppToast.error(context, 'Couldn\'t set the dates — try again.');
-      }
-    }
-  }
-
   /// A trip shared with this user reaches the page from a list that carries
   /// only some of its columns, and the owner's arrival and departure times
   /// are not among them. Read them from the trip itself (members may) so
@@ -1353,11 +1277,21 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
               count: g.unscheduled.length,
               onOpen: _openToSort,
               onAdd: hasWriteAccess ? _showAddLocationDialog : null,
+              onSort: hasWriteAccess && _allTripLocations.length >= 2
+                  ? _openAutoPlan
+                  : null,
             ),
             const SizedBox(height: 4),
             for (final day in g.allDates)
               _buildDayRow(day, g.byDay[day] ?? const <SavedLocation>[], plans,
-                  hasWriteAccess: hasWriteAccess, band: day == bandDay),
+                  hasWriteAccess: hasWriteAccess,
+                  band: day == bandDay,
+                  footer: _dayFooter(day, g, hasWriteAccess: hasWriteAccess)),
+            if (hasWriteAccess && !_tripEnded && g.allDates.isNotEmpty)
+              AddDayRow(
+                label: _addDayLabel(g.allDates),
+                onTap: () => _addTripDayAtEnd(g.allDates),
+              ),
             if (_allTripLocations.isNotEmpty) ...[
               const SizedBox(height: 20),
               SizedBox(
@@ -1375,6 +1309,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                 ),
               ),
             ],
+            _buildEndLinks(g, hasWriteAccess: hasWriteAccess),
           ]),
         ),
         SliverPadding(padding: _bottomGap),
@@ -1382,8 +1317,103 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     );
   }
 
-  /// The trip page's top row: back; who plans it and Share; the trip's
-  /// menu. While finding a place, the search field instead.
+  /// "+ ADD DAY 5 · THU 18 APR" (or "Add Day 5" without dates).
+  String _addDayLabel(List<DateTime> allDates) {
+    final last = allDates.last;
+    final next = DateTime(last.year, last.month, last.day + 1);
+    final n = allDates.length + 1;
+    return _labeler.tbd
+        ? 'Add day $n'
+        : 'Add day $n · ${DateFormat('EEE d MMM').format(next)}';
+  }
+
+  /// What a day's row asks for under its line (flow A): Remove day on an
+  /// empty last day.
+  Widget? _dayFooter(DateTime day, _TripGroups g,
+      {required bool hasWriteAccess}) {
+    final isLast = g.allDates.isNotEmpty && day == g.allDates.last;
+    if (isLast &&
+        hasWriteAccess &&
+        !_tripEnded &&
+        g.allDates.length > 1 &&
+        (g.byDay[day] ?? const <SavedLocation>[]).isEmpty) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: LinesQuietLink(
+          key: const ValueKey('remove-last-day'),
+          label: 'Remove day',
+          onPressed: () => _removeLastTripDay(g.allDates),
+        ),
+      );
+    }
+    return null;
+  }
+
+  /// The rare actions, quiet at the end of the trip page (flow A, board
+  /// A4): sort every day again, duplicate, delete, or leave a shared trip.
+  Widget _buildEndLinks(_TripGroups g, {required bool hasWriteAccess}) {
+    final isOwner =
+        ref.watch(isTripOwnerProvider(widget.trip.id)).valueOrNull ?? false;
+    final signedIn = ref.watch(currentUserIdProvider) != null;
+    final scheduled = _allTripLocations.length - g.unscheduled.length;
+    final links = <Widget>[
+      if (hasWriteAccess &&
+          !_tripEnded &&
+          g.unscheduled.isEmpty &&
+          scheduled >= 2)
+        LinesQuietLink(
+          key: const ValueKey('trip-sort-again'),
+          label: 'Sort all days again',
+          onPressed: _openAutoPlan,
+        ),
+      if (isOwner)
+        LinesQuietLink(
+          key: const ValueKey('trip-duplicate'),
+          label: 'Duplicate trip',
+          onPressed: _duplicateTrip,
+        ),
+      if (isOwner)
+        LinesQuietLink(
+          key: const ValueKey('trip-delete'),
+          label: 'Delete trip',
+          destructive: true,
+          onPressed: _deleteTrip,
+        )
+      else if (signedIn)
+        LinesQuietLink(
+          key: const ValueKey('trip-leave'),
+          label: 'Leave trip',
+          destructive: true,
+          onPressed: _leaveTrip,
+        ),
+    ];
+    if (links.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 20),
+      child: Wrap(spacing: 12, runSpacing: 0, children: links),
+    );
+  }
+
+  Future<void> _duplicateTrip() async {
+    final copy = await duplicateTrip(context, ref, _trip);
+    if (copy == null || !mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => TripDetailsScreen(trip: copy)),
+    );
+  }
+
+  Future<void> _deleteTrip() async {
+    final done = await deleteOrLeaveTrips(context, ref, own: [_trip]);
+    if (done && mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _leaveTrip() async {
+    final done = await deleteOrLeaveTrips(context, ref, shared: [_trip]);
+    if (done && mounted) Navigator.of(context).pop();
+  }
+
+  /// The trip page's top row: back; Find a place, who plans it and Share.
+  /// While finding a place, the search field instead.
   Widget _buildPageHeader() {
     final p = LinesPalette.of(context);
     if (_searchOpen) {
@@ -1427,13 +1457,17 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
             tooltip: 'Back',
           ),
           const Spacer(),
-          _buildShareControl(),
+          // Flow A: finding a place is a button of its own (it left the
+          // trip menu, which is gone).
           IconButton(
-            key: const ValueKey('trip-menu'),
-            onPressed: _openTripMenu,
-            icon: Icon(Icons.more_horiz_rounded, color: p.ink),
-            tooltip: 'Trip options',
+            key: const ValueKey('trip-search'),
+            onPressed: () => setState(() => _searchOpen = true),
+            icon: Icon(Icons.search_rounded, color: p.ink, size: 26),
+            tooltip: 'Find a place',
           ),
+          const SizedBox(width: 2),
+          _buildShareControl(),
+          const SizedBox(width: 12),
         ],
       ),
     );
@@ -1471,14 +1505,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
           const SizedBox(height: 8),
           Row(
             children: [
-              Expanded(
-                child: Text(
-                  '${tripDatesLabel(_trip, _dayKey(now))} · '
-                  '${progress.places == 0 ? 'no places yet' : '${progress.places} place${progress.places == 1 ? '' : 's'}'}',
-                  key: const ValueKey('trip-page-facts'),
-                  style: LinesType.body(p.quiet, size: 15),
-                ),
-              ),
+              Expanded(child: _buildFactsLine(progress, now)),
               if (chip != null) ...[
                 const SizedBox(width: 8),
                 LinesOutlineChip(chip,
@@ -1493,6 +1520,100 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         ],
       ),
     );
+  }
+
+  /// Under the name: the dates and how many places. For the owner the
+  /// dates are a button (flow A, board A3) that opens "The trip", where
+  /// everything about the trip itself lives (name, dates, times, the
+  /// morning note, missed places).
+  Widget _buildFactsLine(TripProgress progress, DateTime now) {
+    final p = LinesPalette.of(context);
+    final places = progress.places == 0
+        ? 'no places yet'
+        : '${progress.places} place${progress.places == 1 ? '' : 's'}';
+    final isOwner =
+        ref.watch(isTripOwnerProvider(widget.trip.id)).valueOrNull ?? false;
+    final dates = tripDatesLabel(_trip, _dayKey(now));
+    if (!isOwner) {
+      return Text('$dates · $places',
+          key: const ValueKey('trip-page-facts'),
+          style: LinesType.body(p.quiet, size: 15));
+    }
+    final label = _trip.isUndated ? 'No dates yet · Set dates' : dates;
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        Semantics(
+          button: true,
+          label: 'The trip: $label',
+          excludeSemantics: true,
+          child: Material(
+            color: p.pale,
+            borderRadius: BorderRadius.circular(4),
+            child: InkWell(
+              key: const ValueKey('trip-page-dates'),
+              onTap: _openTheTrip,
+              borderRadius: BorderRadius.circular(4),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 36),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 4, 4, 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.calendar_today_rounded,
+                          size: 16, color: p.actionText),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(label.toUpperCase(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: LinesType.heading(p.actionText, size: 17)
+                                .copyWith(height: 1.1)),
+                      ),
+                      Icon(Icons.chevron_right_rounded,
+                          size: 20, color: p.actionText),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Text(places,
+            key: const ValueKey('trip-page-facts'),
+            style: LinesType.body(p.quiet, size: 15)),
+      ],
+    );
+  }
+
+  /// "The trip" (board A5); a CHANGE in it runs here, on the page's own
+  /// copy of the trip.
+  Future<void> _openTheTrip() async {
+    final action = await showTheTripSheet(
+      context,
+      trip: _trip,
+      ended: _tripEnded,
+      onAutoRoll: (on) async {
+        await _setAutoRoll(on);
+        return _trip.autoRollUnvisited == on;
+      },
+    );
+    if (action == null || !mounted) return;
+    if (action == TheTripAction.times) {
+      _openTripTimes();
+      return;
+    }
+    final run = switch (action) {
+      TheTripAction.name => editTripName,
+      TheTripAction.dates => changeTripDates,
+      TheTripAction.setDates => setTripStartDate,
+      _ => switchTripToNoDates,
+    };
+    final updated = await run(context, ref, _trip);
+    if (updated != null && mounted) setState(() => _tripOverride = updated);
   }
 
   /// Whether a day's places are a route: its plan is routed and nobody
@@ -1536,6 +1657,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     Map<String, DayPlan> plans, {
     required bool hasWriteAccess,
     bool band = false,
+    Widget? footer,
   }) {
     final plan = plans[dayPlanKey(day)];
     final isPast = _isPastDay(day);
@@ -1564,6 +1686,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       onTap: () => _openDay(day),
       onOptimize: () => _optimizeDay(day),
       onAdd: () => _showAddLocationForDate(day),
+      footer: footer,
     );
   }
 
@@ -1845,91 +1968,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         SliverPadding(padding: _bottomGap),
       ],
     );
-  }
-
-  /// The trip's menu (⋯): finding a place, sorting into days, and the
-  /// trip's settings (dates, arrival and departure, carrying places
-  /// forward, adding or removing a day).
-  Future<void> _openTripMenu() async {
-    final id = widget.trip.id;
-    final isOwner = ref.read(isTripOwnerProvider(id)).valueOrNull ?? false;
-    final canEdit = ref.read(hasWriteAccessProvider(id)).valueOrNull ?? false;
-    final allDates = _buildAllDates(_allTripLocations);
-    final trip = _trip;
-    final dated = trip.startDate != null && trip.endDate != null;
-    final undated = trip.isUndated;
-    final ended = _tripEnded;
-    final carryOn = trip.autoRollUnvisited;
-    final next = allDates.isEmpty
-        ? null
-        : DateTime(
-            allDates.last.year, allDates.last.month, allDates.last.day + 1);
-    final choice = await showLinesActions<String>(
-      context,
-      eyebrow: 'TRIP',
-      title: trip.name,
-      actions: [
-        const LinesAction('find',
-            icon: Icons.search_rounded, label: 'Find a place'),
-        if (canEdit && _allTripLocations.length >= 2)
-          const LinesAction('sort',
-              icon: Icons.auto_awesome_rounded,
-              label: 'Sort into days',
-              subtitle: 'Spread the places over the days by where they are'),
-        if (isOwner && dated && undated)
-          const LinesAction('dates',
-              icon: Icons.event_available_rounded,
-              label: 'Set dates',
-              subtitle: 'Day 1 lands on the day you pick'),
-        if (isOwner && dated && !undated && !ended)
-          const LinesAction('nodates',
-              icon: Icons.event_busy_rounded,
-              label: 'Switch to no dates',
-              subtitle: 'The days stay as Day 1, Day 2 and so on'),
-        if (isOwner && dated && !ended)
-          const LinesAction('times',
-              icon: Icons.schedule_rounded,
-              label: 'Arrival and departure times',
-              subtitle: 'When you land on the first day and leave on the last'),
-        if (isOwner && dated && !undated)
-          LinesAction('carry',
-              icon: Icons.update_rounded,
-              label: carryOn
-                  ? 'Stop carrying places forward'
-                  : 'Carry unvisited places forward',
-              subtitle: carryOn
-                  ? "On: places you didn't visit move to today"
-                  : "Each new day, places you didn't visit move to today"),
-        if (canEdit && !ended && next != null)
-          LinesAction('addday',
-              icon: Icons.add_rounded,
-              label: _labeler.tbd
-                  ? 'Add ${_labeler(next)}'
-                  : 'Add a day (${DateFormat('d MMM').format(next)})'),
-        if (canEdit && !ended && allDates.length > 1)
-          const LinesAction('removeday',
-              icon: Icons.remove_rounded, label: 'Remove the last day'),
-      ],
-    );
-    if (choice == null || !mounted) return;
-    switch (choice) {
-      case 'find':
-        setState(() => _searchOpen = true);
-      case 'sort':
-        await _openAutoPlan();
-      case 'dates':
-        await _setTripDates();
-      case 'nodates':
-        await _clearTripDates();
-      case 'times':
-        _openTripTimes();
-      case 'carry':
-        await _setAutoRoll(!carryOn);
-      case 'addday':
-        await _addTripDayAtEnd(allDates);
-      case 'removeday':
-        await _removeLastTripDay(allDates);
-    }
   }
 
   Widget _buildCopyEndorsement() {

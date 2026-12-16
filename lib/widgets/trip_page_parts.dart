@@ -184,6 +184,10 @@ class DayRow extends StatelessWidget {
   final VoidCallback? onOptimize;
   final VoidCallback? onAdd;
 
+  /// Under the day's line: what this day asks for now (flow A): the places
+  /// missed on a day that has passed, or Remove day on an empty last day.
+  final Widget? footer;
+
   /// Colour B: a pale band in the day's colour behind the row, edge to
   /// edge of the page (the day that wants you next).
   final Color? tint;
@@ -205,6 +209,7 @@ class DayRow extends StatelessWidget {
     required this.onTap,
     this.onOptimize,
     this.onAdd,
+    this.footer,
   });
 
   @override
@@ -308,6 +313,13 @@ class DayRow extends StatelessWidget {
               padding: const EdgeInsets.only(left: 38, right: 4),
               child: DayStopsLine(color: color, done: done, routed: routed),
             ),
+            if (footer != null) ...[
+              const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.only(left: 38),
+                child: footer!,
+              ),
+            ],
           ],
         ),
       ),
@@ -388,39 +400,159 @@ class _PaleBand extends StatelessWidget {
 }
 
 /// "To sort": the trip's places that are on no day yet, with Add a place.
-/// With places waiting, the band opens them.
+/// With places waiting, the band opens them, and [onSort] (Sort into days)
+/// sits on it, beside a small + (flow A: Sort into days appears only when
+/// there is something to sort).
 class ToSortRow extends StatelessWidget {
   final int count;
   final VoidCallback? onOpen;
   final VoidCallback? onAdd;
+  final VoidCallback? onSort;
 
-  const ToSortRow({super.key, required this.count, this.onOpen, this.onAdd});
+  const ToSortRow(
+      {super.key, required this.count, this.onOpen, this.onAdd, this.onSort});
 
   @override
   Widget build(BuildContext context) {
     final p = LinesPalette.of(context);
+    final sorting = count > 0 && onSort != null;
+    final Widget? button;
+    if (sorting) {
+      button = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FilledButton.icon(
+            key: const ValueKey('to-sort-sort'),
+            onPressed: onSort,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+            label: Text('SORT INTO DAYS',
+                style: LinesType.button(p.onAction, size: 14)),
+          ),
+          if (onAdd != null) ...[
+            const SizedBox(width: 6),
+            LinesSquareButton(
+              key: const ValueKey('to-sort-add'),
+              icon: Icons.add_rounded,
+              tooltip: 'Add a place',
+              onTap: onAdd,
+              size: 44,
+            ),
+          ],
+        ],
+      );
+    } else if (onAdd != null) {
+      button = OutlinedButton.icon(
+        key: const ValueKey('to-sort-add'),
+        onPressed: onAdd,
+        style: OutlinedButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          side: BorderSide(color: p.ink, width: 2),
+        ),
+        icon: const Icon(Icons.add_rounded, size: 18),
+        label: Text('ADD A PLACE', style: LinesType.button(p.ink, size: 14)),
+      );
+    } else {
+      button = null;
+    }
     return _PaleBand(
       key: const ValueKey('to-sort-row'),
       heading: 'TO SORT',
       headingColor: p.ink,
       line: count == 0
           ? 'Nothing waiting'
-          : '$count waiting to go on a day${onOpen == null ? '' : ' ›'}',
+          : sorting
+              ? '$count waiting${onOpen == null ? '' : ' ›'}'
+              : '$count waiting to go on a day${onOpen == null ? '' : ' ›'}',
       onTap: count == 0 ? null : onOpen,
-      button: onAdd == null
-          ? null
-          : OutlinedButton.icon(
-              key: const ValueKey('to-sort-add'),
-              onPressed: onAdd,
-              style: OutlinedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                side: BorderSide(color: p.ink, width: 2),
+      button: button,
+    );
+  }
+}
+
+/// "+ ADD DAY 5 · THU 18 APR" at the end of the trip page's days (flow A,
+/// board A4): adding a day is wanted at the end of the list.
+class AddDayRow extends StatelessWidget {
+  const AddDayRow({super.key, required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return InkWell(
+      key: const ValueKey('add-day-row'),
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 56),
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: p.rule, width: 1)),
+        ),
+        child: Row(
+          children: [
+            CustomPaint(
+              painter: _DashedBoxPainter(p.actionText),
+              child: SizedBox(
+                width: 26,
+                height: 26,
+                child: Icon(Icons.add_rounded, size: 20, color: p.actionText),
               ),
-              icon: const Icon(Icons.add_rounded, size: 18),
-              label:
-                  Text('ADD A PLACE', style: LinesType.button(p.ink, size: 14)),
             ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(label.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: LinesType.heading(p.actionText, size: 20)
+                      .copyWith(height: 1.1)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A quiet underlined action in capitals (the rare ones at the end of the
+/// trip page: Sort all days again, Duplicate, Delete, Leave).
+class LinesQuietLink extends StatelessWidget {
+  const LinesQuietLink({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.destructive = false,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    final color = destructive ? p.error : p.ink;
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: color,
+        minimumSize: const Size(0, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        tapTargetSize: MaterialTapTargetSize.padded,
+      ),
+      child: Text(
+        label.toUpperCase(),
+        style: LinesType.button(color, size: 15).copyWith(
+          decoration: TextDecoration.underline,
+          decorationColor: color,
+          decorationThickness: 2,
+        ),
+      ),
     );
   }
 }
