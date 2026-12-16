@@ -62,51 +62,32 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Board "B · splash": the route mark and VOYZA on blue (navy in dark),
-    // a stripe of day colours along the bottom.
+    // Board "B · splash": the route mark and VOYZA on blue (navy in dark).
+    // The stripe of day colours along the bottom went (Sam, 2026-12-16).
     final p = LinesPalette.of(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final stripe = dark
-        ? [p.day(0), p.day(1), p.day(2), p.day(3), p.day(4)]
-        : [p.day(0), p.accent, p.day(2), p.day(3), p.day(4)];
     return Scaffold(
       backgroundColor: dark ? p.surface : p.action,
-      body: Stack(
-        children: [
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 40),
-              child: Semantics(
-                label: 'VoyZa',
-                excludeSemantics: true,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _RouteMark(dark: dark),
-                    const SizedBox(height: 26),
-                    Text(
-                      'VOYZA',
-                      style: LinesType.title(Colors.white, size: 64)
-                          .copyWith(letterSpacing: 3.8, height: 60 / 64),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: 10,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 40),
+          child: Semantics(
+            label: 'VoyZa',
+            excludeSemantics: true,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                for (final c in stripe) Expanded(child: ColoredBox(color: c)),
+                _RouteMark(dark: dark),
+                const SizedBox(height: 26),
+                Text(
+                  'VOYZA',
+                  style: LinesType.title(Colors.white, size: 64)
+                      .copyWith(letterSpacing: 3.8, height: 60 / 64),
+                ),
               ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }

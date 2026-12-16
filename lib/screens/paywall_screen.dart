@@ -365,8 +365,12 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
     final p = LinesPalette.of(context);
     final selected = _selectedPackage;
     final status = ref.watch(proStatusProvider);
+    // RevenueCat's link when it has one; else the store's own subscriptions
+    // page, so a paying member always has a way to change or cancel (the
+    // link is missing while the customer info loads, and for some plans).
     final manageUrl = _member && !status.isLifetime
-        ? ref.watch(managementUrlProvider).valueOrNull
+        ? (ref.watch(managementUrlProvider).valueOrNull ??
+            storeSubscriptionsUrl(ios: Platform.isIOS))
         : null;
 
     final Widget? action;
@@ -1067,3 +1071,10 @@ Future<bool> showPaywall(
 }) async {
   return await showCustomPaywall(context, trigger: trigger) ?? false;
 }
+
+/// The store's own page of the person's subscriptions: where a plan is
+/// changed or cancelled when RevenueCat sends no management link.
+String storeSubscriptionsUrl({required bool ios}) => ios
+    ? 'https://apps.apple.com/account/subscriptions'
+    : 'https://play.google.com/store/account/subscriptions'
+        '?package=com.superiordev.voyza';

@@ -21,6 +21,11 @@ class MapWidget extends ConsumerWidget {
   /// per frame.
   final VoidCallback? onCameraIdle;
 
+  /// Room the plan sheet takes at the bottom: the map keeps Google's logo
+  /// (and its own camera centre) above it, so the logo is never covered
+  /// at the sheet's resting height.
+  final double bottomPadding;
+
   const MapWidget({
     super.key,
     required this.onMapCreated,
@@ -28,6 +33,7 @@ class MapWidget extends ConsumerWidget {
     this.onMarkerTap,
     this.temporaryDrawing,
     this.onCameraIdle,
+    this.bottomPadding = 0,
   });
 
   // OPTIMIZATION: Helper to reduce marker rebuild frequency. Also applies
@@ -220,6 +226,7 @@ class MapWidget extends ConsumerWidget {
             indoorViewEnabled: false,
             // OPTIMIZATION: Limit FPS to reduce rendering pressure
             minMaxZoomPreference: const MinMaxZoomPreference(0, 22),
+            padding: EdgeInsets.only(bottom: bottomPadding),
           ),
         );
       },
@@ -252,6 +259,7 @@ class MapWidget extends ConsumerWidget {
           liteModeEnabled: false,
           buildingsEnabled: false,
           indoorViewEnabled: false,
+          padding: EdgeInsets.only(bottom: bottomPadding),
         );
       },
     );

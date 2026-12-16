@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voyza/providers/subscription_provider.dart';
+import 'package:voyza/screens/paywall_screen.dart';
 import 'package:voyza/utils/pro_status_copy.dart';
 import 'package:voyza/widgets/pro_status_row.dart';
 
@@ -9,8 +10,8 @@ import '../helpers/pump.dart';
 
 final _now = DateTime.now();
 
-Future<FakeSubscriptionNotifier> _pump(
-    WidgetTester tester, ProStatus status) async {
+Future<FakeSubscriptionNotifier> _pump(WidgetTester tester, ProStatus status,
+    {String? manageUrl = 'https://apps.apple.com/account'}) async {
   await useMockPrefs();
   final subs = FakeSubscriptionNotifier();
   await pumpVoyza(
@@ -25,8 +26,7 @@ Future<FakeSubscriptionNotifier> _pump(
       monthlyPackageProvider.overrideWith((ref) async => null),
       weeklyPackageProvider.overrideWith((ref) async => null),
       lifetimePackageProvider.overrideWith((ref) async => null),
-      managementUrlProvider
-          .overrideWith((ref) async => 'https://apps.apple.com/account'),
+      managementUrlProvider.overrideWith((ref) async => manageUrl),
     ],
   );
   await tester.pumpAndSettle();
@@ -101,6 +101,25 @@ void main() {
     expect(find.text('HOW OFTEN DO YOU TRAVEL?'), findsNothing,
         reason: 'a member is not sold the plans again');
     expect(find.text('DONE'), findsOneWidget);
+  });
+
+  testWidgets('a member can manage even without a link from RevenueCat',
+      (tester) async {
+    await _pump(
+        tester,
+        ProStatus(
+            tier: ProTier.pro,
+            expiresAt: DateTime(2027, 3, 9),
+            willRenew: true,
+            productId: 'premium.monthly'),
+        manageUrl: null);
+    await tester.tap(find.byKey(const Key('pro-status-row')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('pro-manage')), findsOneWidget);
+    expect(storeSubscriptionsUrl(ios: true),
+        'https://apps.apple.com/account/subscriptions');
+    expect(storeSubscriptionsUrl(ios: false),
+        contains('package=com.superiordev.voyza'));
   });
 
   testWidgets('a trial member sees when it ends and what happens then',

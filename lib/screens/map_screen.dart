@@ -229,6 +229,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _sheetController = DraggableScrollableController();
     // Compass stops while the plan sheet covers the map (thermal).
     _sheetController!.addListener(_syncCompassToSheetExtent);
+    _sheetController!.addListener(_onSheetSizeForPadding);
     // NOT here: MapScreen is built inside MainScreen's IndexedStack, so its
     // initState runs at launch even when the Map tab is offstage — which
     // fired the OS location prompt on the very first frame, before the user
@@ -309,6 +310,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _routeCardTimer?.cancel();
 
     _sheetController?.removeListener(_syncCompassToSheetExtent);
+    _sheetController?.removeListener(_onSheetSizeForPadding);
+    _padTimer?.cancel();
     _sheetController?.dispose();
 
     // PERFORMANCE: Cancel location stream to prevent memory leaks and battery drain
@@ -1896,6 +1899,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 onMapLongPress: _onMapLongPress,
                 onMarkerTap: _onMarkerTapped,
                 onCameraIdle: _onCameraIdle,
+                bottomPadding: _mapBottomPadding(),
               ),
             ),
           ),
@@ -2831,6 +2835,54 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// lowest rest (just the day's title bar) or the day's strip. A sheet
   /// pulled up over the map still counts as the strip, the height it
   /// drops back to.
+  /// The map's bottom padding, in logical px: the height of the rest the
+  /// sheet sits at (the low rest or the middle one; higher rests keep the
+  /// middle one), so Google's logo shows just above the sheet (Google
+  /// requires it visible). The camera's centre is the middle of the map
+  /// above it ([_cameraCentreY]). Null until first changed: the middle rest.
+  double? _mapPadBottom;
+  Timer? _padTimer;
+
+  double _mapBottomPadding() =>
+      _mapPadBottom ??
+      _padForSheetSize(TripBottomSheet.collapsedSizeFor(context));
+
+  /// The padding for a sheet at [size] (a fraction of the screen).
+  double _padForSheetSize(double size) {
+    final h = MediaQuery.sizeOf(context).height;
+    final peek = TripBottomSheet.peekSizeFor(context);
+    final collapsed = TripBottomSheet.collapsedSizeFor(context);
+    final rest = size < (peek + collapsed) / 2 ? peek : collapsed;
+    return (h * rest).roundToDouble();
+  }
+
+  /// The sheet moved (by a finger or by code): once it has been still for a
+  /// moment, move the padding to its rest.
+  void _onSheetSizeForPadding() {
+    _padTimer?.cancel();
+    _padTimer = Timer(const Duration(milliseconds: 150), () {
+      if (mounted) _applyMapPadding(keepView: true);
+    });
+  }
+
+  /// Sets the padding for where the sheet now rests. A padding change moves
+  /// the camera's centre, so with [keepView] the camera is scrolled by the
+  /// same amount and what the map shows stays where it was.
+  void _applyMapPadding({required bool keepView}) {
+    final ctrl = _sheetController;
+    if (ctrl == null || !ctrl.isAttached) return;
+    final old = _mapBottomPadding();
+    final next = _padForSheetSize(ctrl.size);
+    if ((next - old).abs() < 1) return;
+    setState(() => _mapPadBottom = next);
+    if (keepView) {
+      _mapController?.moveCamera(CameraUpdate.scrollBy(0, -(next - old) / 2));
+    }
+  }
+
+  /// Screen y of the camera's target: the middle of the padded map.
+  double _cameraCentreY(Size size) => (size.height - _mapBottomPadding()) / 2;
+
   double _sheetFloorFraction() {
     final collapsed = TripBottomSheet.collapsedSizeFor(context);
     final ctrl = _sheetController;
@@ -2853,14 +2905,23 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// shows the last fit, fit the same stops into the room the map has now
   /// (more when the sheet went down, less when it came back up).
   Future<void> _onSheetSettledByUser(double size) async {
-    if (size >= 0.5) return; // pulled up over the map
+    _padTimer?.cancel();
     final fit = _lastBrowsingFit;
     final controller = _mapController;
-    if (fit == null || !_fitStillShown || controller == null) return;
+    if (size >= 0.5 || fit == null || !_fitStillShown || controller == null) {
+      _applyMapPadding(keepView: true);
+      return; // pulled up over the map, or nothing of ours to re-frame
+    }
     // A camera move made by code since (a place's map button, my location)
     // changed the zoom: that framing is not ours to undo.
     final zoom = await controller.getZoomLevel();
-    if (!mounted || (zoom - fit.zoom).abs() > 0.05) return;
+    if (!mounted) return;
+    if ((zoom - fit.zoom).abs() > 0.05) {
+      _applyMapPadding(keepView: true);
+      return;
+    }
+    // The re-fit below places the camera for the new padding itself.
+    _applyMapPadding(keepView: false);
     _fitPointsLeadingVector(
       orientStops: fit.orientStops,
       extents: fit.extents,
@@ -3015,9 +3076,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final cnw = mn + un * midV + rn * midH;
     // …then shift the camera target so that center lands at the WINDOW
     // center rather than the screen center (T = C − r·Δx/s + u·Δy/s, with
-    // Δ = windowCenter − screenCenter in screen px, +y down).
+    // Δ = windowCenter − camera centre in screen px, +y down; the camera
+    // centre is the middle of the map above the bottom padding).
     final dxPx = window.center.dx - size.width / 2;
-    final dyPx = window.center.dy - size.height / 2;
+    final dyPx = window.center.dy - _cameraCentreY(size);
     final tx = cxw - rx * (dxPx / scale) + ux * (dyPx / scale);
     final tn = cnw - rn * (dxPx / scale) + un * (dyPx / scale);
 
@@ -3159,7 +3221,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // Shift the target so the window's centre, not the screen's, holds
     // the extent's centre.
     final dxPx = window.center.dx - size.width / 2;
-    final dyPx = window.center.dy - size.height / 2;
+    final dyPx = window.center.dy - _cameraCentreY(size);
     final cx = (minX + maxX) / 2 - dxPx / scale;
     final cy = (minY + maxY) / 2 - dyPx / scale;
     final target = LatLng(latOfMercY(cy), cx * 360.0 - 180.0);
