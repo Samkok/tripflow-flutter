@@ -191,6 +191,9 @@ void main() {
     expect(legDepartureFits(DateTime(2027, 3, 1, 11, 45), leave), isFalse);
     // A plan moved to other dates.
     expect(legDepartureFits(DateTime(2027, 2, 27, 9, 36), leave), isFalse);
+    // A day weeks ahead: the timetable was asked for whole weeks earlier.
+    expect(legDepartureFits(DateTime(2027, 2, 15, 9, 36), leave), isTrue);
+    expect(legDepartureFits(DateTime(2027, 2, 15, 9, 14), leave), isFalse);
     expect(legDepartureFits(DateTime(2027, 3, 1, 9, 36), null), isFalse);
   });
 }

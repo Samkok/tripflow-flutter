@@ -25,7 +25,10 @@ import '../utils/unvisited_places.dart';
 import '../services/multi_modal_router.dart';
 import '../services/places_service.dart';
 import 'trip_simulation_provider.dart'
-    show effectiveTripStartTimeProvider, tripStartTimeOverrideProvider;
+    show
+        effectiveTripStartTimeProvider,
+        tripSimulationProvider,
+        tripStartTimeOverrideProvider;
 import '../services/analytics_service.dart';
 import 'subscription_provider.dart';
 import '../services/review_prompt_service.dart';
@@ -339,6 +342,9 @@ class TripNotifier extends StateNotifier<TripState> {
     String? originPlaceId;
     String originId;
     LocationModel? startStop;
+    // The start stop's own visit, before the first leg (the list's times
+    // count it when the day starts at a stop still to see).
+    var originStay = Duration.zero;
     final startRef = plan.startRef;
     final startElsewhere = startRef == null || startRef == 'current_location'
         ? null
@@ -362,6 +368,7 @@ class TripNotifier extends StateNotifier<TripState> {
       origin = startStop.coordinates;
       originPlaceId = routingPlaceId(startStop);
       originId = startStop.id;
+      originStay = startStop.stayDuration;
     }
     if (stops.isEmpty) {
       clearOptimizedRoute();
@@ -390,11 +397,14 @@ class TripNotifier extends StateNotifier<TripState> {
         orderedStops: stops,
         profile: profile,
         departureAnchor: _ref.read(effectiveTripStartTimeProvider),
+        originStay: originStay,
         legModeOverrides: overrides,
         maxWalkMeters: maxWalk.toDouble(),
         returnTo: returnTo,
         endAtAccommodation: returnToAcc,
         keepOrder: true,
+        // Set times only time the clock here: the order is kept.
+        holds: holdsOf(plan, onDay: stops.map((l) => l.id)),
       ).timeout(const Duration(seconds: 45));
 
       // A newer sync, an Optimize or another day took over meanwhile.
@@ -1565,6 +1575,9 @@ class TripNotifier extends StateNotifier<TripState> {
             orderedStops: rest,
             profile: profile,
             departureAnchor: departure,
+            originStay: toVisit.any((l) => l.id == start.id)
+                ? start.stayDuration
+                : Duration.zero,
             legModeOverrides: overrides,
             maxWalkMeters: maxWalk.toDouble(),
             returnTo: returnToAcc && start.isAccommodation ? start : null,
@@ -2470,6 +2483,14 @@ class TripNotifier extends StateNotifier<TripState> {
         }
       }
       state = state.copyWith(startLocationId: effectiveStartLocationId);
+      // The list's times count the start stop's own visit before the first
+      // leg when the day starts at a stop still to see; transit departures
+      // are asked for from the end of it.
+      final startStopStay = locationsForDate
+              .where((l) => l.id == effectiveStartLocationId)
+              .firstOrNull
+              ?.stayDuration ??
+          Duration.zero;
 
       if (locationsToOptimize.isEmpty) {
         clearOptimizedRoute();
@@ -2545,11 +2566,14 @@ class TripNotifier extends StateNotifier<TripState> {
           orderedStops: yourStops,
           profile: travelProfile,
           departureAnchor: _ref.read(effectiveTripStartTimeProvider),
+          originStay: startStopStay,
           legModeOverrides: legOverrides,
           maxWalkMeters: prefMaxWalk.toDouble(),
           returnTo: returnAccommodation,
           endAtAccommodation: returnToAcc,
           keepOrder: true,
+          // The same clock as the Optimize route: set times are waited for.
+          holds: holdsOf(shownPlan, onDay: yourStops.map((l) => l.id)),
         )
             .timeout(const Duration(seconds: 45))
             .then<List<Map<String, dynamic>>>((r) =>
@@ -2668,6 +2692,7 @@ class TripNotifier extends StateNotifier<TripState> {
         orderedStops: finalOrderedWaypoints,
         profile: travelProfile,
         departureAnchor: _ref.read(effectiveTripStartTimeProvider),
+        originStay: startStopStay,
         legModeOverrides: legOverrides,
         maxWalkMeters: prefMaxWalk.toDouble(),
         returnTo: returnAccommodation,
@@ -3047,13 +3072,24 @@ class TripNotifier extends StateNotifier<TripState> {
       return match.isNotEmpty ? routingPlaceId(match.first) : null;
     }
 
-    // Transit schedules need a departure estimate: trip start + everything
-    // before this leg (travel + dwell). Display-grade, not timetable-grade.
-    var departure = _ref.read(effectiveTripStartTimeProvider);
-    for (var i = 0; i < legIndex; i++) {
-      departure = departure
-          .add((legs[i]['duration'] as Duration?) ?? Duration.zero)
-          .add(const Duration(minutes: 60));
+    // Transit schedules need a departure: when the list's times leave the
+    // stop this leg starts from. Without them (no times shown), the trip
+    // start plus everything before this leg, travel and a flat hour a stop.
+    final fromId = old['fromId'] as String?;
+    var departure = _ref
+        .read(tripSimulationProvider)
+        ?.stops
+        .where((t) => t.locationId == fromId)
+        .firstOrNull
+        ?.departure;
+    if (departure == null) {
+      var clock = _ref.read(effectiveTripStartTimeProvider);
+      for (var i = 0; i < legIndex; i++) {
+        clock = clock
+            .add((legs[i]['duration'] as Duration?) ?? Duration.zero)
+            .add(const Duration(minutes: 60));
+      }
+      departure = clock;
     }
 
     final leg = await MultiModalRouter.routeSingleLeg(

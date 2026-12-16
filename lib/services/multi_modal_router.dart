@@ -438,6 +438,11 @@ class MultiModalRouter {
     required List<LocationModel> orderedStops,
     required String profile, // 'auto' | 'walk' | 'drive'
     required DateTime departureAnchor,
+    // How long the day stays at its origin before the first leg: the start
+    // stop's own visit when the day starts AT a stop still to see (the
+    // list's times count it). Zero for the phone's position or a stop
+    // already done. Transit departures are asked for from the end of it.
+    Duration originStay = Duration.zero,
     Map<String, String> legModeOverrides = const {},
     bool transitEnabled = true,
     // The user's "Max walk between stops" preference, in ROUTED meters.
@@ -466,7 +471,9 @@ class MultiModalRouter {
     bool keepOrder = false,
     // Stops held in place (flow plan, step 4), by location id: the first
     // stop, the last, or at a set time. The other stops are ordered around
-    // them; see [_routeAroundHolds]. Ignored with [keepOrder].
+    // them; see [_routeAroundHolds]. With [keepOrder] they move nothing,
+    // but a set time still times the clock: a stop reached early is
+    // waited for, as the list's times do.
     Map<String, StopHold> holds = const {},
     // Only the visit order: returns {'orderedStops': ...} once the stops
     // are ordered, without routing the legs (the holds path orders the
@@ -506,6 +513,10 @@ class MultiModalRouter {
     };
     final anchorMode = isCity ? 'walk' : 'drive';
 
+    // The clock leaves the origin once its own visit is over, as the day's
+    // times on the list do (timing_simulation.dart).
+    final leaveOrigin = departureAnchor.add(originStay);
+
     if (!keepOrder && !orderOnly && holds.isNotEmpty) {
       final around = await _routeAroundHolds(
         origin: origin,
@@ -514,7 +525,7 @@ class MultiModalRouter {
         orderedStops: orderedStops,
         holds: holds,
         profile: profile,
-        departureAnchor: departureAnchor,
+        departureAnchor: leaveOrigin,
         legModeOverrides: legModeOverrides,
         transitEnabled: transitEnabled,
         maxWalkMeters: maxWalkMeters,
@@ -751,7 +762,14 @@ class MultiModalRouter {
 
     // 2+3) Resolve each leg. Cumulative clock feeds transit departures.
     final resolved = <LegRoute>[];
-    var clock = departureAnchor;
+    var clock = leaveOrigin;
+    final setMinutes = {
+      for (final e in holds.entries)
+        if (e.value.kind == HoldKind.time && e.value.minute != null)
+          e.key: e.value.minute!,
+    };
+    final dayStart = DateTime(
+        departureAnchor.year, departureAnchor.month, departureAnchor.day);
     for (var i = 0; i < legCount; i++) {
       final from = points[i];
       final to = points[i + 1];
@@ -895,11 +913,16 @@ class MultiModalRouter {
       leg ??= _directFallback(from, to);
       resolved.add(leg);
 
-      // Advance the clock: travel + the stop's dwell time.
-      final stay = stops[i].stayDuration;
-      clock = clock
-          .add(leg.duration)
-          .add(stay > Duration.zero ? stay : const Duration(minutes: 60));
+      // Advance the clock as the list's times do: the travel, a wait for a
+      // set time reached early, then the stop's own stay (its real one,
+      // even zero; it used to be a flat hour when zero).
+      clock = clock.add(leg.duration);
+      final setMinute = setMinutes[stops[i].id];
+      if (setMinute != null) {
+        final due = dayStart.add(Duration(minutes: setMinute));
+        if (clock.isBefore(due)) clock = due;
+      }
+      clock = clock.add(stops[i].stayDuration);
       onLegProgress?.call(i + 1, legCount);
     }
 
@@ -1087,6 +1110,8 @@ class MultiModalRouter {
       returnTo: returnTo,
       endAtAccommodation: endAtAccommodation,
       keepOrder: true,
+      // Set times time the clock (the anchor already left the origin).
+      holds: holds,
       onLegProgress: onLegProgress,
     );
   }

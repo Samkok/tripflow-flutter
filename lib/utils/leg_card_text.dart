@@ -209,12 +209,23 @@ String? legDepartsLine({String? departs, int? everyMinutes, String? fare}) {
 
 /// Whether a ride's departure belongs on the day's list beside the
 /// stop times: not before the plan leaves the stop before it (a minute's
-/// grace) and within two hours of it. A time routed for another clock
-/// (the router's day clock skips the first stop's stay; a plan moved to
-/// other dates) would contradict the times the list shows. Without a
-/// leave time there is nothing to check against, so it stays off.
+/// grace) and within two hours of it. Timetables are asked for whole
+/// weeks earlier when the day is further off than Google's window
+/// (GoogleMapsService._transitQueryTime), so the same weekday and time a
+/// whole number of weeks away counts as the same moment. A time routed
+/// for another clock (a plan moved to other dates, an older route) would
+/// contradict the times the list shows. Without a leave time there is
+/// nothing to check against, so it stays off.
 bool legDepartureFits(DateTime departs, DateTime? leaveAt) {
   if (leaveAt == null) return false;
-  final gap = departs.difference(leaveAt);
+  const week = Duration(days: 7);
+  var gap = departs.difference(leaveAt);
+  // Into (-3.5 days, 3.5 days]: the nearest week.
+  while (gap > week ~/ 2) {
+    gap -= week;
+  }
+  while (gap <= -(week ~/ 2)) {
+    gap += week;
+  }
   return gap >= const Duration(minutes: -1) && gap <= const Duration(hours: 2);
 }
