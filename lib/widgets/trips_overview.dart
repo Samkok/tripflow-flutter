@@ -8,8 +8,10 @@ import '../models/trip.dart';
 import '../providers/day_plan_provider.dart';
 import '../providers/location_provider.dart';
 import '../providers/trip_collaborator_provider.dart';
+import '../services/trip_reminders.dart';
 import '../utils/trip_progress.dart';
 import '../utils/trips_overview.dart';
+import 'reminders_sheet.dart';
 import 'trip_collaborators_row.dart';
 
 /// The Trips tab in the Lines look (board App-01): the lead card for the
@@ -32,16 +34,19 @@ class LeadTripCard extends ConsumerWidget {
     required this.entry,
     required this.progress,
     required this.onOpen,
-    required this.onActions,
     required this.onPlanTogether,
+    this.onLongPress,
     this.now,
   });
 
   final TripEntry entry;
   final Widget progress;
   final VoidCallback onOpen;
-  final VoidCallback onActions;
   final VoidCallback onPlanTogether;
+
+  /// A long press picks trips to delete or leave (flow A: the card has no
+  /// ⋯; the trip's own settings live on its page).
+  final VoidCallback? onLongPress;
   final DateTime? now;
 
   @override
@@ -64,6 +69,7 @@ class LeadTripCard extends ConsumerWidget {
       child: InkWell(
         key: const Key('lead-trip-card'),
         onTap: onOpen,
+        onLongPress: onLongPress,
         borderRadius: BorderRadius.circular(4),
         // Colour B: a blue frame and a blue band across the top carrying
         // "NEXT TRIP" in white and the cyan countdown.
@@ -79,7 +85,7 @@ class LeadTripCard extends ConsumerWidget {
               Container(
                 key: const Key('lead-trip-band'),
                 color: p.action,
-                padding: const EdgeInsets.fromLTRB(16, 2, 4, 2),
+                padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
                 child: Row(
                   children: [
                     Expanded(
@@ -100,13 +106,6 @@ class LeadTripCard extends ConsumerWidget {
                         child: Text(chip,
                             style: LinesType.eyebrow(p.onAccent, size: 14)),
                       ),
-                    IconButton(
-                      key: Key('trip-actions-${trip.id}'),
-                      tooltip: 'Trip options',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: onActions,
-                      icon: Icon(Icons.more_horiz_rounded, color: p.onAction),
-                    ),
                   ],
                 ),
               ),
@@ -154,6 +153,7 @@ class LeadTripCard extends ConsumerWidget {
                   ],
                 ),
               ),
+              _MorningNoteOffer(trip: trip, now: at),
               const SizedBox(height: 14),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -162,6 +162,98 @@ class LeadTripCard extends ConsumerWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// "A NOTE EACH MORNING? / That day's stops, at 8:00 / TURN ON ✕" on the
+/// next-trip card (flow A, board A1): from three days before the trip,
+/// while its mornings are still ahead, once per trip. Turning it on or
+/// closing it answers it for good; the switch stays in "The trip".
+class _MorningNoteOffer extends ConsumerWidget {
+  const _MorningNoteOffer({required this.trip, required this.now});
+
+  final Trip trip;
+  final DateTime now;
+
+  static bool due(Trip trip, DateTime now) {
+    final start = trip.startDate;
+    if (trip.isUndated || start == null) return false;
+    final today = DateTime(now.year, now.month, now.day);
+    final first = DateTime(start.year, start.month, start.day);
+    if (first.difference(today).inDays > tripRemindersCardLeadDays) {
+      return false;
+    }
+    return tripRemindersWorthOffering(trip, now);
+  }
+
+  Future<void> _answer(WidgetRef ref) async {
+    await markTripRemindersOffered(trip.id);
+    ref.invalidate(tripRemindersOfferedProvider(trip.id));
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!due(trip, now)) return const SizedBox.shrink();
+    if (ref.watch(tripRemindersProvider).contains(trip.id)) {
+      return const SizedBox.shrink();
+    }
+    // Hidden until we know it wasn't answered: no flash on every build.
+    final offered =
+        ref.watch(tripRemindersOfferedProvider(trip.id)).valueOrNull ?? true;
+    if (offered) return const SizedBox.shrink();
+    final hasStops = (ref.watch(savedLocationsProvider).valueOrNull ??
+            const <SavedLocation>[])
+        .any((l) => l.tripId == trip.id && l.scheduledDate != null);
+    if (!hasStops) return const SizedBox.shrink();
+
+    final p = LinesPalette.of(context);
+    return Container(
+      key: const Key('lead-trip-morning-note'),
+      margin: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+      padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+      decoration: BoxDecoration(
+        color: p.pale,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.notifications_none_rounded, size: 22, color: p.ink),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('A NOTE EACH MORNING?',
+                    style: LinesType.heading(p.ink, size: 17)
+                        .copyWith(height: 1.1)),
+                Text("That day's stops, at $tripReminderHour:00",
+                    style: LinesType.body(p.quiet, size: 13)),
+              ],
+            ),
+          ),
+          FilledButton(
+            key: const Key('lead-trip-morning-note-on'),
+            onPressed: () async {
+              final on =
+                  await turnOnTripReminders(context, ref, trip, source: 'card');
+              if (on) await _answer(ref);
+            },
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            child:
+                Text('TURN ON', style: LinesType.button(p.onAction, size: 14)),
+          ),
+          IconButton(
+            key: const Key('lead-trip-morning-note-close'),
+            tooltip: 'Not now',
+            onPressed: () => _answer(ref),
+            icon: Icon(Icons.close_rounded, color: p.ink, size: 20),
+          ),
+        ],
       ),
     );
   }

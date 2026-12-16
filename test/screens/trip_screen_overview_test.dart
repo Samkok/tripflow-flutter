@@ -62,7 +62,10 @@ SavedLocation _place(String id, String trip, DateTime day,
     });
 
 Future<void> _pump(WidgetTester tester,
-    {ThemeData? theme, GlobalKey? boundaryKey}) async {
+    {ThemeData? theme,
+    GlobalKey? boundaryKey,
+    List<Trip>? trips,
+    List<SavedLocation>? places}) async {
   await tester.runAsync(loadAppFonts);
   await useMockPrefs();
   await pumpVoyza(
@@ -72,11 +75,13 @@ Future<void> _pump(WidgetTester tester,
     theme: theme,
     boundaryKey: boundaryKey,
     overrides: [
-      userTripsProvider.overrideWith((ref) async => [_kyoto, _lisbon, _seoul]),
+      userTripsProvider
+          .overrideWith((ref) async => trips ?? [_kyoto, _lisbon, _seoul]),
       sharedTripsProvider.overrideWith((ref) async => [
             {'trips': _porto.toJson(), 'permission': 'write'},
           ]),
-      savedLocationsProvider.overrideWith((ref) => Stream.value([
+      savedLocationsProvider.overrideWith((ref) => Stream.value(places ??
+          [
             _place('s1', 'seoul', _day(-30), done: true),
             // On a finished trip a place counts as visited unless it
             // was marked skipped ("Not visited").
@@ -142,44 +147,62 @@ void main() {
     await _settleTimers(tester);
   });
 
-  testWidgets('the options: everything for your trip, Leave for a shared one',
+  testWidgets('a long press picks trips to delete or leave, shared ones too',
       (tester) async {
     await _pump(tester);
-
-    await tester.tap(find.byKey(const Key('trip-actions-kyoto')));
-    await tester.pumpAndSettle();
-    for (final label in [
-      'Edit trip',
-      'Reschedule',
-      'Switch to no dates',
-      'Plan together',
-      'Let others copy it',
-      'Duplicate',
-      'Select trips',
-      'Delete trip',
-    ]) {
-      expect(find.text(label.toUpperCase()), findsOneWidget, reason: label);
-    }
-    expect(find.text('LEAVE TRIP'), findsNothing);
-    await tester.tapAt(const Offset(20, 20));
-    await tester.pumpAndSettle();
+    // Flow A: no ⋯ on the card; the trip's settings live on its page.
+    expect(find.byKey(const Key('trip-actions-kyoto')), findsNothing);
 
     await tester.longPress(find.byKey(const Key('trip-row-porto')));
     await tester.pumpAndSettle();
-    expect(find.text('LEAVE TRIP'), findsOneWidget);
-    expect(find.text('DELETE TRIP'), findsNothing);
-    await tester.tapAt(const Offset(20, 20));
-    await tester.pumpAndSettle();
+    expect(find.text('1 SELECTED'), findsOneWidget);
+    expect(find.text('LEAVE 1 TRIP'), findsOneWidget);
+    // Every trip is a row with a box now, the next one too.
+    expect(find.byKey(const Key('lead-trip-card')), findsNothing);
+    expect(find.byKey(const Key('trip-row-kyoto')), findsOneWidget);
 
-    // Select trips → the rows turn into boxes, the shared one stays out.
-    await tester.longPress(find.byKey(const Key('trip-row-lisbon')));
+    await tester.tap(find.byKey(const Key('trip-row-lisbon')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('lines-action-select')));
+    expect(find.text('2 SELECTED'), findsOneWidget);
+    expect(find.text('DELETE 1 · LEAVE 1'), findsOneWidget);
+
+    // One sheet for both; Cancel keeps everything.
+    await tester.tap(find.byKey(const Key('trips-delete-selected')));
+    await tester.pumpAndSettle();
+    expect(find.text('DELETE 1 · LEAVE 1?'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('trips-delete-cancel')));
+    await tester.pumpAndSettle();
+    expect(find.text('2 SELECTED'), findsOneWidget);
+    await _settleTimers(tester);
+  });
+
+  testWidgets('a long press on the next-trip card picks it', (tester) async {
+    await _pump(tester);
+    await tester.longPress(find.byKey(const Key('lead-trip-card')));
     await tester.pumpAndSettle();
     expect(find.text('1 SELECTED'), findsOneWidget);
     expect(find.text('DELETE 1 TRIP'), findsOneWidget);
-    expect(find.byKey(const Key('trip-row-porto')), findsNothing);
-    expect(find.byKey(const Key('lead-trip-card')), findsNothing);
+    await _settleTimers(tester);
+  });
+
+  testWidgets('three days before, the card offers a note each morning',
+      (tester) async {
+    final soon = _trip('nara', 'Nara', _day(2), days: 2);
+    await _pump(tester, trips: [soon], places: [_place('n1', 'nara', _day(2))]);
+    expect(find.byKey(const Key('lead-trip-morning-note')), findsOneWidget);
+    expect(find.text('A NOTE EACH MORNING?'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('lead-trip-morning-note-close')));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(find.byKey(const Key('lead-trip-morning-note')), findsNothing);
+    await _settleTimers(tester);
+  });
+
+  testWidgets('no morning note for a trip still weeks away', (tester) async {
+    await _pump(tester);
+    expect(find.byKey(const Key('lead-trip-morning-note')), findsNothing);
     await _settleTimers(tester);
   });
 
@@ -230,6 +253,20 @@ void main() {
       final key = GlobalKey();
       await _pump(tester, theme: theme, boundaryKey: key);
       await exportShot(tester, key, '$out/trips-$name.png');
+      await tester.longPress(find.byKey(const Key('trip-row-porto')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('trip-row-lisbon')));
+      await tester.pumpAndSettle();
+      await exportShot(tester, key, '$out/trips-select-$name.png');
+      await _settleTimers(tester);
+
+      final soonKey = GlobalKey();
+      await _pump(tester,
+          theme: theme,
+          boundaryKey: soonKey,
+          trips: [_trip('nara', 'Nara', _day(2), days: 2)],
+          places: [_place('n1', 'nara', _day(2))]);
+      await exportShot(tester, soonKey, '$out/trips-note-$name.png');
       await _settleTimers(tester);
     }
   });

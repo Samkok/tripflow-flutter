@@ -259,6 +259,17 @@ Future<void> markTripRemindersOffered(String tripId) async {
   await prefs.setStringList(_kOffered, ids.toList());
 }
 
+/// [tripRemindersOffered] for screens: the next-trip card's "A note each
+/// morning?" line hides once it was answered. Invalidate after marking.
+final tripRemindersOfferedProvider =
+    FutureProvider.family<bool, String>((ref, tripId) {
+  return tripRemindersOffered(tripId);
+});
+
+/// From how many days before the trip the next-trip card offers the
+/// morning note (flow A, board A1).
+const tripRemindersCardLeadDays = 3;
+
 /// Whether any trip on this phone has reminders on (read before the
 /// provider has loaded, e.g. at launch).
 Future<bool> anyTripRemindersOn() async {
