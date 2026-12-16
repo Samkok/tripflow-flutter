@@ -9,7 +9,7 @@ import '../providers/user_trip_provider.dart';
 import '../screens/login_screen.dart';
 import '../screens/signup_screen.dart';
 
-/// "Save your trips with an account": the soft ask that replaced the
+/// "Keep your trips safe": the soft ask that replaced the
 /// Sign-up screen after onboarding. Guests only, once a trip exists,
 /// dismissible for good. Truthful: local trips merge into the account at
 /// sign-in (TripRepository.syncLocalTripsToAccount).
@@ -48,18 +48,14 @@ class _SaveTripsAccountCardState extends ConsumerState<SaveTripsAccountCard> {
         userTripsProvider.select((a) => a.valueOrNull?.isNotEmpty ?? false));
     if (!hasTrip) return const SizedBox.shrink();
 
-    // A quiet row in the Lines look, above the list (board App-01).
+    // A pale band in the Lines look, above the list (board App-01), in
+    // the You tab's words for the same ask.
     final p = LinesPalette.of(context);
-    final link = TextButton.styleFrom(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      minimumSize: const Size(0, 36),
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       child: Container(
         key: const Key('save-trips-account-row'),
-        padding: const EdgeInsets.fromLTRB(14, 10, 4, 4),
+        padding: const EdgeInsets.fromLTRB(16, 12, 4, 14),
         decoration: BoxDecoration(
           color: p.pale,
           borderRadius: BorderRadius.circular(4),
@@ -67,35 +63,52 @@ class _SaveTripsAccountCardState extends ConsumerState<SaveTripsAccountCard> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Icon(Icons.cloud_upload_outlined, size: 22, color: p.ink),
-            ),
-            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Save your trips with an account',
-                      style: LinesType.body(p.ink,
-                          size: 15, weight: FontWeight.w600)),
-                  Text('They stay on this phone until you do.',
-                      style: LinesType.body(p.quiet, size: 13)),
+                  Text('ON THIS PHONE ONLY',
+                      style: LinesType.eyebrow(p.actionText, size: 12)),
+                  const SizedBox(height: 2),
+                  Text('KEEP YOUR TRIPS SAFE',
+                      style: LinesType.heading(p.ink, size: 22)),
+                  const SizedBox(height: 2),
+                  Text(
+                    'An account backs them up and opens them on any phone.',
+                    style: LinesType.body(p.quiet, size: 13)
+                        .copyWith(height: 18 / 13),
+                  ),
+                  const SizedBox(height: 12),
                   // Wraps under a large text size rather than overflowing.
                   Wrap(
-                    spacing: 12,
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      TextButton(
-                        style: link,
+                      FilledButton(
+                        key: const Key('save-trips-create'),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 42),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          textStyle: LinesType.button(p.onAction, size: 16),
+                        ),
                         onPressed: () => _push(const SignupScreen()),
-                        child: Text('Create account',
-                            style: LinesType.button(p.ink, size: 15)),
+                        child: const Text('CREATE ACCOUNT'),
                       ),
                       TextButton(
-                        style: link,
+                        key: const Key('save-trips-sign-in'),
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(0, 42),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
                         onPressed: () => _push(const LoginScreen()),
-                        child: Text('Sign in',
-                            style: LinesType.button(p.quiet, size: 15)),
+                        child: Text(
+                          'SIGN IN',
+                          style: LinesType.button(p.ink, size: 16).copyWith(
+                            decoration: TextDecoration.underline,
+                            decorationColor: p.ink,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -106,7 +119,7 @@ class _SaveTripsAccountCardState extends ConsumerState<SaveTripsAccountCard> {
               tooltip: 'Dismiss',
               visualDensity: VisualDensity.compact,
               onPressed: _dismiss,
-              icon: Icon(Icons.close_rounded, size: 18, color: p.quiet),
+              icon: Icon(Icons.close_rounded, size: 20, color: p.ink),
             ),
           ],
         ),

@@ -135,7 +135,9 @@ void main() {
     await tester.ensureVisible(find.text('DETAILS'));
     await tester.tap(find.text('DETAILS'));
     await tester.pumpAndSettle();
-    expect(find.text('Set as accommodation'), findsOneWidget);
+    expect(find.text('SET AS ACCOMMODATION'), findsOneWidget);
+    expect(find.text('TAG'), findsOneWidget);
+    expect(find.text('MULTI-DAY STAY'), findsOneWidget);
   });
 
   testWidgets('read-only members keep Directions but lose the edits',

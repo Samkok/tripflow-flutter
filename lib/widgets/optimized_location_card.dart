@@ -39,6 +39,7 @@ import 'package:voyza/models/stop_hold.dart';
 import 'package:voyza/utils/trip_times.dart';
 import 'package:voyza/widgets/stop_hold_sheet.dart';
 import 'package:voyza/widgets/lines_action_sheet.dart';
+import 'package:voyza/widgets/lines_kit.dart';
 import 'package:voyza/utils/place_tags.dart';
 import 'package:voyza/services/timing_simulation.dart' show StopTiming;
 import 'package:voyza/utils/stop_times_text.dart';
@@ -1483,43 +1484,24 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
   /// which it waits under "No trip" on the map (switch the map's trip),
   /// where its sheet can add it to a trip again. The Undo snackbar action
   /// re-attaches it to the trip it just left.
-  void _showRemoveFromTripDialog(
-      BuildContext context, WidgetRef ref, String? activeTripId) {
+  Future<void> _showRemoveFromTripDialog(
+      BuildContext context, WidgetRef ref, String? activeTripId) async {
     if (activeTripId == null) return;
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: Theme.of(context).cardColor,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Remove from trip'),
-          content: Text(
-              'Remove "${location.name}" from this trip? The location will '
-              'stay saved without a trip: pick "No trip" in the map\'s trip '
-              'switcher to find it and add it to a trip again.'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: Text('Cancel',
-                  style: TextStyle(
-                      color: Theme.of(context).textTheme.bodyMedium?.color)),
-            ),
-            FilledButton(
-              onPressed: () async {
-                Navigator.of(dialogContext).pop();
-                await ref
-                    .read(tripProvider.notifier)
-                    .removeLocationsFromTrip([location.id]);
-                if (!context.mounted) return;
-                AppToast.success(context, 'Removed ${location.name} from trip');
-              },
-              child: const Text('Remove'),
-            ),
-          ],
-        );
-      },
+    final ok = await showLinesConfirm(
+      context,
+      eyebrow: location.name,
+      title: 'Remove from the trip?',
+      message: 'It leaves this trip but stays in your saved places, under '
+          'No trip on the map. You can add it to a trip again later.',
+      confirmLabel: 'Remove from trip',
+      destructive: true,
     );
+    if (!ok || !context.mounted) return;
+    await ref
+        .read(tripProvider.notifier)
+        .removeLocationsFromTrip([location.id]);
+    if (!context.mounted) return;
+    AppToast.success(context, 'Removed ${location.name} from trip');
   }
 
   void _showMoveCopyDialog(BuildContext context, WidgetRef ref,
@@ -1631,7 +1613,8 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     }
   }
 
-  void _showDeleteConfirmationDialog(BuildContext context, WidgetRef ref) {
+  Future<void> _showDeleteConfirmationDialog(
+      BuildContext context, WidgetRef ref) async {
     // A multi-day row (e.g. an accommodation spanning the trip) viewed on
     // one of its days: deleting must NOT wipe the whole span. Offer
     // "remove from this day" (shrinks/splits the range) as the primary
@@ -1653,65 +1636,49 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
         !day.isBefore(start) &&
         !day.isAfter(end);
 
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: Theme.of(context).cardColor,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Text(spansHere ? 'Remove Location' : 'Delete Location'),
-          content: Text(spansHere
-              ? '"${location.name}" spans '
-                  '${_labeler.range(start, end)}. '
-                  'Remove it from this day only, or delete it from every day?'
-              : 'Are you sure you want to delete "${location.name}"? This action cannot be undone.'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: Text('Cancel',
-                  style: TextStyle(
-                      color: Theme.of(context).textTheme.bodyMedium?.color)),
-            ),
-            if (spansHere) ...[
-              TextButton(
-                onPressed: () {
-                  Navigator.of(dialogContext).pop();
-                  ref.read(tripProvider.notifier).removeLocation(location.id);
-                  AppToast.error(context, 'Deleted ${location.name}');
-                },
-                child: Text('Delete everywhere',
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
-              ),
-              FilledButton(
-                onPressed: () {
-                  Navigator.of(dialogContext).pop();
-                  ref
-                      .read(tripProvider.notifier)
-                      .removeLocationFromDay(location.id, day);
-                  AppToast.success(context,
-                      '${location.name} removed from ${_labeler(day)}');
-                },
-                child: const Text('Remove from this day'),
-              ),
-            ] else
-              ElevatedButton(
-                onPressed: () {
-                  Navigator.of(dialogContext).pop();
-                  ref.read(tripProvider.notifier).removeLocation(location.id);
-                  AppToast.error(context, 'Deleted ${location.name}');
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                  foregroundColor: Theme.of(context).colorScheme.onError,
-                ),
-                child: const Text('Delete'),
-              ),
-          ],
-        );
-      },
+    void deleteEverywhere() {
+      ref.read(tripProvider.notifier).removeLocation(location.id);
+      AppToast.error(context, 'Deleted ${location.name}');
+    }
+
+    if (spansHere) {
+      final choice = await showLinesActions<String>(
+        context,
+        eyebrow: location.name,
+        title: 'Remove it from…',
+        actions: [
+          LinesAction('day',
+              icon: Icons.today_outlined,
+              label: 'Just ${_labeler(day)}',
+              subtitle: 'It stays on its other days'),
+          LinesAction('all',
+              icon: Icons.delete_outline,
+              label: 'Every day',
+              subtitle: 'Deletes it from ${_labeler.range(start, end)}',
+              destructive: true),
+        ],
+      );
+      if (choice == null || !context.mounted) return;
+      if (choice == 'all') {
+        deleteEverywhere();
+        return;
+      }
+      ref.read(tripProvider.notifier).removeLocationFromDay(location.id, day);
+      AppToast.success(
+          context, '${location.name} removed from ${_labeler(day)}');
+      return;
+    }
+
+    final ok = await showLinesConfirm(
+      context,
+      eyebrow: location.name,
+      title: 'Delete this place?',
+      message: 'It goes from your trip and your saved places. This can\'t '
+          'be undone.',
+      confirmLabel: 'Delete',
+      destructive: true,
     );
+    if (ok && context.mounted) deleteEverywhere();
   }
 
   String _formatDuration(Duration duration) {

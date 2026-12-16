@@ -158,16 +158,16 @@ void main() {
       'Select trips',
       'Delete trip',
     ]) {
-      expect(find.text(label), findsOneWidget, reason: label);
+      expect(find.text(label.toUpperCase()), findsOneWidget, reason: label);
     }
-    expect(find.text('Leave trip'), findsNothing);
+    expect(find.text('LEAVE TRIP'), findsNothing);
     await tester.tapAt(const Offset(20, 20));
     await tester.pumpAndSettle();
 
     await tester.longPress(find.byKey(const Key('trip-row-porto')));
     await tester.pumpAndSettle();
-    expect(find.text('Leave trip'), findsOneWidget);
-    expect(find.text('Delete trip'), findsNothing);
+    expect(find.text('LEAVE TRIP'), findsOneWidget);
+    expect(find.text('DELETE TRIP'), findsNothing);
     await tester.tapAt(const Offset(20, 20));
     await tester.pumpAndSettle();
 

@@ -185,13 +185,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
     }
 
-    expect(find.text('Find a place'), findsOneWidget);
-    expect(find.text('Sort into days'), findsOneWidget);
-    expect(find.text('Switch to no dates'), findsOneWidget);
-    expect(find.text('Arrival and departure times'), findsOneWidget);
-    expect(find.text('Carry unvisited places forward'), findsOneWidget);
-    expect(find.textContaining('Add a day ('), findsOneWidget);
-    expect(find.text('Remove the last day'), findsOneWidget);
+    expect(find.text('FIND A PLACE'), findsOneWidget);
+    expect(find.text('SORT INTO DAYS'), findsOneWidget);
+    expect(find.text('SWITCH TO NO DATES'), findsOneWidget);
+    expect(find.text('ARRIVAL AND DEPARTURE TIMES'), findsOneWidget);
+    expect(find.text('CARRY UNVISITED PLACES FORWARD'), findsOneWidget);
+    expect(find.textContaining('ADD A DAY ('), findsOneWidget);
+    expect(find.text('REMOVE THE LAST DAY'), findsOneWidget);
 
     // Find a place: the matches with their cards, under their day.
     await tester.tap(find.byKey(const Key('lines-action-find')));

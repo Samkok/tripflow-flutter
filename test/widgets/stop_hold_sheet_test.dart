@@ -85,7 +85,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('place-sheet-options')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(item));
+    // The ⋯ rows are in capitals.
+    await tester.tap(find.text(item.toUpperCase()));
     await tester.pumpAndSettle();
   }
 

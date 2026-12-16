@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/lines.dart';
 import '../providers/debounced_settings_provider.dart';
 import '../providers/map_ui_state_provider.dart';
+import 'lines_kit.dart';
 
 /// The layers button's sheet, "On the map" (Sam, 2026-12-16, flow A on
 /// the canvas page "Map buttons"): only what the map shows, as switches
@@ -244,80 +246,29 @@ String formatZoneDistance(double meters) {
   return '${(meters / 1000).toStringAsFixed(1)}km';
 }
 
-/// Type the area distance in metres (100–5000); anything else is ignored.
+/// Type the area distance in metres (100–5000) in a Lines prompt.
 Future<void> showManualZoneDistanceDialog(
     BuildContext context, WidgetRef ref) async {
-  void apply(String raw) {
-    final distance = double.tryParse(raw.trim());
-    if (distance != null && distance >= 100 && distance <= 5000) {
-      ref
-          .read(debouncedProximityThresholdProvider.notifier)
-          .setValueImmediately(distance);
-    }
-  }
-
-  await showDialog<void>(
-    context: context,
-    builder: (_) => _AreaDistanceDialog(
-      initial: ref.read(proximityThresholdPreviewProvider).toInt().toString(),
-      onApply: apply,
-    ),
+  final raw = await showLinesTextPrompt(
+    context,
+    eyebrow: 'Map · Areas',
+    title: 'Circle distance',
+    initial: ref.read(proximityThresholdPreviewProvider).toInt().toString(),
+    hint: '100 to 5000',
+    suffix: 'm',
+    note: 'Places closer than this share a circle on the map.',
+    confirmLabel: 'Set distance',
+    keyboardType: TextInputType.number,
+    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+    validate: (text) {
+      final v = int.tryParse(text);
+      return v == null || v < 100 || v > 5000
+          ? 'Between 100 and 5000 metres'
+          : null;
+    },
   );
-}
-
-/// Owns its text controller: the dialog still builds while it animates out,
-/// so the controller must live until the dialog itself is gone (disposing
-/// it when showDialog returned threw "used after being disposed").
-class _AreaDistanceDialog extends StatefulWidget {
-  const _AreaDistanceDialog({required this.initial, required this.onApply});
-
-  final String initial;
-  final void Function(String raw) onApply;
-
-  @override
-  State<_AreaDistanceDialog> createState() => _AreaDistanceDialogState();
-}
-
-class _AreaDistanceDialogState extends State<_AreaDistanceDialog> {
-  late final _controller = TextEditingController(text: widget.initial);
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _set(String raw) {
-    widget.onApply(raw);
-    Navigator.of(context).pop();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: const Text('Area distance'),
-      content: TextField(
-        cursorOpacityAnimates: false,
-        controller: _controller,
-        autofocus: true,
-        keyboardType: const TextInputType.numberWithOptions(decimal: false),
-        decoration: const InputDecoration(
-          hintText: 'Metres, 100 to 5000',
-          suffixText: 'm',
-        ),
-        onSubmitted: _set,
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => _set(_controller.text),
-          child: const Text('Set'),
-        ),
-      ],
-    );
-  }
+  if (raw == null) return;
+  ref
+      .read(debouncedProximityThresholdProvider.notifier)
+      .setValueImmediately(double.parse(raw));
 }

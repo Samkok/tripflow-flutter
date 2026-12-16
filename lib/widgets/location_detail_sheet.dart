@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:voyza/providers/detail_sheet_ui_provider.dart';
 import 'package:voyza/widgets/stay_duration_dialog.dart';
+import 'package:voyza/widgets/lines_action_sheet.dart';
+import 'package:voyza/widgets/lines_kit.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:voyza/models/location_model.dart';
@@ -148,84 +150,86 @@ class LocationDetailSheet extends ConsumerWidget {
             _buildHeader(context, ref, updatedLocation,
                 hasWriteAccess: hasWriteAccess, canEdit: canEdit),
             Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildHeaderBody(context, ref, updatedLocation),
-                    _buildInfoRows(context, ref, updatedLocation,
-                        canEdit: canEdit, gateDay: gateDay),
+              child: _ScrolledUnderRule(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildHeaderBody(context, ref, updatedLocation),
+                      _buildInfoRows(context, ref, updatedLocation,
+                          canEdit: canEdit, gateDay: gateDay),
 
-                    // The rest, folded: what a place IS (tag, stay, hotel,
-                    // range, floor) under one row, photos and hours under
-                    // theirs. Opened sections stay open for the session.
-                    const SizedBox(height: 8),
-                    _SectionExpander(
-                      icon: Icons.tune_rounded,
-                      title: 'Details',
-                      subtitle: _detailsSummary(updatedLocation),
-                      open: detailsOpen,
-                      onToggle: () => ref
-                          .read(detailSheetDetailsOpenProvider.notifier)
-                          .state = !detailsOpen,
-                      children: [
-                        _buildTagSection(context, ref, updatedLocation,
-                            hasWriteAccess: hasWriteAccess),
-                        const Divider(height: 28),
-                        _buildAccommodationSection(
-                            context, ref, updatedLocation,
-                            hasWriteAccess: hasWriteAccess),
-                        const Divider(height: 28),
-                        _buildMultiDaySection(context, ref, updatedLocation,
-                            hasWriteAccess: hasWriteAccess,
-                            isPastDate: isPastDate),
-                        _buildFloorLine(context, ref, updatedLocation),
-                      ],
-                    ),
-                    if (updatedLocation.photoReferences.isNotEmpty)
+                      // The rest, folded: what a place IS (tag, stay, hotel,
+                      // range, floor) under one row, photos and hours under
+                      // theirs. Opened sections stay open for the session.
+                      const SizedBox(height: 8),
                       _SectionExpander(
-                        icon: Icons.photo_library_outlined,
-                        title: 'Photos',
-                        subtitle:
-                            '${updatedLocation.photoReferences.length} from Google',
-                        open: photosOpen,
+                        icon: Icons.tune_rounded,
+                        title: 'Details',
+                        subtitle: _detailsSummary(updatedLocation),
+                        open: detailsOpen,
                         onToggle: () => ref
-                            .read(detailSheetPhotosOpenProvider.notifier)
-                            .state = !photosOpen,
+                            .read(detailSheetDetailsOpenProvider.notifier)
+                            .state = !detailsOpen,
                         children: [
-                          _buildPhotosSection(context, ref, updatedLocation),
-                        ],
-                      ),
-                    if (_hasAnyHoursAffordance(updatedLocation))
-                      _SectionExpander(
-                        icon: Icons.schedule_rounded,
-                        title: 'Hours',
-                        open: hoursOpen,
-                        onToggle: () => ref
-                            .read(detailSheetHoursOpenProvider.notifier)
-                            .state = !hoursOpen,
-                        children: [
-                          _buildHoursSection(context, ref, updatedLocation,
+                          _buildTagSection(context, ref, updatedLocation,
+                              hasWriteAccess: hasWriteAccess),
+                          Divider(height: 32, thickness: 1, color: p.rule),
+                          _buildAccommodationSection(
+                              context, ref, updatedLocation,
+                              hasWriteAccess: hasWriteAccess),
+                          Divider(height: 32, thickness: 1, color: p.rule),
+                          _buildMultiDaySection(context, ref, updatedLocation,
                               hasWriteAccess: hasWriteAccess,
-                              isPastDate: isPastDate,
-                              gateDay: gateDay),
+                              isPastDate: isPastDate),
+                          _buildFloorLine(context, ref, updatedLocation),
                         ],
                       ),
+                      if (updatedLocation.photoReferences.isNotEmpty)
+                        _SectionExpander(
+                          icon: Icons.photo_library_outlined,
+                          title: 'Photos',
+                          subtitle:
+                              '${updatedLocation.photoReferences.length} from Google',
+                          open: photosOpen,
+                          onToggle: () => ref
+                              .read(detailSheetPhotosOpenProvider.notifier)
+                              .state = !photosOpen,
+                          children: [
+                            _buildPhotosSection(context, ref, updatedLocation),
+                          ],
+                        ),
+                      if (_hasAnyHoursAffordance(updatedLocation))
+                        _SectionExpander(
+                          icon: Icons.schedule_rounded,
+                          title: 'Hours',
+                          open: hoursOpen,
+                          onToggle: () => ref
+                              .read(detailSheetHoursOpenProvider.notifier)
+                              .state = !hoursOpen,
+                          children: [
+                            _buildHoursSection(context, ref, updatedLocation,
+                                hasWriteAccess: hasWriteAccess,
+                                isPastDate: isPastDate,
+                                gateDay: gateDay),
+                          ],
+                        ),
 
-                    // Travel info (if available)
-                    if (updatedLocation.travelTimeFromPrevious != null &&
-                        updatedLocation.distanceFromPrevious != null) ...[
+                      // Travel info (if available)
+                      if (updatedLocation.travelTimeFromPrevious != null &&
+                          updatedLocation.distanceFromPrevious != null) ...[
+                        const Divider(height: 32),
+                        _buildTravelInfo(context, ref, updatedLocation),
+                      ],
+
                       const Divider(height: 32),
-                      _buildTravelInfo(context, ref, updatedLocation),
+                      _buildDangerZone(context, ref, updatedLocation,
+                          hasWriteAccess: hasWriteAccess, canEdit: canEdit),
+                      _buildGoogleFooter(context, updatedLocation),
+                      const SizedBox(height: 12),
                     ],
-
-                    const Divider(height: 32),
-                    _buildDangerZone(context, ref, updatedLocation,
-                        hasWriteAccess: hasWriteAccess, canEdit: canEdit),
-                    _buildGoogleFooter(context, updatedLocation),
-                    const SizedBox(height: 12),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -268,39 +272,15 @@ class LocationDetailSheet extends ConsumerWidget {
   Widget _buildTagSection(
       BuildContext context, WidgetRef ref, LocationModel loc,
       {required bool hasWriteAccess}) {
-    final theme = Theme.of(context);
     final current = placeTagFromKey(loc.tag);
     final suggested = current == null ? suggestPlaceTag(loc.placeTypes) : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Icon(Icons.label_outline_rounded,
-                size: 18, color: theme.colorScheme.primary),
-            const SizedBox(width: 8),
-            Text(
-              'Tag',
-              style: theme.textTheme.titleMedium?.copyWith(
-                color: theme.colorScheme.primary,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            if (suggested != null) ...[
-              const SizedBox(width: 10),
-              Flexible(
-                child: Text(
-                  'Suggested: ${placeTagLabel(suggested, loc.placeTypes)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
+        LinesSectionLabel('Tag',
+            trailing: suggested == null
+                ? null
+                : 'Suggested: ${placeTagLabel(suggested, loc.placeTypes)}'),
         const SizedBox(height: 10),
         Wrap(
           spacing: 8,
@@ -330,7 +310,6 @@ class LocationDetailSheet extends ConsumerWidget {
   /// decision back to Google.
   Widget _buildTransportModeRow(BuildContext context, WidgetRef ref,
       LocationModel loc, bool hasWriteAccess) {
-    final theme = Theme.of(context);
     final shown = transportModeFor(loc.placeTypes);
     final chosen = transportModeOverride(loc.placeTypes);
     final String hint;
@@ -362,12 +341,8 @@ class LocationDetailSheet extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: 6),
-        Text(
-          hint,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
+        Text(hint,
+            style: LinesType.body(LinesPalette.of(context).quiet, size: 13)),
       ],
     );
   }
@@ -399,8 +374,6 @@ class LocationDetailSheet extends ConsumerWidget {
   Widget _buildAccommodationSection(
       BuildContext context, WidgetRef ref, LocationModel loc,
       {required bool hasWriteAccess}) {
-    final theme = Theme.of(context);
-
     String rangeLabel = '';
     if (loc.isAccommodation) {
       final start = loc.scheduledDate;
@@ -415,87 +388,63 @@ class LocationDetailSheet extends ConsumerWidget {
       }
     }
 
+    final p = LinesPalette.of(context);
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Icon(Icons.hotel_outlined,
-                size: 18, color: theme.colorScheme.primary),
-            const SizedBox(width: 8),
-            Text(
-              'Accommodation',
-              style: theme.textTheme.titleMedium?.copyWith(
-                color: theme.colorScheme.primary,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
+        const LinesSectionLabel('Accommodation'),
         const SizedBox(height: 10),
         if (loc.isAccommodation)
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primary.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                        color:
-                            theme.colorScheme.primary.withValues(alpha: 0.35)),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.night_shelter_outlined,
-                          size: 16, color: theme.colorScheme.primary),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          rangeLabel.isEmpty
-                              ? 'Your stay for this trip'
-                              : 'Your stay · $rangeLabel',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
+          Container(
+            key: const Key('accommodation-set-band'),
+            padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+            decoration: BoxDecoration(
+              color: p.pale,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.night_shelter_outlined, size: 20, color: p.ink),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    rangeLabel.isEmpty
+                        ? 'Your stay for this trip'
+                        : 'Your stay · $rangeLabel',
+                    style: LinesType.body(p.ink,
+                        size: 15, weight: FontWeight.w600),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-              ),
-              if (hasWriteAccess) ...[
-                const SizedBox(width: 8),
-                TextButton(
-                  onPressed: () async {
-                    await ref
-                        .read(tripProvider.notifier)
-                        .clearAccommodation(loc.id);
-                    if (context.mounted) {
-                      AppToast.info(context,
-                          '${loc.name} is no longer an accommodation.');
-                    }
-                  },
-                  child: const Text('Remove'),
-                ),
+                if (hasWriteAccess)
+                  TextButton(
+                    key: const Key('accommodation-remove'),
+                    onPressed: () async {
+                      await ref
+                          .read(tripProvider.notifier)
+                          .clearAccommodation(loc.id);
+                      if (context.mounted) {
+                        AppToast.info(context,
+                            '${loc.name} is no longer an accommodation.');
+                      }
+                    },
+                    child: Text('REMOVE',
+                        style: LinesType.button(p.ink, size: 15)),
+                  ),
               ],
-            ],
+            ),
           )
         else
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: hasWriteAccess
-                  ? () => _showAccommodationScopeDialog(context, ref, loc)
-                  : null,
-              icon: const Icon(Icons.hotel_outlined, size: 18),
-              label: const Text('Set as accommodation'),
-            ),
+          LinesButton(
+            key: const Key('accommodation-set'),
+            outlined: true,
+            height: 48,
+            icon: Icons.hotel_outlined,
+            label: 'Set as accommodation',
+            onPressed: hasWriteAccess
+                ? () => _showAccommodationScopeDialog(context, ref, loc)
+                : null,
           ),
       ],
     );
@@ -514,41 +463,23 @@ class LocationDetailSheet extends ConsumerWidget {
     final tripStart = hasRange ? effectiveDays.first : null;
     final tripEnd = hasRange ? effectiveDays.last : null;
 
-    final choice = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Set as accommodation'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.luggage_outlined),
-              title: const Text('Entire trip'),
-              subtitle: Text(hasRange
-                  ? '${lab.range(tripStart!, tripEnd!)}, every night'
-                  : 'Add trip dates or schedule some places first'),
-              enabled: hasRange,
-              onTap: hasRange ? () => Navigator.of(ctx).pop('trip') : null,
-            ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.today_outlined),
-              title: const Text('Just this day'),
-              subtitle: Text(
-                  lab.tbd ? lab(day) : DateFormat('EEE, MMM d').format(day)),
-              onTap: () => Navigator.of(ctx).pop('day'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-        ],
-      ),
+    final choice = await showLinesActions<String>(
+      context,
+      eyebrow: 'Accommodation · ${loc.name}',
+      title: 'For how long?',
+      actions: [
+        LinesAction('trip',
+            icon: Icons.luggage_outlined,
+            label: 'The whole trip',
+            subtitle: hasRange
+                ? '${lab.range(tripStart!, tripEnd!)}, every night'
+                : 'Add trip dates or put places on days first',
+            enabled: hasRange),
+        LinesAction('day',
+            icon: Icons.today_outlined,
+            label: 'Just this day',
+            subtitle: lab.tbd ? lab(day) : DateFormat('EEE d MMM').format(day)),
+      ],
     );
     if (choice == null || !context.mounted) return;
 
@@ -578,26 +509,13 @@ class LocationDetailSheet extends ConsumerWidget {
     var replaceIds = const <String>[];
     if (conflicts.isNotEmpty) {
       final names = conflicts.map((c) => c.name).join(', ');
-      final replace = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Replace existing accommodation?'),
-          content: Text(
-              'Only one accommodation is allowed per day. These days already '
-              'have $names — replace with ${loc.name}?'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Replace'),
-            ),
-          ],
-        ),
+      final replace = await showLinesConfirm(
+        context,
+        eyebrow: 'Accommodation',
+        title: 'Replace your stay?',
+        message: 'A day can have one accommodation. These days already have '
+            '$names. Put ${loc.name} there instead?',
+        confirmLabel: 'Replace',
       );
       if (replace != true || !context.mounted) return;
       replaceIds = conflicts.map((c) => c.id).toList();
@@ -1148,7 +1066,7 @@ class LocationDetailSheet extends ConsumerWidget {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 6),
                       child: Text(
-                        _stayText(stay),
+                        stayLabel(stay),
                         key: const Key('stay-value'),
                         style: LinesType.button(p.ink, size: 16),
                       ),
@@ -1249,14 +1167,6 @@ class LocationDetailSheet extends ConsumerWidget {
     // Google's weekdays: Sunday = 0 … Saturday = 6.
     final line = on(day.weekday % 7);
     return line.isEmpty ? _kMightBeClosed : line;
-  }
-
-  /// "1 H 30", "45 MIN".
-  static String _stayText(Duration d) {
-    final h = d.inHours, m = d.inMinutes % 60;
-    if (h == 0) return '$m MIN';
-    if (m == 0) return '$h H';
-    return '$h H ${m.toString().padLeft(2, '0')}';
   }
 
   /// Where the place facts and travel times come from, and the way out to
@@ -1659,29 +1569,14 @@ class LocationDetailSheet extends ConsumerWidget {
     WidgetRef ref,
     LocationModel loc,
   ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Remove from trip?'),
-        content: Text(
-          '"${loc.name}" will be moved out of its trip but stay in your '
-          'saved locations. You can attach it to another trip later.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.orange.shade700,
-            ),
-            child: const Text('Remove'),
-          ),
-        ],
-      ),
+    final confirmed = await showLinesConfirm(
+      context,
+      eyebrow: loc.name,
+      title: 'Remove from the trip?',
+      message: 'It leaves this trip but stays in your saved places, under '
+          'No trip on the map. You can add it to a trip again later.',
+      confirmLabel: 'Remove from trip',
+      destructive: true,
     );
     if (confirmed != true) return;
     if (!context.mounted) return;
@@ -2089,58 +1984,20 @@ class LocationDetailSheet extends ConsumerWidget {
     int defaultMinutes,
   ) async {
     // Let the user choose between a specific time or "never closes."
-    final action = await showDialog<_OverrideAction>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Close by'),
-        content: const Text(
-          'When should the optimizer treat this place as closed?\n\n'
-          '"Never" is useful for accommodations or stops with no closing time.',
-        ),
-        // Default `actions:` go through OverflowBar, which lays children at
-        // their intrinsic width and wraps to a column when they don't fit —
-        // with three labels here that always happens. We instead hand back a
-        // single Row with Expanded children so the three buttons share the
-        // dialog width evenly. FittedBox scales any label down if a
-        // longer translation would still bust the constraint.
-        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: const FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text('Cancel'),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(_OverrideAction.never),
-                  child: const FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text('Never closes'),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton(
-                  onPressed: () =>
-                      Navigator.of(ctx).pop(_OverrideAction.pickTime),
-                  child: const FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text('Pick a time'),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
+    final action = await showLinesActions<_OverrideAction>(
+      context,
+      eyebrow: 'Hours · ${loc.name}',
+      title: 'When does it close?',
+      actions: const [
+        LinesAction(_OverrideAction.pickTime,
+            icon: Icons.schedule_rounded,
+            label: 'Pick a time',
+            subtitle: 'Optimize plans to leave before it'),
+        LinesAction(_OverrideAction.never,
+            icon: Icons.all_inclusive_rounded,
+            label: 'Never closes',
+            subtitle: 'For your stay or places open all hours'),
+      ],
     );
     if (action == null) return;
 
@@ -2202,7 +2059,6 @@ class LocationDetailSheet extends ConsumerWidget {
     required bool hasWriteAccess,
     required bool isPastDate,
   }) {
-    final theme = Theme.of(context);
     final canEdit = !isPastDate && hasWriteAccess;
 
     final start = loc.scheduledDate;
@@ -2242,93 +2098,66 @@ class LocationDetailSheet extends ConsumerWidget {
       statusLabel = 'Not scheduled';
     }
 
+    final p = LinesPalette.of(context);
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Icon(
-              isMultiDay
-                  ? Icons.hotel_outlined
-                  : Icons.event_available_outlined,
-              size: 18,
-              color: theme.colorScheme.primary,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              'Multi-day stay',
-              style: theme.textTheme.titleMedium?.copyWith(
-                color: theme.colorScheme.primary,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(statusLabel, style: theme.textTheme.bodyMedium),
+        const LinesSectionLabel('Multi-day stay'),
+        const SizedBox(height: 8),
+        Text(statusLabel,
+            key: const Key('multi-day-status'),
+            style: LinesType.body(p.ink, size: 15, weight: FontWeight.w600)),
         if (isMultiDay) ...[
           const SizedBox(height: 2),
           Text(
-            'Appears on every day in this range — useful for hotels and '
-            'places you keep coming back to.',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.textTheme.bodyMedium?.color?.withValues(alpha: 0.6),
-            ),
+            'Shows on every day in this range: for hotels and places you '
+            'keep coming back to.',
+            style: LinesType.body(p.quiet, size: 13).copyWith(height: 18 / 13),
           ),
         ],
         const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
+        Row(
           children: [
-            OutlinedButton.icon(
-              icon: const Icon(Icons.date_range_outlined, size: 16),
-              label: Text(isMultiDay ? 'Edit dates' : 'Set range'),
-              onPressed:
-                  canEdit ? () => _pickStayRange(context, ref, loc) : null,
-              style: OutlinedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                side: BorderSide(
-                  color: canEdit
-                      ? theme.colorScheme.primary.withValues(alpha: 0.4)
-                      : Colors.grey.withValues(alpha: 0.3),
-                ),
+            Expanded(
+              child: LinesButton(
+                key: const Key('multi-day-range'),
+                outlined: true,
+                height: 44,
+                icon: Icons.date_range_outlined,
+                label: isMultiDay ? 'Edit dates' : 'Set range',
+                onPressed:
+                    canEdit ? () => _pickStayRange(context, ref, loc) : null,
               ),
             ),
-            if (tripHasRange)
-              OutlinedButton.icon(
-                icon: const Icon(Icons.all_inclusive, size: 16),
-                label: const Text('Entire trip'),
-                onPressed: canEdit
-                    ? () => _applyEntireTripRange(
-                        context, ref, loc, tripStart, tripEnd)
-                    : null,
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  side: BorderSide(
-                    color: canEdit
-                        ? theme.colorScheme.primary.withValues(alpha: 0.4)
-                        : Colors.grey.withValues(alpha: 0.3),
-                  ),
+            if (tripHasRange) ...[
+              const SizedBox(width: 10),
+              Expanded(
+                child: LinesButton(
+                  key: const Key('multi-day-entire'),
+                  outlined: true,
+                  height: 44,
+                  icon: Icons.all_inclusive_rounded,
+                  label: 'Entire trip',
+                  onPressed: canEdit
+                      ? () => _applyEntireTripRange(
+                          context, ref, loc, tripStart, tripEnd)
+                      : null,
                 ),
               ),
-            if (isMultiDay && canEdit)
-              TextButton.icon(
-                icon: const Icon(Icons.close, size: 16),
-                label: const Text('Clear'),
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                ),
-                onPressed: () => _clearStayRange(context, ref, loc),
-              ),
+            ],
           ],
         ),
+        if (isMultiDay && canEdit)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const Key('multi-day-clear'),
+              icon: Icon(Icons.close_rounded, size: 18, color: p.ink),
+              label: Text('BACK TO ONE DAY',
+                  style: LinesType.button(p.ink, size: 15)),
+              onPressed: () => _clearStayRange(context, ref, loc),
+            ),
+          ),
       ],
     );
   }
@@ -2644,92 +2473,24 @@ class LocationDetailSheet extends ConsumerWidget {
   Future<void> _openGoogleMaps(LocationModel loc) =>
       openLocationInGoogleMaps(loc);
 
-  void _showEditLocationNameDialog(
-      BuildContext context, WidgetRef ref, LocationModel location) {
-    final textController = TextEditingController(text: location.name);
-
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: Theme.of(context).cardColor,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Row(
-            children: [
-              Icon(Icons.edit,
-                  color: Theme.of(context).colorScheme.primary, size: 24),
-              const SizedBox(width: 8),
-              const Text('Edit Location Name'),
-            ],
-          ),
-          content: TextField(
-            cursorOpacityAnimates: false,
-            controller: textController,
-            autofocus: true,
-            maxLength: 30,
-            decoration: InputDecoration(
-              hintText: 'Enter new name',
-              counterText: '',
-              filled: true,
-              fillColor: Theme.of(context).colorScheme.surface,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide.none,
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(
-                    color: Theme.of(context).colorScheme.primary, width: 2),
-              ),
-            ),
-            onSubmitted: (newName) {
-              if (newName.isNotEmpty && newName != location.name) {
-                ref
-                    .read(tripProvider.notifier)
-                    .updateLocationName(location.id, newName);
-              }
-              Navigator.of(context).pop();
-            },
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: Text('Cancel',
-                  style: TextStyle(
-                      color: Theme.of(context).textTheme.bodyMedium?.color)),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                final newName = textController.text;
-                if (newName.isNotEmpty && newName != location.name) {
-                  ref
-                      .read(tripProvider.notifier)
-                      .updateLocationName(location.id, newName);
-                }
-                Navigator.of(context).pop();
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.primary,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
-              ),
-              child: Text(
-                'Save',
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onPrimary,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+  Future<void> _showEditLocationNameDialog(
+      BuildContext context, WidgetRef ref, LocationModel location) async {
+    final name = await showLinesTextPrompt(
+      context,
+      eyebrow: 'Rename',
+      title: 'Name this place',
+      initial: location.name,
+      hint: 'A name you will recognise',
+      maxLength: 30,
+      note: 'Only the name in your trip changes. Google keeps its own.',
+      confirmLabel: 'Save name',
     );
+    if (name == null || name == location.name) return;
+    ref.read(tripProvider.notifier).updateLocationName(location.id, name);
   }
 
-  void _showDeleteConfirmationDialog(
-      BuildContext context, WidgetRef ref, LocationModel location) {
+  Future<void> _showDeleteConfirmationDialog(
+      BuildContext context, WidgetRef ref, LocationModel location) async {
     // Multi-day rows viewed on one of their days (active-trip context only —
     // the day-aware shrink/split goes through tripProvider, whose access
     // check is tied to the active trip): offer "remove from this day" so a
@@ -2746,130 +2507,57 @@ class LocationDetailSheet extends ConsumerWidget {
         !day.isBefore(start) &&
         !day.isAfter(end);
 
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: Theme.of(context).cardColor,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Text(spansHere ? 'Remove Location' : 'Delete Location'),
-          content: Text(spansHere
-              ? '"${location.name}" spans '
-                  '${_labelerOf(ref).range(start, end)}. '
-                  'Remove it from this day only, or delete it from every day?'
-              : 'Are you sure you want to delete "${location.name}"? This action cannot be undone.'),
-          // Three actions don't fit across an AlertDialog's default
-          // OverflowBar, which silently stacks them vertically. An explicit
-          // equal-width Row keeps them on one line; the dialog body carries
-          // the full wording, so the buttons can stay short.
-          actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          actions: [
-            if (spansHere)
-              Row(
-                children: [
-                  Expanded(
-                    child: TextButton(
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                      ),
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                      child: Text(
-                        'Cancel',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            color:
-                                Theme.of(context).textTheme.bodyMedium?.color),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextButton(
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                      ),
-                      onPressed: () {
-                        Navigator.of(dialogContext).pop();
-                        Navigator.of(context).pop();
-                        ref
-                            .read(locationRepositoryProvider)
-                            .deleteLocation(location.id);
-                        if (context.mounted) {
-                          AppToast.error(context, 'Deleted ${location.name}');
-                        }
-                      },
-                      child: Text(
-                        'All days',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            color: Theme.of(context).colorScheme.error),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                      ),
-                      onPressed: () {
-                        Navigator.of(dialogContext).pop();
-                        Navigator.of(context).pop();
-                        ref
-                            .read(tripProvider.notifier)
-                            .removeLocationFromDay(location.id, day);
-                        if (context.mounted) {
-                          AppToast.success(context,
-                              '${location.name} removed from ${_labelerOf(ref)(day)}');
-                        }
-                      },
-                      child: const Text(
-                        'This day',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                ],
-              )
-            else ...[
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: Text('Cancel',
-                    style: TextStyle(
-                        color: Theme.of(context).textTheme.bodyMedium?.color)),
-              ),
-              ElevatedButton(
-                onPressed: () {
-                  // Pop both the dialog and the detail sheet
-                  Navigator.of(dialogContext).pop();
-                  Navigator.of(context).pop();
+    void deleteEverywhere() {
+      Navigator.of(context).pop();
+      // Straight through the repository: tripProvider's access check is
+      // tied to the map's trip, not the trip being viewed.
+      ref.read(locationRepositoryProvider).deleteLocation(location.id);
+      if (context.mounted) {
+        AppToast.error(context, 'Deleted ${location.name}');
+      }
+    }
 
-                  // Perform the deletion directly via repository (bypasses
-                  // tripProvider's access-check which is tied to the active map
-                  // trip, not the trip being viewed in trip details).
-                  ref
-                      .read(locationRepositoryProvider)
-                      .deleteLocation(location.id);
+    if (spansHere) {
+      final choice = await showLinesActions<String>(
+        context,
+        eyebrow: location.name,
+        title: 'Remove it from…',
+        actions: [
+          LinesAction('day',
+              icon: Icons.today_outlined,
+              label: 'Just ${_labelerOf(ref)(day)}',
+              subtitle: 'It stays on its other days'),
+          LinesAction('all',
+              icon: Icons.delete_outline,
+              label: 'Every day',
+              subtitle: 'Deletes it from ${_labelerOf(ref).range(start, end)}',
+              destructive: true),
+        ],
+      );
+      if (choice == null || !context.mounted) return;
+      if (choice == 'all') {
+        deleteEverywhere();
+        return;
+      }
+      Navigator.of(context).pop();
+      ref.read(tripProvider.notifier).removeLocationFromDay(location.id, day);
+      if (context.mounted) {
+        AppToast.success(
+            context, '${location.name} removed from ${_labelerOf(ref)(day)}');
+      }
+      return;
+    }
 
-                  if (context.mounted) {
-                    AppToast.error(context, 'Deleted ${location.name}');
-                  }
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                  foregroundColor: Theme.of(context).colorScheme.onError,
-                ),
-                child: const Text('Delete'),
-              ),
-            ],
-          ],
-        );
-      },
+    final ok = await showLinesConfirm(
+      context,
+      eyebrow: location.name,
+      title: 'Delete this place?',
+      message: 'It goes from your trip and your saved places. This can\'t '
+          'be undone.',
+      confirmLabel: 'Delete',
+      destructive: true,
     );
+    if (ok && context.mounted) deleteEverywhere();
   }
 
   Widget _buildInfoCard(
@@ -3392,6 +3080,50 @@ class _HoldStrip extends StatelessWidget {
               last: true),
         ],
       ),
+    );
+  }
+}
+
+/// A rule along the top of [child] (the sheet's scrolling body) once it
+/// has scrolled, so the pinned header with DONE · SKIP · MOVE reads as a
+/// header rather than glued to the rows passing under it.
+class _ScrolledUnderRule extends StatefulWidget {
+  const _ScrolledUnderRule({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_ScrolledUnderRule> createState() => _ScrolledUnderRuleState();
+}
+
+class _ScrolledUnderRuleState extends State<_ScrolledUnderRule> {
+  bool _under = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          key: const Key('place-sheet-scroll-rule'),
+          height: 1,
+          color: _under ? p.rule : Colors.transparent,
+        ),
+        Flexible(
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (n) {
+              if (n.depth == 0) {
+                final under = n.metrics.pixels > 0.5;
+                if (under != _under) setState(() => _under = under);
+              }
+              return false;
+            },
+            child: widget.child,
+          ),
+        ),
+      ],
     );
   }
 }

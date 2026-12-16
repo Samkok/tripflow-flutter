@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../core/theme.dart';
+import '../core/lines.dart';
+import 'lines_kit.dart';
 import '../utils/place_tags.dart';
 
 /// A tag as a small pill: colour dot + label. Selected = tinted with the
@@ -30,63 +31,59 @@ class PlaceTagChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     final color = tag.color;
-    final fg = selected ? color : theme.colorScheme.onSurface;
-    final label = placeTagLabel(tag, placeTypes);
+    final fg = selected ? p.surface : p.ink;
+    final label = placeTagLabel(tag, placeTypes).toUpperCase();
     final modeIcon = tag == PlaceTag.transport &&
             transportModeFor(placeTypes) != TransportMode.other
         ? placeTagIcon(tag, placeTypes)
         : null;
+    // Lines: a square chip. Picked = filled in ink; the suggestion is
+    // edged in the tag's colour; the rest in the rule colour.
     final border = selected
-        ? color
+        ? p.ink
         : highlighted
-            ? color.withValues(alpha: 0.7)
-            : theme.dividerColor.withValues(alpha: 0.6);
-    return Material(
-      color: selected ? color.withValues(alpha: 0.16) : Colors.transparent,
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: onTap,
-        child: Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: dense ? 8 : 12,
-            vertical: dense ? 4 : 7,
-          ),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: border, width: selected ? 1.4 : 1),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // The coloured mark: the tag's dot, or — on Transport with a
-              // known mode — the mode's icon in the tag colour.
-              if (modeIcon != null)
-                Icon(modeIcon, size: dense ? 13 : 15, color: color)
-              else
-                Container(
-                  width: dense ? 8 : 10,
-                  height: dense ? 8 : 10,
-                  decoration: BoxDecoration(
-                    color: color,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 1),
+            ? color
+            : p.rule;
+    return Semantics(
+      selected: selected,
+      button: onTap != null,
+      child: Material(
+        color: selected ? p.ink : Colors.transparent,
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: border, width: 1.5),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(4),
+          onTap: onTap,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: dense ? 8 : 11,
+              vertical: dense ? 4 : 8,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // The coloured mark: the tag's dot, or — on Transport with a
+                // known mode — the mode's icon in the tag colour.
+                if (modeIcon != null)
+                  Icon(modeIcon, size: dense ? 13 : 16, color: color)
+                else
+                  Container(
+                    width: dense ? 8 : 10,
+                    height: dense ? 8 : 10,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: p.surface, width: 1),
+                    ),
                   ),
-                ),
-              SizedBox(width: dense ? 5 : 7),
-              Text(
-                label,
-                style: (dense
-                        ? theme.textTheme.labelSmall
-                        : theme.textTheme.labelMedium)
-                    ?.copyWith(
-                  color: fg,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                ),
-              ),
-            ],
+                SizedBox(width: dense ? 5 : 7),
+                Text(label, style: LinesType.button(fg, size: dense ? 13 : 15)),
+              ],
+            ),
           ),
         ),
       ),
@@ -112,38 +109,33 @@ class TransportModeChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final color = PlaceTag.transport.color;
-    final fg = selected ? color : theme.colorScheme.onSurface;
-    return Material(
-      color: selected ? color.withValues(alpha: 0.16) : Colors.transparent,
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color:
-                  selected ? color : theme.dividerColor.withValues(alpha: 0.6),
-              width: selected ? 1.4 : 1,
+    final p = LinesPalette.of(context);
+    final fg = selected ? p.surface : p.ink;
+    return Semantics(
+      selected: selected,
+      button: onTap != null,
+      child: Material(
+        color: selected ? p.ink : Colors.transparent,
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: selected ? p.ink : p.rule, width: 1.5),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(4),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(mode.icon,
+                    size: 15,
+                    color: selected ? p.surface : PlaceTag.transport.color),
+                const SizedBox(width: 6),
+                Text(mode.label.toUpperCase(),
+                    style: LinesType.button(fg, size: 14)),
+              ],
             ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(mode.icon, size: 14, color: fg),
-              const SizedBox(width: 5),
-              Text(
-                mode.label,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: fg,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                ),
-              ),
-            ],
           ),
         ),
       ),
@@ -173,11 +165,10 @@ Future<PlaceTagPick?> showPlaceTagSheet(
   Iterable<String>? placeTypes,
   String confirmLabel = 'Confirm',
 }) {
-  return showModalBottomSheet<PlaceTagPick>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    barrierColor: AppTheme.sheetBarrierColor(context),
+  return showLinesSheet<PlaceTagPick>(
+    context,
+    eyebrow: 'Tag · $placeName',
+    title: 'Tag this place',
     builder: (ctx) => _PlaceTagSheet(
       placeName: placeName,
       suggested: suggested,
@@ -212,106 +203,53 @@ class _PlaceTagSheetState extends State<_PlaceTagSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     final suggested = widget.suggested;
     final hint = suggested == null
         ? 'Pick a tag, or add it without one.'
-        : 'Suggested from the place type — change it if it\'s wrong.';
-    return SafeArea(
-      top: false,
-      child: Container(
-        margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-        decoration: BoxDecoration(
-          color: theme.scaffoldBackgroundColor,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: AppTheme.sheetBorderColor(context)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+        : 'Suggested from the place type. Change it if it is wrong.';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(hint,
+            style: LinesType.body(p.quiet, size: 14).copyWith(height: 19 / 14)),
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 12),
-                decoration: BoxDecoration(
-                  color: theme.dividerColor,
-                  borderRadius: BorderRadius.circular(2),
-                ),
+            for (final t in PlaceTag.values)
+              PlaceTagChip(
+                tag: t,
+                selected: t == _selected,
+                highlighted: t == suggested,
+                placeTypes: widget.placeTypes,
+                onTap: () =>
+                    setState(() => _selected = (_selected == t) ? null : t),
               ),
-            ),
-            Text(
-              'Tag this place',
-              style: theme.textTheme.titleLarge
-                  ?.copyWith(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              widget.placeName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              hint,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final t in PlaceTag.values)
-                  PlaceTagChip(
-                    tag: t,
-                    selected: t == _selected,
-                    highlighted: t == suggested,
-                    placeTypes: widget.placeTypes,
-                    onTap: () =>
-                        setState(() => _selected = (_selected == t) ? null : t),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () =>
-                        Navigator.of(context).pop(const PlaceTagPick(null)),
-                    child: const Text('No tag'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  flex: 2,
-                  child: FilledButton.icon(
-                    onPressed: () =>
-                        Navigator.of(context).pop(PlaceTagPick(_selected)),
-                    icon: Icon(
-                      _selected == null
-                          ? Icons.label_off_outlined
-                          : placeTagIcon(_selected!, widget.placeTypes),
-                      size: 18,
-                    ),
-                    label: Text(_selected == null
-                        ? 'Add without a tag'
-                        : '${widget.confirmLabel}: '
-                            '${placeTagLabel(_selected!, widget.placeTypes)}'),
-                  ),
-                ),
-              ],
-            ),
           ],
         ),
-      ),
+        const SizedBox(height: 20),
+        LinesButton(
+          key: const Key('tag-sheet-confirm'),
+          icon: _selected == null
+              ? Icons.label_off_outlined
+              : placeTagIcon(_selected!, widget.placeTypes),
+          label: _selected == null
+              ? 'Add without a tag'
+              : '${widget.confirmLabel}: '
+                  '${placeTagLabel(_selected!, widget.placeTypes)}',
+          onPressed: () => Navigator.of(context).pop(PlaceTagPick(_selected)),
+        ),
+        const SizedBox(height: 10),
+        LinesButton(
+          key: const Key('tag-sheet-none'),
+          outlined: true,
+          label: 'No tag',
+          onPressed: () => Navigator.of(context).pop(const PlaceTagPick(null)),
+        ),
+      ],
     );
   }
 }
