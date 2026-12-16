@@ -19,10 +19,14 @@ Future<FakeSubscriptionNotifier> _pump(
     overrides: [
       proStatusProvider.overrideWithValue(status),
       subscriptionProvider.overrideWith((ref) => subs),
-      // The subscription screen the row opens asks these.
-      subscriptionExpirationProvider.overrideWith((ref) async => null),
-      willRenewProvider.overrideWith((ref) async => false),
-      voyZaProEntitlementProvider.overrideWith((ref) async => null),
+      // The Pro screen the row opens asks these.
+      offeringsProvider.overrideWith((ref) async => null),
+      yearlyPackageProvider.overrideWith((ref) async => null),
+      monthlyPackageProvider.overrideWith((ref) async => null),
+      weeklyPackageProvider.overrideWith((ref) async => null),
+      lifetimePackageProvider.overrideWith((ref) async => null),
+      managementUrlProvider
+          .overrideWith((ref) async => 'https://apps.apple.com/account'),
     ],
   );
   await tester.pumpAndSettle();
@@ -63,16 +67,67 @@ void main() {
     expect(find.text('Lifetime'), findsOneWidget);
   });
 
-  testWidgets('a tap opens the subscription screen and refreshes on return',
+  testWidgets('free: one tap opens the plans, and refreshes on return',
       (tester) async {
     final subs = await _pump(tester, ProStatus.free);
     await tester.tap(find.byKey(const Key('pro-status-upgrade')));
     await tester.pumpAndSettle();
-    expect(find.text('Subscription'), findsOneWidget, reason: 'the screen');
-    expect(find.text('Free Plan'), findsOneWidget);
+    expect(find.text('PRO FOR THE WAY YOU TRAVEL'), findsOneWidget);
+    expect(find.text('HOW OFTEN DO YOU TRAVEL?'), findsOneWidget);
 
-    await tester.pageBack();
+    await tester.tap(find.byKey(const ValueKey('paywall-not-now')));
     await tester.pumpAndSettle();
+    expect(find.text('PRO FOR THE WAY YOU TRAVEL'), findsNothing);
     expect(subs.refreshes, 1);
+  });
+
+  testWidgets('a member: one tap opens their plan and how to manage it',
+      (tester) async {
+    await _pump(
+        tester,
+        ProStatus(
+            tier: ProTier.pro,
+            expiresAt: DateTime(2027, 3, 9),
+            willRenew: true,
+            productId: 'premium.yearly'));
+    await tester.tap(find.byKey(const Key('pro-status-row')));
+    await tester.pumpAndSettle();
+    expect(find.text('YOU HAVE PRO'), findsOneWidget);
+    expect(find.text('YEARLY PLAN'), findsOneWidget);
+    expect(
+        tester.widget<Text>(find.byKey(const ValueKey('pro-member-line'))).data,
+        'Renews 9 Mar 2027');
+    expect(find.byKey(const ValueKey('pro-manage')), findsOneWidget);
+    expect(find.text('HOW OFTEN DO YOU TRAVEL?'), findsNothing,
+        reason: 'a member is not sold the plans again');
+    expect(find.text('DONE'), findsOneWidget);
+  });
+
+  testWidgets('a trial member sees when it ends and what happens then',
+      (tester) async {
+    await _pump(
+        tester,
+        ProStatus(
+            tier: ProTier.trial,
+            startedAt: _now.subtract(const Duration(days: 2)),
+            expiresAt: _now.add(const Duration(days: 5)),
+            willRenew: true,
+            productId: 'premium.yearly'));
+    await tester.tap(find.byKey(const Key('pro-status-row')));
+    await tester.pumpAndSettle();
+    expect(find.text('YOUR PRO TRIAL'), findsOneWidget);
+    expect(find.text('TRIAL'), findsWidgets);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(
+        find.textContaining('Yearly plan billing starts on'), findsOneWidget);
+  });
+
+  testWidgets('lifetime: nothing to manage', (tester) async {
+    await _pump(tester, const ProStatus(tier: ProTier.pro));
+    await tester.tap(find.byKey(const Key('pro-status-row')));
+    await tester.pumpAndSettle();
+    expect(find.text('LIFETIME'), findsOneWidget);
+    expect(find.text('Paid once. Nothing renews.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('pro-manage')), findsNothing);
   });
 }

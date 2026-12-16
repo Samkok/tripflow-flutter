@@ -186,6 +186,29 @@ void main() {
     }
   });
 
+  testWidgets('on an iPhone 17 Pro every plan shows above the button box',
+      (tester) async {
+    final boundary = GlobalKey();
+    await _open(tester, _store(),
+        size: const Size(1206, 2622), ratio: 3, boundary: boundary);
+    // The real phone's clock and home-bar areas (62 pt and 34 pt).
+    tester.view.padding = const FakeViewPadding(top: 186, bottom: 102);
+    tester.view.viewPadding = const FakeViewPadding(top: 186, bottom: 102);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+    await tester.pumpAndSettle();
+    final boxTop =
+        tester.getTopLeft(find.byKey(const ValueKey('paywall-bottom'))).dy;
+    final lastCard = tester
+        .getBottomLeft(find.byKey(const ValueKey('paywall-plan-lifetime')))
+        .dy;
+    expect(lastCard, lessThanOrEqualTo(boxTop),
+        reason: 'all four plans visible without a scroll');
+    if (const bool.fromEnvironment('SHOTS')) {
+      await exportShot(tester, boundary, 'build/shots/paywall_17pro.png');
+    }
+  });
+
   testWidgets('dark mode reads the same', (tester) async {
     final boundary = GlobalKey();
     await _open(tester, _store(),

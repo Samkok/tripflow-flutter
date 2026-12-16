@@ -849,28 +849,10 @@ class _TripScreenState extends ConsumerState<TripScreen> {
     ref.read(mainTabRequestProvider.notifier).state = mapTabIndex;
   }
 
-  /// NEW TRIP: plan a new one, or copy one with a code.
-  Future<void> _openAddTrip() async {
-    AnalyticsService.instance.addTripMenuOpened(
-        hasTrips: ref.read(userTripsProvider).valueOrNull?.isNotEmpty ?? false);
-    final choice = await showLinesActions<String>(
-      context,
-      eyebrow: 'NEW TRIP',
-      actions: const [
-        LinesAction('new',
-            icon: Icons.add_rounded,
-            label: 'Plan a new trip',
-            subtitle: 'Where to, and the dates if you know them'),
-        LinesAction('copy',
-            icon: Icons.content_copy_rounded,
-            label: 'Copy a trip with a code',
-            subtitle: 'Someone sent you a TRIP- code'),
-      ],
-    );
-    if (!mounted) return;
-    if (choice == 'new') _openCreateTrip(TripEntrySource.addTripMenu);
-    if (choice == 'copy') _openCopyTripWizard(TripEntrySource.addTripMenu);
-  }
+  /// NEW TRIP: straight to the new-trip form (Sam, 2026-12-16: fewer
+  /// steps). Copying a trip with a code sits under the form's button, so
+  /// the old two-row menu in front of it was an extra tap.
+  void _openAddTrip() => _openCreateTrip(TripEntrySource.addTripMenu);
 
   /// A trip's options: the lead card's ⋯ and a long press on a row.
   Future<void> _tripActions(TripEntry e) async {

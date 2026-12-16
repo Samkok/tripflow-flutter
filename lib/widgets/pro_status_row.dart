@@ -4,19 +4,24 @@ import 'package:intl/intl.dart';
 
 import '../core/lines.dart';
 import '../providers/subscription_provider.dart';
-import '../screens/subscription_management_screen.dart';
+import '../screens/paywall_screen.dart';
+import '../services/analytics_service.dart';
 import '../utils/pro_status_copy.dart';
 
 /// The You tab's one subscription surface, a cyan-edged row (Lines board
 /// "B · You"). Free: what Pro adds. Trial: when it ends. Pro: when it
 /// renews, expires, or that it is for life.
-/// Every tier opens the subscription screen, which holds the facts and
-/// the actions; the state is refreshed on the way back.
+/// Every tier opens the Pro screen in one tap: the plans for a free user,
+/// the plan and how to manage it for a member (the separate Subscription
+/// page is gone). The state is refreshed on the way back.
 class ProStatusRow extends ConsumerWidget {
   const ProStatusRow({super.key});
 
   Future<void> _open(BuildContext context, WidgetRef ref) async {
-    await navigateToSubscriptionManagement(context);
+    if (ref.read(proStatusProvider).tier == ProTier.free) {
+      AnalyticsService.instance.paywallViewed('pro_row');
+    }
+    await showPaywall(context, trigger: PaywallTrigger.proRow);
     if (context.mounted) {
       await ref.read(subscriptionProvider.notifier).refresh();
     }

@@ -92,7 +92,7 @@ void main() {
       SocialSignInButtons(source: 'login', onSignedIn: (_) {}),
     );
     expect(SocialSignInButtons.anyAvailable, isFalse);
-    expect(find.text('Continue with Google'), findsNothing);
+    expect(find.text('CONTINUE WITH GOOGLE'), findsNothing);
     expect(find.text('or use your email'), findsNothing);
   });
 
@@ -108,7 +108,7 @@ void main() {
       ),
     );
     expect(find.byType(GoogleLogo), findsOneWidget);
-    expect(find.text('Continue with Google'), findsOneWidget);
+    expect(find.text('CONTINUE WITH GOOGLE'), findsOneWidget);
     await tester.tap(find.byKey(const Key('continue-with-google')));
     expect(taps, 1);
   });

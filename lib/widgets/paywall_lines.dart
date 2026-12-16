@@ -7,9 +7,21 @@ import '../utils/paywall_copy.dart';
 /// button, "PRO FOR THE WAY YOU TRAVEL", and what Pro adds, one line per
 /// day colour. Nothing in it names a trip or a place.
 class PaywallHeader extends StatelessWidget {
-  const PaywallHeader({super.key, required this.onClose});
+  const PaywallHeader({
+    super.key,
+    required this.onClose,
+    this.chip = 'Pro',
+    this.title = 'Pro for the way you travel',
+  });
 
   final VoidCallback onClose;
+
+  /// The small label over the title: "Pro", or "Trial" for a member in
+  /// the free trial.
+  final String chip;
+
+  /// In sentence case; written in capitals.
+  final String title;
 
   @override
   Widget build(BuildContext context) {
@@ -17,31 +29,32 @@ class PaywallHeader extends StatelessWidget {
     final top = MediaQuery.paddingOf(context).top;
     return Container(
       color: p.pale,
-      padding: EdgeInsets.fromLTRB(20, top + 4, 10, 16),
+      padding: EdgeInsets.fromLTRB(20, top + 2, 6, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              PaywallChip('Pro', fill: p.accent, text: p.onAccent),
+              PaywallChip(chip, fill: p.accent, text: p.onAccent),
               const Spacer(),
               IconButton(
                 key: const ValueKey('paywall-close'),
                 tooltip: 'Close',
+                visualDensity: VisualDensity.compact,
                 onPressed: onClose,
                 icon: Icon(Icons.close_rounded, size: 24, color: p.ink),
               ),
             ],
           ),
           Padding(
-            padding: const EdgeInsets.only(right: 10),
+            padding: const EdgeInsets.only(right: 14),
             child: Text(
-              'PRO FOR THE WAY YOU TRAVEL',
+              title.toUpperCase(),
               key: const ValueKey('paywall-title'),
-              style: LinesType.title(p.ink, size: 36).copyWith(height: 0.95),
+              style: LinesType.title(p.ink, size: 34).copyWith(height: 0.95),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           const PaywallPerks(),
         ],
       ),
@@ -73,7 +86,7 @@ class PaywallPerks extends StatelessWidget {
       children: [
         for (var i = 0; i < lines.length; i++)
           Padding(
-            padding: EdgeInsets.only(top: i == 0 ? 0 : 7),
+            padding: EdgeInsets.only(top: i == 0 ? 0 : 6),
             child: Row(
               children: [
                 Container(
@@ -275,10 +288,18 @@ class _Radio extends StatelessWidget {
 
 /// The big blue button: its label follows the picked plan.
 class PaywallButton extends StatelessWidget {
-  const PaywallButton({super.key, required this.label, this.onPressed});
+  const PaywallButton({
+    super.key,
+    required this.label,
+    this.onPressed,
+    this.tapKey = const ValueKey('paywall-buy'),
+  });
 
   final String label;
   final VoidCallback? onPressed;
+
+  /// The key on the tappable part (tests find the buy button by it).
+  final Key tapKey;
 
   @override
   Widget build(BuildContext context) {
@@ -290,11 +311,11 @@ class PaywallButton extends StatelessWidget {
       color: on ? p.action : p.rule,
       shape: shape,
       child: InkWell(
-        key: const ValueKey('paywall-buy'),
+        key: tapKey,
         customBorder: shape,
         onTap: onPressed,
         child: SizedBox(
-          height: 54,
+          height: 50,
           child: Center(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),

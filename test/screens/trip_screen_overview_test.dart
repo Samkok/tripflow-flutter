@@ -183,15 +183,14 @@ void main() {
     await _settleTimers(tester);
   });
 
-  testWidgets('NEW TRIP offers a new trip or a copy with a code',
+  testWidgets('NEW TRIP opens the new-trip form at once, copy under it',
       (tester) async {
     await _pump(tester);
     await tester.tap(find.byKey(const Key('trips-new-trip')));
     await tester.pumpAndSettle();
-    expect(find.text('Plan a new trip'), findsOneWidget);
-    expect(find.text('Copy a trip with a code'), findsOneWidget);
-    await tester.tapAt(const Offset(20, 20));
-    await tester.pumpAndSettle();
+    expect(find.text('Plan a new trip'), findsNothing,
+        reason: 'no menu in front of the form');
+    expect(find.byKey(const Key('create-trip-copy')), findsOneWidget);
     await _settleTimers(tester);
   });
 

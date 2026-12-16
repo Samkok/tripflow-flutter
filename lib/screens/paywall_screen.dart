@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:purchases_flutter/purchases_flutter.dart';
@@ -16,8 +18,10 @@ import '../services/subscription_limit_service.dart';
 import '../services/supabase_service.dart';
 import '../utils/plan_pricing.dart';
 import '../utils/paywall_copy.dart';
+import '../utils/pro_status_copy.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/paywall_lines.dart';
+import '../widgets/pro_member_panel.dart';
 import '../widgets/referral_prompt.dart';
 import '../widgets/sign_up_required_sheet.dart';
 import '../repositories/user_profile_repository.dart';
@@ -36,7 +40,11 @@ enum PaywallTrigger {
   /// Shown once, a moment after a free user's first Optimize: they have
   /// just seen a planned day, so Pro is framed as planning the whole trip
   /// that way. They can close it and keep going.
-  firstOptimize;
+  firstOptimize,
+
+  /// The You tab's Pro row: a free user opening Pro themselves, or a
+  /// member looking at their plan.
+  proRow;
 
   /// The name analytics uses for this trigger (matches paywall_viewed).
   String get analyticsSource => switch (this) {
@@ -45,6 +53,7 @@ enum PaywallTrigger {
         PaywallTrigger.placeLimit => 'place_limit',
         PaywallTrigger.autoPlan => 'auto_plan',
         PaywallTrigger.firstOptimize => 'first_optimize',
+        PaywallTrigger.proRow => 'pro_row',
       };
 }
 
@@ -76,6 +85,11 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   bool _isLoading = false;
   Package? _selectedPackage;
 
+  /// Opened by someone who already has Pro (a trial included): the screen
+  /// shows their plan and how to manage it instead of the plans. Fixed
+  /// when the screen opens, so a purchase made here does not flip it.
+  late final bool _member = ref.read(proStatusProvider).tier != ProTier.free;
+
   // Analytics: how this paywall ended.
   final _openedAt = DateTime.now();
   bool _bought = false;
@@ -102,17 +116,17 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   @override
   void initState() {
     super.initState();
-    AnalyticsService.instance.enter('paywall');
-    _loadPendingReferralCode();
+    AnalyticsService.instance.enter(_member ? 'subscription' : 'paywall');
+    if (!_member) _loadPendingReferralCode();
   }
 
   @override
   void dispose() {
-    if (!_bought) {
+    if (!_bought && !_member) {
       AnalyticsService.instance.paywallClosed(
           _source, DateTime.now().difference(_openedAt).inSeconds);
     }
-    AnalyticsService.instance.leave('paywall');
+    AnalyticsService.instance.leave(_member ? 'subscription' : 'paywall');
     _codeController.dispose();
     super.dispose();
   }
@@ -246,147 +260,182 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
     );
   }
 
+  /// Height kept free under the plans for the bottom box (button, small
+  /// print, the Not now row); the plans can scroll up out from behind it.
+  static const _boxHeight = 140.0;
+
   @override
   Widget build(BuildContext context) {
     final subscriptionState = ref.watch(subscriptionProvider);
     final p = LinesPalette.of(context);
-    _logIntroOfferDiagnostic();
+    if (!_member) _logIntroOfferDiagnostic();
     final busy = _isLoading || subscriptionState.isLoading;
-    final selected = _selectedPackage;
     final offerOpen = _promoExpiresAt == null;
+    final status = ref.watch(proStatusProvider);
 
     return Scaffold(
       backgroundColor: p.surface,
       body: busy
           ? Center(child: CircularProgressIndicator(color: p.action))
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+          : Stack(
               children: [
-                Expanded(
-                  child: Stack(
-                    children: [
-                      SingleChildScrollView(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            PaywallHeader(
-                              onClose: () => Navigator.of(context).pop(),
-                            ),
-                            Padding(
-                              padding:
-                                  const EdgeInsets.fromLTRB(20, 16, 20, 12),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  // A sign-up referral code that never got
-                                  // redeemed: they may not need to pay at all,
-                                  // so say so before the prices.
-                                  _buildPendingCodeBanner(context),
-                                  if (offerOpen) ...[
-                                    Text(
-                                      'HOW OFTEN DO YOU TRAVEL?',
-                                      style: LinesType.heading(p.ink, size: 20),
-                                    ),
-                                    const SizedBox(height: 10),
-                                    _buildPlans(context),
-                                  ] else
-                                    // Code redeemed on this visit: the way on
-                                    // is "use your free month", not "pay".
-                                    _buildPromoAppliedCard(context),
-                                  _buildHaveCodeEntry(context),
-                                  if (subscriptionState.errorMessage !=
-                                      null) ...[
-                                    const SizedBox(height: 12),
-                                    Text(
-                                      subscriptionState.errorMessage!,
-                                      textAlign: TextAlign.center,
-                                      style: LinesType.body(p.error, size: 14),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ],
+                Positioned.fill(
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.only(
+                        bottom:
+                            _boxHeight + MediaQuery.paddingOf(context).bottom),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        PaywallHeader(
+                          onClose: () => Navigator.of(context).pop(),
+                          chip: status.tier == ProTier.trial ? 'Trial' : 'Pro',
+                          title: !_member
+                              ? 'Pro for the way you travel'
+                              : status.tier == ProTier.trial
+                                  ? 'Your Pro trial'
+                                  : 'You have Pro',
                         ),
-                      ),
-                      // A strip in the header's colour behind the clock, so
-                      // the plans never scroll under the status bar.
-                      Positioned(
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        height: MediaQuery.paddingOf(context).top,
-                        child: ColoredBox(color: p.pale),
-                      ),
-                    ],
-                  ),
-                ),
-                // The button and the words under it stay in view while
-                // the plans scroll on a small phone.
-                Container(
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    border: Border(top: BorderSide(color: p.rule)),
-                  ),
-                  child: SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (offerOpen) ...[
-                            PaywallButton(
-                              label: selected == null
-                                  ? 'Pick a plan'
-                                  : paywallButtonLabel(
-                                      _planOf(selected),
-                                      price: selected.storeProduct.priceString,
-                                      trial: _trialFor(selected),
-                                    ),
-                              onPressed: selected == null
-                                  ? null
-                                  : _purchaseSelectedPackage,
-                            ),
-                            if (selected != null) ...[
-                              const SizedBox(height: 8),
-                              Text(
-                                paywallSmallPrint(
-                                  _planOf(selected),
-                                  price: selected.storeProduct.priceString,
-                                  trial: _trialFor(selected),
-                                  now: DateTime.now(),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
+                          child: _member
+                              ? const ProMemberPanel()
+                              : Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    // A sign-up referral code that never got
+                                    // redeemed: they may not need to pay at
+                                    // all, so say so before the prices.
+                                    _buildPendingCodeBanner(context),
+                                    if (offerOpen) ...[
+                                      Text(
+                                        'HOW OFTEN DO YOU TRAVEL?',
+                                        style:
+                                            LinesType.heading(p.ink, size: 20),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      _buildPlans(context),
+                                    ] else
+                                      // Code redeemed on this visit: the way
+                                      // on is "use your free month", not
+                                      // "pay".
+                                      _buildPromoAppliedCard(context),
+                                    _buildHaveCodeEntry(context),
+                                  ],
                                 ),
-                                key: const ValueKey('paywall-small-print'),
-                                textAlign: TextAlign.center,
-                                style: LinesType.body(p.quiet, size: 13)
-                                    .copyWith(height: 18 / 13),
-                              ),
-                            ],
-                            Center(
-                              child: TextButton(
-                                key: const ValueKey('paywall-not-now'),
-                                onPressed: () => Navigator.of(context).pop(),
-                                child: Text(
-                                  'NOT NOW',
-                                  style: LinesType.button(p.ink, size: 17)
-                                      .copyWith(
-                                    decoration: TextDecoration.underline,
-                                    decorationColor: p.ink,
-                                    decorationThickness: 2,
-                                  ),
-                                ),
-                              ),
+                        ),
+                        if (subscriptionState.errorMessage != null)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                            child: Text(
+                              subscriptionState.errorMessage!,
+                              textAlign: TextAlign.center,
+                              style: LinesType.body(p.error, size: 14),
                             ),
-                          ],
-                          _buildLinks(context),
-                        ],
-                      ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
+                // A strip in the header's colour behind the clock, so the
+                // plans never scroll under the status bar.
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: MediaQuery.paddingOf(context).top,
+                  child: ColoredBox(color: p.pale),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: _buildBottomBox(context, offerOpen: offerOpen),
+                ),
               ],
             ),
+    );
+  }
+
+  /// The button and the words under it, over the bottom of the plans: low
+  /// and see-through, so on most phones every plan shows without a scroll
+  /// and on a small one the plans can be read through it while scrolling.
+  Widget _buildBottomBox(BuildContext context, {required bool offerOpen}) {
+    final p = LinesPalette.of(context);
+    final selected = _selectedPackage;
+    final status = ref.watch(proStatusProvider);
+    final manageUrl = _member && !status.isLifetime
+        ? ref.watch(managementUrlProvider).valueOrNull
+        : null;
+
+    final Widget? action;
+    if (_member) {
+      action = manageUrl == null
+          ? null
+          : PaywallButton(
+              label: Platform.isIOS
+                  ? 'Manage in the App Store'
+                  : 'Manage in Google Play',
+              tapKey: const ValueKey('pro-manage'),
+              onPressed: () => _openUrl(manageUrl),
+            );
+    } else if (offerOpen) {
+      action = PaywallButton(
+        label: selected == null
+            ? 'Pick a plan'
+            : paywallButtonLabel(
+                _planOf(selected),
+                price: selected.storeProduct.priceString,
+                trial: _trialFor(selected),
+              ),
+        onPressed: selected == null ? null : _purchaseSelectedPackage,
+      );
+    } else {
+      action = null;
+    }
+
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        child: Container(
+          key: const ValueKey('paywall-bottom'),
+          decoration: BoxDecoration(
+            color: p.surface.withValues(alpha: 0.82),
+            border:
+                Border(top: BorderSide(color: p.rule.withValues(alpha: 0.7))),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (action != null) action,
+                  if (!_member && offerOpen && selected != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      paywallSmallPrint(
+                        _planOf(selected),
+                        price: selected.storeProduct.priceString,
+                        trial: _trialFor(selected),
+                        now: DateTime.now(),
+                      ),
+                      key: const ValueKey('paywall-small-print'),
+                      textAlign: TextAlign.center,
+                      style: LinesType.body(p.quiet, size: 12)
+                          .copyWith(height: 16 / 12),
+                    ),
+                  ],
+                  _buildLinks(context),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -773,13 +822,16 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   }
 
   /// Restore purchases, Terms and Privacy: small, under the button.
+  /// One row under the button: Not now (Done for a member) on the left,
+  /// Restore, Terms and Privacy on the right.
   Widget _buildLinks(BuildContext context) {
     final p = LinesPalette.of(context);
     Widget link(String label, VoidCallback onTap) => TextButton(
           onPressed: onTap,
           style: TextButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            minimumSize: const Size(44, 36),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            minimumSize: const Size(40, 40),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           child: Text(
             label,
@@ -790,11 +842,42 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
           ),
         );
     return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        link('Restore purchases', _restorePurchases),
-        link('Terms', () => _openUrl('https://voyza.xtremon.com/terms')),
-        link('Privacy', () => _openUrl('https://voyza.xtremon.com/privacy')),
+        TextButton(
+          key: const ValueKey('paywall-not-now'),
+          onPressed: () => Navigator.of(context).pop(),
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            minimumSize: const Size(44, 40),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: Text(
+            _member ? 'DONE' : 'NOT NOW',
+            style: LinesType.button(p.ink, size: 16).copyWith(
+              decoration: TextDecoration.underline,
+              decorationColor: p.ink,
+              decorationThickness: 2,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        // Shrinks rather than overflows on a narrow phone or large text.
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                link('Restore', _restorePurchases),
+                link(
+                    'Terms', () => _openUrl('https://voyza.xtremon.com/terms')),
+                link('Privacy',
+                    () => _openUrl('https://voyza.xtremon.com/privacy')),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }

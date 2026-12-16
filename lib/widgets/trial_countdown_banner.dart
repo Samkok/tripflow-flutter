@@ -5,8 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:voyza/main.dart' show navigatorKey;
 
 import '../providers/subscription_provider.dart';
-import '../screens/paywall_screen.dart' show paywallVisibleProvider;
-import '../screens/subscription_management_screen.dart';
+import '../screens/paywall_screen.dart';
 import '../utils/pro_status_copy.dart';
 
 /// Session-scoped dismissal flag for the top-of-app countdown banner.
@@ -85,11 +84,14 @@ class _TrialBannerView extends StatelessWidget {
       child: SafeArea(
         bottom: false,
         child: InkWell(
-          // The subscription screen, not the paywall: this is a status
-          // surface, and that screen holds the trial's facts and actions.
-          onTap: () => navigatorKey.currentState?.push(MaterialPageRoute<void>(
-            builder: (_) => const SubscriptionManagementScreen(),
-          )),
+          // The Pro screen, which shows a member their trial: when it
+          // ends, what happens then, and how to manage it.
+          onTap: () {
+            final context = navigatorKey.currentContext;
+            if (context != null) {
+              showPaywall(context, trigger: PaywallTrigger.proRow);
+            }
+          },
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             decoration: BoxDecoration(
