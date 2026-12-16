@@ -39,7 +39,8 @@ class DayNumberSquare extends StatelessWidget {
   }
 }
 
-/// A small outlined label, as "2 OF 4 DAYS IN ORDER" beside the dates.
+/// A small label, as "2 OF 4 DAYS IN ORDER" beside the dates: a cyan
+/// chip in colour B.
 class LinesOutlineChip extends StatelessWidget {
   final String label;
 
@@ -51,10 +52,11 @@ class LinesOutlineChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        border: Border.all(color: p.ink, width: 1.5),
+        color: p.accent,
+        border: Border.all(color: p.accent, width: 1.5),
         borderRadius: BorderRadius.circular(3),
       ),
-      child: Text(label, style: LinesType.eyebrow(p.ink, size: 12)),
+      child: Text(label, style: LinesType.eyebrow(p.onAccent, size: 12)),
     );
   }
 }
@@ -182,8 +184,16 @@ class DayRow extends StatelessWidget {
   final VoidCallback? onOptimize;
   final VoidCallback? onAdd;
 
+  /// Colour B: a pale band in the day's colour behind the row, edge to
+  /// edge of the page (the day that wants you next).
+  final Color? tint;
+
+  /// How far the page pads its rows; the band reaches past it.
+  static const double pageInset = 16;
+
   const DayRow({
     super.key,
+    this.tint,
     required this.number,
     required this.color,
     required this.title,
@@ -229,7 +239,7 @@ class DayRow extends StatelessWidget {
           child: Icon(Icons.arrow_forward_rounded, color: p.ink, size: 24),
         ),
     };
-    return InkWell(
+    final row = InkWell(
       key: ValueKey('day-row-$number'),
       onTap: onTap,
       child: Container(
@@ -269,12 +279,12 @@ class DayRow extends StatelessWidget {
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 6, vertical: 2),
                               decoration: BoxDecoration(
-                                color: p.ink,
+                                color: p.action,
                                 borderRadius: BorderRadius.circular(3),
                               ),
                               child: Text('TODAY',
                                   style:
-                                      LinesType.eyebrow(p.surface, size: 11)),
+                                      LinesType.eyebrow(p.onAction, size: 11)),
                             ),
                           ],
                         ],
@@ -301,6 +311,21 @@ class DayRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+    final band = tint;
+    if (band == null) return row;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          left: -pageInset,
+          right: -pageInset,
+          top: 0,
+          bottom: 0,
+          child: ColoredBox(key: ValueKey('day-row-band-$number'), color: band),
+        ),
+        row,
+      ],
     );
   }
 }
@@ -445,6 +470,12 @@ class DayPageTitle extends StatelessWidget {
   final String line;
   final bool isToday;
 
+  /// Colour B: the top of the day's page sits on a pale band in its
+  /// colour. [bandInsets] says how far the band reaches past the title to
+  /// the page's edges and up to the header (which carries the same tint).
+  final Color? tint;
+  final EdgeInsets bandInsets;
+
   const DayPageTitle({
     super.key,
     required this.number,
@@ -452,11 +483,32 @@ class DayPageTitle extends StatelessWidget {
     required this.title,
     required this.line,
     this.isToday = false,
+    this.tint,
+    this.bandInsets = EdgeInsets.zero,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = LinesPalette.of(context);
+    final row = _row(p);
+    final band = tint;
+    if (band == null) return row;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          left: -bandInsets.left,
+          right: -bandInsets.right,
+          top: -bandInsets.top,
+          bottom: -bandInsets.bottom,
+          child: ColoredBox(key: const ValueKey('day-page-band'), color: band),
+        ),
+        row,
+      ],
+    );
+  }
+
+  Widget _row(LinesPalette p) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

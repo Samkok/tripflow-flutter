@@ -1247,7 +1247,7 @@ class _YouHeader extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: 8),
-        Container(height: 2, color: lines.ink),
+        Container(height: 2, color: lines.actionLine),
       ],
     );
   }

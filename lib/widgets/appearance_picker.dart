@@ -40,9 +40,9 @@ class AppearancePicker extends ConsumerWidget {
             child: Container(
               height: 46,
               alignment: Alignment.center,
-              color: on ? p.ink : p.surface,
+              color: on ? p.action : p.surface,
               child: Text(_labels[a]!.toUpperCase(),
-                  style: LinesType.button(on ? p.surface : p.ink, size: 14)),
+                  style: LinesType.button(on ? p.onAction : p.ink, size: 14)),
             ),
           ),
         ),

@@ -11,9 +11,9 @@ class AppTheme {
 
   // Dark Theme Specific Colors
   // Lines look (lib/core/lines.dart): the dark ground and its pale fill.
-  static const Color darkBackgroundColor = Color(0xFF121211);
-  static const Color darkSurfaceColor = Color(0xFF1D1D1B);
-  static const Color darkCardColor = Color(0xFF1D1D1B);
+  static const Color darkBackgroundColor = Color(0xFF0D1622);
+  static const Color darkSurfaceColor = Color(0xFF14243A);
+  static const Color darkCardColor = Color(0xFF14243A);
 
   // Light Theme Specific Colors
   static const Color lightBackgroundColor = Color(0xFFFFFFFF);
@@ -64,14 +64,18 @@ class AppTheme {
   static final ThemeData lightTheme = _lines(Brightness.light);
 
   /// The Lines look (flow plan, decided 2026-12-15: it replaces the old look
-  /// in one go and follows the phone's light or dark setting). Flat surfaces,
-  /// rules instead of shadows, square-ish corners, Barlow throughout.
+  /// in one go and follows the phone's light or dark setting) in colour B
+  /// (2026-12-16). Flat surfaces, rules instead of shadows, square-ish
+  /// corners, Barlow throughout; navy text, blue actions.
+  ///
+  /// [ColorScheme.primary] is the blue TEXT shade, because older screens read
+  /// it for text and icons; filled buttons take [LinesPalette.action].
   static ThemeData _lines(Brightness brightness) {
     final p = LinesPalette.forBrightness(brightness);
     final dark = brightness == Brightness.dark;
     final scheme = ColorScheme(
       brightness: brightness,
-      primary: p.ink,
+      primary: p.actionText,
       onPrimary: p.surface,
       primaryContainer: p.pale,
       onPrimaryContainer: p.ink,
@@ -123,7 +127,7 @@ class AppTheme {
     final text = base.textTheme.apply(bodyColor: p.ink, displayColor: p.ink);
 
     return base.copyWith(
-      primaryColor: p.ink,
+      primaryColor: p.action,
       scaffoldBackgroundColor: p.surface,
       canvasColor: p.surface,
       dividerColor: p.rule,
@@ -138,9 +142,17 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         titleTextStyle: LinesType.heading(p.ink, size: 22),
         // A transparent bar reads as dark to Flutter, which then draws white
-        // status bar icons: invisible on the white Lines screens.
+        // status bar icons: invisible on the white Lines screens. The
+        // navigation bar takes the tab bar's colour (older Android only;
+        // Android 15 draws the app behind it).
         systemOverlayStyle:
-            dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+            (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+                .copyWith(
+          systemNavigationBarColor: p.tabBar,
+          systemNavigationBarDividerColor: p.rule,
+          systemNavigationBarIconBrightness:
+              dark ? Brightness.light : Brightness.dark,
+        ),
       ),
       textTheme: text.copyWith(
         displayLarge: cond(text.displayLarge, 52),
@@ -171,8 +183,8 @@ class AppTheme {
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: p.ink,
-          foregroundColor: p.surface,
+          backgroundColor: p.action,
+          foregroundColor: p.onAction,
           disabledBackgroundColor: p.paleStrong,
           disabledForegroundColor: p.quiet,
           elevation: 0,
@@ -183,8 +195,8 @@ class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: p.ink,
-          foregroundColor: p.surface,
+          backgroundColor: p.action,
+          foregroundColor: p.onAction,
           disabledBackgroundColor: p.paleStrong,
           disabledForegroundColor: p.quiet,
           shape: const RoundedRectangleBorder(borderRadius: corner),
@@ -209,8 +221,8 @@ class AppTheme {
         ),
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
-        backgroundColor: p.ink,
-        foregroundColor: p.surface,
+        backgroundColor: p.action,
+        foregroundColor: p.onAction,
         elevation: 0,
         highlightElevation: 0,
         shape: const RoundedRectangleBorder(borderRadius: corner),
@@ -229,7 +241,7 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: corner,
-          borderSide: BorderSide(color: p.ink, width: 2.5),
+          borderSide: BorderSide(color: p.actionLine, width: 2.5),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: corner,
@@ -240,40 +252,42 @@ class AppTheme {
       ),
       chipTheme: base.chipTheme.copyWith(
         backgroundColor: p.surface,
-        selectedColor: p.ink,
-        secondarySelectedColor: p.ink,
+        selectedColor: p.action,
+        secondarySelectedColor: p.action,
         labelStyle: LinesType.body(p.ink, size: 13, weight: FontWeight.w500),
-        secondaryLabelStyle: LinesType.body(p.surface, size: 13),
+        secondaryLabelStyle: LinesType.body(p.onAction, size: 13),
         side: BorderSide(color: p.rule),
         shape: const RoundedRectangleBorder(borderRadius: corner),
-        checkmarkColor: p.surface,
+        checkmarkColor: p.onAction,
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? p.surface : p.quiet),
+            (s) => s.contains(WidgetState.selected) ? p.onAction : p.quiet),
         trackColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? p.ink : p.pale),
+            (s) => s.contains(WidgetState.selected) ? p.action : p.pale),
         trackOutlineColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? p.ink : p.rule),
+            (s) => s.contains(WidgetState.selected) ? p.action : p.rule),
       ),
       checkboxTheme: CheckboxThemeData(
         fillColor: WidgetStateProperty.resolveWith((s) =>
-            s.contains(WidgetState.selected) ? p.ink : Colors.transparent),
-        checkColor: WidgetStatePropertyAll(p.surface),
+            s.contains(WidgetState.selected) ? p.action : Colors.transparent),
+        checkColor: WidgetStatePropertyAll(p.onAction),
         side: BorderSide(color: p.ink, width: 2),
         shape: const RoundedRectangleBorder(
             borderRadius: BorderRadius.all(Radius.circular(3))),
       ),
-      radioTheme: RadioThemeData(fillColor: WidgetStatePropertyAll(p.ink)),
+      radioTheme: RadioThemeData(
+          fillColor: WidgetStateProperty.resolveWith(
+              (s) => s.contains(WidgetState.selected) ? p.action : p.ink)),
       progressIndicatorTheme: ProgressIndicatorThemeData(
-        color: p.ink,
+        color: p.action,
         linearTrackColor: p.paleStrong,
         circularTrackColor: Colors.transparent,
       ),
       sliderTheme: base.sliderTheme.copyWith(
-        activeTrackColor: p.ink,
+        activeTrackColor: p.action,
         inactiveTrackColor: p.paleStrong,
-        thumbColor: p.ink,
+        thumbColor: p.action,
       ),
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: p.surface,
@@ -311,15 +325,15 @@ class AppTheme {
       tabBarTheme: TabBarThemeData(
         labelColor: p.ink,
         unselectedLabelColor: p.quiet,
-        indicatorColor: p.ink,
+        indicatorColor: p.actionLine,
         dividerColor: p.rule,
         labelStyle: LinesType.button(p.ink, size: 15),
         unselectedLabelStyle: LinesType.button(p.quiet, size: 15),
       ),
       textSelectionTheme: TextSelectionThemeData(
-        cursorColor: p.ink,
-        selectionColor: p.days[1].withValues(alpha: 0.3),
-        selectionHandleColor: p.ink,
+        cursorColor: p.actionLine,
+        selectionColor: p.action.withValues(alpha: 0.3),
+        selectionHandleColor: p.actionLine,
       ),
     );
   }

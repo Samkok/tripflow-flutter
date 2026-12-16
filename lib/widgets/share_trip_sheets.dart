@@ -477,12 +477,12 @@ class ShareDoorRow extends StatelessWidget {
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: open ? p.ink : p.paleStrong,
+                    color: open ? p.action : p.paleStrong,
                     borderRadius: BorderRadius.circular(4),
                   ),
                   alignment: Alignment.center,
                   child:
-                      Icon(icon, size: 20, color: open ? p.surface : p.quiet),
+                      Icon(icon, size: 20, color: open ? p.onAction : p.quiet),
                 ),
                 const SizedBox(width: 12),
                 Expanded(

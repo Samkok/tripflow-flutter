@@ -30,6 +30,28 @@ void main() {
             _contrast(p.closingText, p.closingFill), greaterThanOrEqualTo(4.5));
       });
 
+      test('$name: colour B reads: blue buttons, blue text, cyan chips', () {
+        expect(_contrast(p.onAction, p.action), greaterThanOrEqualTo(4.5));
+        expect(_contrast(p.onAccent, p.accent), greaterThanOrEqualTo(4.5));
+        for (final bg in [p.surface, p.pale]) {
+          expect(_contrast(p.actionText, bg), greaterThanOrEqualTo(4.5));
+          expect(_contrast(p.actionLine, bg), greaterThanOrEqualTo(3.0));
+        }
+        // The open day's band carries navy text and the second line.
+        for (final t in p.dayTints) {
+          expect(_contrast(p.ink, t), greaterThanOrEqualTo(4.5),
+              reason: t.toString());
+          expect(_contrast(p.quiet, t), greaterThanOrEqualTo(4.5),
+              reason: t.toString());
+          expect(_contrast(p.actionText, t), greaterThanOrEqualTo(4.5),
+              reason: t.toString());
+        }
+        expect(p.dayTints.length, p.days.length);
+        // The tab bar: active blue, the others slate.
+        expect(_contrast(p.actionText, p.tabBar), greaterThanOrEqualTo(4.5));
+        expect(_contrast(p.quiet, p.tabBar), greaterThanOrEqualTo(4.5));
+      });
+
       test('$name: every day colour carries its label', () {
         for (final c in p.days) {
           expect(_contrast(p.onDay(c), c), greaterThanOrEqualTo(4.5),
@@ -49,9 +71,9 @@ void main() {
     test('labels on day colours: white on red, dark on amber and on dark', () {
       const p = LinesPalette.light;
       expect(p.onDay(p.day(0)), Colors.white);
-      expect(p.onDay(p.day(3)), const Color(0xFF121211));
+      expect(p.onDay(p.day(3)), const Color(0xFF0D1622));
       for (final c in LinesPalette.dark.days) {
-        expect(LinesPalette.dark.onDay(c), const Color(0xFF121211));
+        expect(LinesPalette.dark.onDay(c), const Color(0xFF0D1622));
       }
     });
 
@@ -73,7 +95,11 @@ void main() {
           same(LinesPalette.dark));
       expect(AppTheme.darkTheme.scaffoldBackgroundColor,
           LinesPalette.dark.surface);
-      expect(AppTheme.lightTheme.colorScheme.primary, LinesPalette.light.ink);
+      // Older screens read primary for text: the blue text shade.
+      expect(AppTheme.lightTheme.colorScheme.primary,
+          LinesPalette.light.actionText);
+      expect(
+          AppTheme.darkTheme.colorScheme.primary, LinesPalette.dark.actionText);
       expect(AppTheme.lightTheme.textTheme.bodyLarge?.fontFamily, 'Barlow');
       expect(AppTheme.lightTheme.textTheme.headlineSmall?.fontFamily,
           'Barlow Condensed');
@@ -83,6 +109,21 @@ void main() {
       for (final t in [AppTheme.lightTheme, AppTheme.darkTheme]) {
         expect(_contrast(t.colorScheme.onPrimary, t.colorScheme.primary),
             greaterThanOrEqualTo(4.5));
+        expect(_contrast(t.colorScheme.primary, t.colorScheme.surface),
+            greaterThanOrEqualTo(4.5));
+      }
+    });
+
+    test('filled buttons are VoyZa blue with white labels in both modes', () {
+      for (final (t, p) in [
+        (AppTheme.lightTheme, LinesPalette.light),
+        (AppTheme.darkTheme, LinesPalette.dark),
+      ]) {
+        final style = t.filledButtonTheme.style!;
+        expect(style.backgroundColor!.resolve({}), p.action);
+        expect(style.foregroundColor!.resolve({}), p.onAction);
+        expect(t.elevatedButtonTheme.style!.backgroundColor!.resolve({}),
+            p.action);
       }
     });
   });

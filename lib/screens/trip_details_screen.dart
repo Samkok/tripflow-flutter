@@ -748,6 +748,17 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
             ),
           ),
         ),
+        // Colour B: on a day's page the strip under the clock carries the
+        // day's tint, so the band at the top runs to the screen's edge.
+        if (widget.day != null && !_selectionMode)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: MediaQuery.paddingOf(context).top,
+            child: ColoredBox(
+                color: p.dayTint(_dayNumber(_dayKey(widget.day!)) - 1)),
+          ),
         // Floating step-2 progress badge (checklist): visible only while
         // "add places" is the active goal — the checklist lives on home,
         // so this is the on-screen definition of done.
@@ -1293,6 +1304,23 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         const <String, DayPlan>{};
     final now = DateTime.now();
     final progress = tripProgressOf(_trip, _allTripLocations, plans, now);
+    // Colour B: the day that wants you next carries a band in its colour:
+    // today while the trip is on, else the first day still to put in
+    // order, else the first day ahead with places.
+    DateTime? bandDay;
+    for (final day in g.allDates) {
+      if (_labeler.isToday(day)) bandDay = day;
+    }
+    bandDay ??= g.allDates
+        .where((day) =>
+            _dayRowEnd(day, g.byDay[day] ?? const <SavedLocation>[], plans,
+                hasWriteAccess: hasWriteAccess) ==
+            DayRowEnd.optimize)
+        .firstOrNull;
+    bandDay ??= g.allDates
+        .where(
+            (day) => !_isPastDay(day) && (g.byDay[day] ?? const []).isNotEmpty)
+        .firstOrNull;
     return CustomScrollView(
       key: _listViewportKey,
       controller: _listScrollController,
@@ -1329,7 +1357,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
             const SizedBox(height: 4),
             for (final day in g.allDates)
               _buildDayRow(day, g.byDay[day] ?? const <SavedLocation>[], plans,
-                  hasWriteAccess: hasWriteAccess),
+                  hasWriteAccess: hasWriteAccess, band: day == bandDay),
             if (_allTripLocations.isNotEmpty) ...[
               const SizedBox(height: 20),
               SizedBox(
@@ -1338,11 +1366,12 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                   key: const ValueKey('all-days-on-map'),
                   onPressed: _openingMap ? null : _openAllDaysOnMap,
                   style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: p.ink, width: 2),
+                    foregroundColor: p.actionText,
+                    side: BorderSide(color: p.actionLine, width: 2),
                   ),
-                  icon: Icon(Icons.map_outlined, size: 20, color: p.ink),
+                  icon: Icon(Icons.map_outlined, size: 20, color: p.actionText),
                   label: Text('ALL DAYS ON THE MAP',
-                      style: LinesType.button(p.ink, size: 16)),
+                      style: LinesType.button(p.actionText, size: 16)),
                 ),
               ),
             ],
@@ -1466,35 +1495,58 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     );
   }
 
-  /// One day on the trip page; see [DayRow]. Optimize sits at its end
-  /// while its places are not in order, + while it has none.
-  Widget _buildDayRow(
+  /// Whether a day's places are a route: its plan is routed and nobody
+  /// joined the day since.
+  bool _dayRouted(List<SavedLocation> locations, DayPlan? plan) {
+    final remaining = [
+      for (final l in locations)
+        if (!l.isDone && !l.isSkipped) l.id,
+    ];
+    return plan != null &&
+        plan.routed &&
+        joinedSinceRouted(plan, remaining).isEmpty;
+  }
+
+  /// What sits at the end of a day's row: Optimize while its places are
+  /// not in order, + while it has none, else the arrow.
+  DayRowEnd _dayRowEnd(
     DateTime day,
     List<SavedLocation> locations,
     Map<String, DayPlan> plans, {
     required bool hasWriteAccess,
   }) {
+    if (locations.isEmpty) {
+      return hasWriteAccess ? DayRowEnd.add : DayRowEnd.open;
+    }
+    final routed = _dayRouted(locations, plans[dayPlanKey(day)]);
+    final toOrder = locations
+        .where((l) => !l.isDone && !l.isSkipped && !l.isAccommodation)
+        .length;
+    if (hasWriteAccess && !_isPastDay(day) && !routed && toOrder >= 2) {
+      return DayRowEnd.optimize;
+    }
+    return DayRowEnd.open;
+  }
+
+  /// One day on the trip page; see [DayRow]. [band] gives it the pale
+  /// band in its colour (the day that wants you next).
+  Widget _buildDayRow(
+    DateTime day,
+    List<SavedLocation> locations,
+    Map<String, DayPlan> plans, {
+    required bool hasWriteAccess,
+    bool band = false,
+  }) {
     final plan = plans[dayPlanKey(day)];
     final isPast = _isPastDay(day);
-    final remaining = [
-      for (final l in locations)
-        if (!l.isDone && !l.isSkipped) l,
-    ];
-    final routed = plan != null &&
-        plan.routed &&
-        joinedSinceRouted(plan, [for (final l in remaining) l.id]).isEmpty;
+    final routed = _dayRouted(locations, plan);
     final routeLine =
         routed ? _dayRouteLine(day, locations, plan, isPast: isPast) : null;
-    final toOrder = remaining.where((l) => !l.isAccommodation).length;
-    final DayRowEnd end;
-    if (locations.isEmpty) {
-      end = hasWriteAccess ? DayRowEnd.add : DayRowEnd.open;
-    } else if (hasWriteAccess && !isPast && !routed && toOrder >= 2) {
-      end = DayRowEnd.optimize;
-    } else {
-      end = DayRowEnd.open;
-    }
+    final end =
+        _dayRowEnd(day, locations, plans, hasWriteAccess: hasWriteAccess);
+    final p = LinesPalette.of(context);
     return DayRow(
+      tint: band ? p.dayTint(_dayNumber(day) - 1) : null,
       number: _dayNumber(day),
       color: _dayColor(day),
       title: _dayName(day),
@@ -1517,9 +1569,10 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
 
   /// The top row of a day's page and of To sort: back, the trip's name,
   /// and [actions] (Select places, the map).
-  Widget _buildSubPageHeader({List<Widget> actions = const []}) {
+  Widget _buildSubPageHeader({List<Widget> actions = const [], Color? tint}) {
     final p = LinesPalette.of(context);
-    return Padding(
+    return Container(
+      color: tint,
       padding: const EdgeInsets.fromLTRB(4, 8, 16, 4),
       child: Row(
         children: [
@@ -1615,17 +1668,20 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       slivers: [
         if (!_selectionMode)
           SliverToBoxAdapter(
-            child: _buildSubPageHeader(actions: [
-              if ((g.byDay[day] ?? const <SavedLocation>[]).isNotEmpty)
-                _selectButton(),
-              _squareButton(
-                key: const ValueKey('day-page-map'),
-                icon: Icons.map_outlined,
-                tooltip: 'See this day on the map',
-                busy: _openingMap,
-                onPressed: _openingMap ? null : () => _openOnMap(day: day),
-              ),
-            ]),
+            // Colour B: the header shares the day title's band.
+            child: _buildSubPageHeader(
+                tint: LinesPalette.of(context).dayTint(_dayNumber(day) - 1),
+                actions: [
+                  if ((g.byDay[day] ?? const <SavedLocation>[]).isNotEmpty)
+                    _selectButton(),
+                  _squareButton(
+                    key: const ValueKey('day-page-map'),
+                    icon: Icons.map_outlined,
+                    tooltip: 'See this day on the map',
+                    busy: _openingMap,
+                    onPressed: _openingMap ? null : () => _openOnMap(day: day),
+                  ),
+                ]),
           ),
         SliverToBoxAdapter(
           child: _buildDateSection(day, g.byDay[day] ?? const <SavedLocation>[],
@@ -2497,6 +2553,11 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         number: number,
         color: dayColor,
         isToday: isToday,
+        // Out to the page's edges (16 + the drop target's 6 padding and 2
+        // border) and up to the tinted header (+ 4 above the title); 12
+        // below the line.
+        tint: LinesPalette.of(context).dayTint(number - 1),
+        bandInsets: const EdgeInsets.fromLTRB(24, 28, 24, 12),
         title: dayPageTitle(
             number, _labeler.tbd ? null : DateFormat('EEE d MMM').format(day)),
         line: dayPageLine(
@@ -2597,12 +2658,12 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 6, vertical: 2),
                                 decoration: BoxDecoration(
-                                  color: p.ink,
+                                  color: p.action,
                                   borderRadius: BorderRadius.circular(3),
                                 ),
                                 child: Text('TODAY',
-                                    style:
-                                        LinesType.eyebrow(p.surface, size: 11)),
+                                    style: LinesType.eyebrow(p.onAction,
+                                        size: 11)),
                               ),
                             ],
                           ],

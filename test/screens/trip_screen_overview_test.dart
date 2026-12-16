@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:voyza/core/lines.dart';
 import 'package:voyza/core/theme.dart';
 import 'package:voyza/models/saved_location.dart';
 import 'package:voyza/models/trip.dart';
@@ -117,6 +118,10 @@ void main() {
         findsOneWidget);
     expect(find.text('IN 12 DAYS'), findsOneWidget);
     expect(find.text('NEXT TRIP'), findsOneWidget);
+    // Colour B: NEXT TRIP rides a blue band at the top of the card.
+    final band =
+        tester.widget<Container>(find.byKey(const Key('lead-trip-band')));
+    expect(band.color, LinesPalette.light.action);
 
     expect(find.text('OTHER TRIPS'), findsOneWidget);
     // Coming (shared Porto), then without dates, then finished.

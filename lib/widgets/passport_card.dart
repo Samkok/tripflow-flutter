@@ -49,11 +49,11 @@ class PassportCard extends StatelessWidget {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
-                    color: lines.ink,
+                    color: lines.accent,
                     borderRadius: BorderRadius.circular(3),
                   ),
                   child: Text('PRO',
-                      style: LinesType.eyebrow(lines.surface, size: 11)),
+                      style: LinesType.eyebrow(lines.onAccent, size: 11)),
                 ),
             ],
           ),
@@ -71,7 +71,7 @@ class PassportCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Container(height: 2, color: lines.ink),
+          Container(height: 2, color: lines.actionLine),
           const SizedBox(height: 12),
           _Milestones(milestones: passport.milestones),
           if (footer != null) ...[

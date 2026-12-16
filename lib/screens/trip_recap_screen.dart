@@ -138,7 +138,7 @@ class _TripRecapScreenState extends ConsumerState<TripRecapScreen> {
                             key: _shareKey,
                             onPressed: _sharing ? null : () => _share(recap),
                             child: Text('SHARE RECAP',
-                                style: LinesType.button(lines.surface)),
+                                style: LinesType.button(lines.onAction)),
                           ),
                         ),
                       ),
@@ -322,11 +322,11 @@ class _RecapCard extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: lines.ink,
+                  color: lines.action,
                   borderRadius: BorderRadius.circular(4),
                 ),
                 child: Text('DONE',
-                    style: LinesType.eyebrow(lines.surface, size: 11)),
+                    style: LinesType.eyebrow(lines.onAction, size: 11)),
               ),
             ],
           ),
@@ -340,7 +340,7 @@ class _RecapCard extends StatelessWidget {
           if (sub.isNotEmpty)
             Text(sub, style: LinesType.body(lines.quiet, size: 14)),
           const SizedBox(height: 12),
-          Container(height: 2, color: lines.ink),
+          Container(height: 2, color: lines.actionLine),
           const SizedBox(height: 12),
           Row(
             children: [

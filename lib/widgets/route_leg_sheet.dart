@@ -779,7 +779,8 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(4),
             side: BorderSide(
-                color: selected ? p.ink : p.rule, width: selected ? 2 : 1.5),
+                color: selected ? p.actionLine : p.rule,
+                width: selected ? 2 : 1.5),
           ),
           child: InkWell(
             borderRadius: BorderRadius.circular(4),
@@ -828,8 +829,8 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
   Widget _tick(LinesPalette p) => Container(
         width: 24,
         height: 24,
-        decoration: BoxDecoration(color: p.ink, shape: BoxShape.circle),
-        child: Icon(Icons.check_rounded, size: 16, color: p.surface),
+        decoration: BoxDecoration(color: p.action, shape: BoxShape.circle),
+        child: Icon(Icons.check_rounded, size: 16, color: p.onAction),
       );
 
   /// The transit journey as a vertical stack — EVERY segment in travel
@@ -1052,12 +1053,12 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
     Widget chip(String text, {required bool filled}) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
           decoration: BoxDecoration(
-            color: filled ? p.ink : null,
-            border: Border.all(color: p.ink, width: 1.5),
+            color: filled ? p.action : null,
+            border: Border.all(color: filled ? p.action : p.ink, width: 1.5),
             borderRadius: BorderRadius.circular(2),
           ),
           child: Text(text,
-              style: LinesType.button(filled ? p.surface : p.ink, size: 11)),
+              style: LinesType.button(filled ? p.onAction : p.ink, size: 11)),
         );
 
     return Padding(
@@ -1068,7 +1069,8 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(4),
           side: BorderSide(
-              color: selected ? p.ink : p.rule, width: selected ? 2 : 1.5),
+              color: selected ? p.actionLine : p.rule,
+              width: selected ? 2 : 1.5),
         ),
         child: InkWell(
           borderRadius: BorderRadius.circular(4),

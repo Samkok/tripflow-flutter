@@ -140,7 +140,7 @@ class TripProgressBlock extends ConsumerWidget {
                       : FilledButton.styleFrom(backgroundColor: dayColor),
                   child: Text(label,
                       style: LinesType.button(dayColor == null
-                          ? lines.surface
+                          ? lines.onAction
                           : lines.onDay(dayColor))),
                 ),
               ),

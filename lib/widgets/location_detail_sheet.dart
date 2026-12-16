@@ -3355,7 +3355,7 @@ class _HoldStrip extends StatelessWidget {
               height: 44,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: on ? p.ink : p.surface,
+                color: on ? p.action : p.surface,
                 border: last
                     ? null
                     : Border(right: BorderSide(color: p.ink, width: 1.5)),
@@ -3367,7 +3367,7 @@ class _HoldStrip extends StatelessWidget {
                   child: Text(label,
                       maxLines: 1,
                       style:
-                          LinesType.button(on ? p.surface : p.ink, size: 15)),
+                          LinesType.button(on ? p.onAction : p.ink, size: 15)),
                 ),
               ),
             ),

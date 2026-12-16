@@ -865,7 +865,7 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
   Widget _waysRow(LinesPalette lines) {
     Widget way(AddPlaceSegment s, IconData icon, String label) {
       final on = _segment == s;
-      final onPrimary = Theme.of(context).colorScheme.onPrimary;
+      final onPrimary = lines.onAction;
       final style = LinesType.button(on ? onPrimary : lines.ink, size: 14);
       void tap() {
         AppHaptics.tick();

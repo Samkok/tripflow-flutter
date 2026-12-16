@@ -437,7 +437,11 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       }
     });
 
-    return Scaffold(
+    // The system bars follow the theme on every tab, not only on screens
+    // with an app bar: the white tab bar gets a white navigation bar with
+    // dark buttons on Android versions that still colour it.
+    final barStyle = Theme.of(context).appBarTheme.systemOverlayStyle;
+    final scaffold = Scaffold(
       extendBody: true, // Allows body to extend behind the bottom nav
       // TickerMode per tab: IndexedStack keeps offstage tabs alive but does
       // NOT mute their tickers, so any animation left running on a hidden
@@ -453,12 +457,16 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       ),
       bottomNavigationBar: _buildCustomBottomNavBar(),
     );
+    return barStyle == null
+        ? scaffold
+        : AnnotatedRegion<SystemUiOverlayStyle>(
+            value: barStyle, child: scaffold);
   }
 
   // --- Lines tab bar -------------------------------------------------------
-  // A full-width black bar (a shade darker than the screens in dark mode):
-  // icon over a capital label in each slot, the active one white with a white
-  // bar along its top edge, the others grey (docs/redesign/looks, Lines).
+  // A full-width bar in the screen colour with a hairline on top (colour B):
+  // icon over a capital label in each slot, the active one blue with a blue
+  // bar along its top edge, the others slate (docs/redesign/looks, Lines).
 
   static const double _barHeight = 58;
 
@@ -470,7 +478,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   Widget _buildCustomBottomNavBar() {
     final p = LinesPalette.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     // Add system navigation bar height so the tab bar sits above it on all
     // Android versions (gesture nav on Android 10+, 3-button nav on older).
     final bottomInset = MediaQuery.of(context).padding.bottom;
@@ -480,7 +487,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       padding: EdgeInsets.only(left: 20, right: 20, bottom: bottomInset),
       decoration: BoxDecoration(
         color: p.tabBar,
-        border: isDark ? Border(top: BorderSide(color: p.paleStrong)) : null,
+        border: Border(top: BorderSide(color: p.rule)),
       ),
       child: Row(
         children: [
@@ -492,11 +499,11 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   }
 
   Widget _buildNavSlot(int index) {
+    final p = LinesPalette.of(context);
     final isSelected = _selectedIndex == index;
     final tab = _tabs[index];
-    // On the black bar in both modes: white when active, grey otherwise
-    // (#B5B5AF on #111111 is 9.4 to 1).
-    final color = isSelected ? Colors.white : const Color(0xFFB5B5AF);
+    // Blue when active, slate otherwise (both above 4.5 to 1 on the bar).
+    final color = isSelected ? p.actionText : p.quiet;
 
     return Semantics(
       selected: isSelected,
@@ -510,7 +517,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
           decoration: BoxDecoration(
             border: Border(
               top: BorderSide(
-                color: isSelected ? Colors.white : Colors.transparent,
+                color: isSelected ? p.actionLine : Colors.transparent,
                 width: 4,
               ),
             ),

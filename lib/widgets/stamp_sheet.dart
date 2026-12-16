@@ -378,7 +378,7 @@ class _StampPageState extends ConsumerState<StampPage>
                         _Dots(dots: widget.dots, color: c),
                       ],
                       const SizedBox(height: 24),
-                      Divider(color: p.ink, thickness: 2, height: 2),
+                      Divider(color: p.actionLine, thickness: 2, height: 2),
                       const SizedBox(height: 16),
                       if (next == null)
                         Text(

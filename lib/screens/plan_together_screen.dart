@@ -349,7 +349,7 @@ class _PlanTogetherScreenState extends ConsumerState<PlanTogetherScreen> {
             style: LinesType.eyebrow(p.ink),
           ),
           const SizedBox(height: 6),
-          Container(height: 2, color: p.ink),
+          Container(height: 2, color: p.actionLine),
           _MemberRow(
             key: const ValueKey('member-owner'),
             userId: ownerId,
@@ -477,9 +477,9 @@ class _RoleSwitch extends StatelessWidget {
             child: Container(
               height: 46,
               alignment: Alignment.center,
-              color: on ? p.ink : p.surface,
+              color: on ? p.action : p.surface,
               child: Text(label.toUpperCase(),
-                  style: LinesType.button(on ? p.surface : p.ink)),
+                  style: LinesType.button(on ? p.onAction : p.ink)),
             ),
           ),
         ),

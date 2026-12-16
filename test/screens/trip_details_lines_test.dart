@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:voyza/core/lines.dart';
 import 'package:voyza/core/theme.dart';
 import 'package:voyza/models/day_plan.dart';
 import 'package:voyza/models/saved_location.dart';
@@ -137,6 +138,10 @@ void main() {
     expect(find.text('No places yet'), findsOneWidget);
     expect(find.byKey(const Key('day-row-add-3')), findsOneWidget);
     expect(find.text('1 place'), findsOneWidget);
+    // Colour B: the day still to put in order carries a band in its
+    // colour; the others don't.
+    expect(find.byKey(const Key('day-row-band-2')), findsOneWidget);
+    expect(find.byKey(const Key('day-row-band-1')), findsNothing);
 
     await tester.scrollUntilVisible(
         find.byKey(const Key('all-days-on-map')), 200);
@@ -159,6 +164,10 @@ void main() {
     expect(find.byKey(const Key('no-route-note')), findsOneWidget);
     expect(find.byKey(const Key('day-page-add-place')), findsOneWidget);
     expect(find.byKey(const Key('day-page-map')), findsOneWidget);
+    // Colour B: the top of the day's page on the day's tint.
+    final bandFinder = find.byKey(const Key('day-page-band'));
+    expect(tester.widget<ColoredBox>(bandFinder).color,
+        LinesPalette.of(tester.element(bandFinder)).dayTint(1));
     await _settleTimers(tester);
   });
 

@@ -452,9 +452,31 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
         // (AppTheme.sheet*). The ClipRRect/BackdropFilter pair is replaced
         // by a plain clipped container — same shape, same border, same
         // shadow — so nothing else in the sheet changes.
+        // Colour B: a line in the open day's colour along the sheet's top
+        // edge (none on All days). Painted over the content, so the sheet's
+        // heights don't move.
+        final sheetDay = ref.watch(selectedDateProvider);
+        final sheetDayIndex = ref.watch(activeTripDayAxisProvider).indexWhere(
+            (d) =>
+                d.year == sheetDay.year &&
+                d.month == sheetDay.month &&
+                d.day == sheetDay.day);
+        final onADay = !ref.watch(allDaysModeProvider) && sheetDayIndex >= 0;
+        // The handle strip shares the header's tint (see the header).
+        final handleTint = onADay
+            ? LinesPalette.of(context).dayTint(sheetDayIndex)
+            : Colors.transparent;
         return ClipRRect(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           child: Container(
+            foregroundDecoration: onADay
+                ? BoxDecoration(
+                    border: Border(
+                      top: BorderSide(
+                          color: _dayColor(context, ref, sheetDay), width: 3),
+                    ),
+                  )
+                : null,
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.surface,
               borderRadius: const BorderRadius.vertical(
@@ -521,9 +543,10 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                       _dragSheetBy(details.primaryDelta ?? 0),
                   onVerticalDragEnd: (details) =>
                       _snapSheet(details.velocity.pixelsPerSecond.dy),
-                  child: SizedBox(
+                  child: Container(
                     width: double.infinity,
                     height: 28,
+                    color: handleTint,
                     child: Center(
                       child: Container(
                         margin: const EdgeInsets.only(top: 4),
@@ -819,20 +842,24 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     } else {
       final saved = ref.watch(tripProvider.select((s) => s.timeSaved));
       if (saved >= const Duration(minutes: 5)) {
+        // In the day's colour (colour B), as on the day's page.
+        final savedFill = index >= 0 ? _dayColor(context, ref, day) : p.action;
         trailing = Container(
           key: const ValueKey('sheet-time-saved'),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           decoration: BoxDecoration(
-            color: p.ink,
+            color: savedFill,
             borderRadius: BorderRadius.circular(3),
           ),
           child: Text('${_linesDuration(saved)} SAVED',
-              style: LinesType.button(p.surface, size: 13)),
+              style: LinesType.button(
+                  index >= 0 ? p.onDay(savedFill) : p.onAction,
+                  size: 13)),
         );
       }
     }
 
-    return Column(
+    final header = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
@@ -918,7 +945,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                 child: Padding(
                   padding: const EdgeInsets.only(top: 10),
                   child: Material(
-                    color: p.ink,
+                    color: p.action,
                     borderRadius: BorderRadius.circular(3),
                     child: InkWell(
                       key: const ValueKey('sheet-to-sort'),
@@ -936,9 +963,9 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text('TO SORT · $n',
-                                style: LinesType.button(p.surface, size: 13)),
+                                style: LinesType.button(p.onAction, size: 13)),
                             Icon(Icons.chevron_right_rounded,
-                                size: 18, color: p.surface),
+                                size: 18, color: p.onAction),
                           ],
                         ),
                       ),
@@ -949,6 +976,23 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
             },
           );
         }),
+      ],
+    );
+    // Colour B: the open day's header sits on a pale band in its colour,
+    // edge to edge of the sheet (board Colour-B-MapDay).
+    if (allDays || index < 0) return header;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          left: -20,
+          right: -20,
+          top: -2,
+          bottom: -4,
+          child: ColoredBox(
+              key: const ValueKey('sheet-day-band'), color: p.dayTint(index)),
+        ),
+        header,
       ],
     );
   }
@@ -978,15 +1022,15 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
               ? () => showPlanSheet(context, initial: PlanScope.trip)
               : null,
           style: FilledButton.styleFrom(
-            backgroundColor: p.ink,
-            foregroundColor: p.surface,
+            backgroundColor: p.action,
+            foregroundColor: p.onAction,
             minimumSize: const Size(0, 40),
             padding: const EdgeInsets.symmetric(horizontal: 14),
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
           ),
           child: Text(isGenerating ? 'SORTING…' : 'SORT INTO DAYS',
-              style: LinesType.button(p.surface, size: 14)),
+              style: LinesType.button(p.onAction, size: 14)),
         ),
         // The trip plainly needs planning (places to sort, a full day).
         if (needsAttention && canTap)
@@ -1174,11 +1218,11 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
         icon: const Icon(Icons.route_rounded, size: 20),
         label: const Text('OPTIMIZE DAY'),
         style: FilledButton.styleFrom(
-          backgroundColor: p.ink,
-          foregroundColor: p.surface,
+          backgroundColor: p.action,
+          foregroundColor: p.onAction,
           minimumSize: const Size(0, 48),
           shape: buttonShape,
-          textStyle: LinesType.button(p.surface),
+          textStyle: LinesType.button(p.onAction),
         ),
       );
     }
@@ -1286,7 +1330,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
             SizedBox(
               width: 16,
               height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2, color: p.ink),
+              child: CircularProgressIndicator(strokeWidth: 2, color: p.action),
             ),
             const SizedBox(width: 10),
             Text('OPTIMIZING…', style: LinesType.button(p.ink, size: 14)),
@@ -2009,7 +2053,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
               enabledBorder: border,
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(4),
-                borderSide: BorderSide(color: p.ink, width: 2),
+                borderSide: BorderSide(color: p.actionLine, width: 2),
               ),
             ),
           );

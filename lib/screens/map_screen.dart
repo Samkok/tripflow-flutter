@@ -3236,7 +3236,7 @@ class _PinFilterBar extends ConsumerWidget {
       child: Align(
         alignment: Alignment.centerLeft,
         child: Material(
-          color: p.ink,
+          color: p.action,
           borderRadius: BorderRadius.circular(4),
           child: InkWell(
             key: const ValueKey('map-filter-chip'),
@@ -3253,11 +3253,11 @@ class _PinFilterBar extends ConsumerWidget {
                   Text(
                     'SHOWING ${kPinFilterLabels[filter]!.toUpperCase()} · '
                     '${counts[filter]}',
-                    style: LinesType.button(p.surface, size: 14),
+                    style: LinesType.button(p.onAction, size: 14),
                   ),
                   const SizedBox(width: 8),
                   Icon(Icons.close_rounded,
-                      size: 18, color: p.surface, semanticLabel: 'Show all'),
+                      size: 18, color: p.onAction, semanticLabel: 'Show all'),
                 ],
               ),
             ),
@@ -3759,11 +3759,11 @@ class _DayPickerSheetState extends ConsumerState<_DayPickerSheet> {
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 5, vertical: 1),
                             decoration: BoxDecoration(
-                              color: p.ink,
+                              color: p.action,
                               borderRadius: BorderRadius.circular(2),
                             ),
                             child: Text(badge,
-                                style: LinesType.button(p.surface, size: 11)),
+                                style: LinesType.button(p.onAction, size: 11)),
                           ),
                         ],
                       ],
@@ -3845,7 +3845,7 @@ class _MapNearbyButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final lines = LinesPalette.of(context);
     return Material(
-      color: lines.ink,
+      color: lines.action,
       borderRadius: BorderRadius.circular(4),
       child: InkWell(
         key: const ValueKey('map-nearby'),
@@ -3856,7 +3856,7 @@ class _MapNearbyButton extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14),
           alignment: Alignment.center,
           child:
-              Text('NEARBY', style: LinesType.button(lines.surface, size: 18)),
+              Text('NEARBY', style: LinesType.button(lines.onAction, size: 18)),
         ),
       ),
     );

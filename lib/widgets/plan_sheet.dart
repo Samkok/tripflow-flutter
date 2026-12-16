@@ -196,7 +196,7 @@ class _PlanSheetState extends ConsumerState<PlanSheet> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           LinearProgressIndicator(
-              minHeight: 2, color: p.ink, backgroundColor: p.rule),
+              minHeight: 2, color: p.action, backgroundColor: p.rule),
           const SizedBox(height: 6),
           Text(label, style: LinesType.body(p.quiet, size: 13)),
         ],

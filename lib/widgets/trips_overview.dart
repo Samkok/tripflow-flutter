@@ -65,46 +65,54 @@ class LeadTripCard extends ConsumerWidget {
         key: const Key('lead-trip-card'),
         onTap: onOpen,
         borderRadius: BorderRadius.circular(4),
+        // Colour B: a blue frame and a blue band across the top carrying
+        // "NEXT TRIP" in white and the cyan countdown.
         child: Container(
-          padding: const EdgeInsets.fromLTRB(16, 12, 8, 16),
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
-            border: Border.all(color: p.ink, width: 2),
+            border: Border.all(color: p.actionLine, width: 2),
             borderRadius: BorderRadius.circular(4),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(eyebrow,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: LinesType.eyebrow(p.quiet, size: 13)),
-                  ),
-                  if (chip != null)
-                    Container(
-                      key: const Key('lead-trip-countdown'),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: p.ink,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                      child: Text(chip,
-                          style: LinesType.eyebrow(p.surface, size: 14)),
+              Container(
+                key: const Key('lead-trip-band'),
+                color: p.action,
+                padding: const EdgeInsets.fromLTRB(16, 2, 4, 2),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(eyebrow,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: LinesType.eyebrow(p.onAction, size: 13)),
                     ),
-                  IconButton(
-                    key: Key('trip-actions-${trip.id}'),
-                    tooltip: 'Trip options',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: onActions,
-                    icon: Icon(Icons.more_horiz_rounded, color: p.ink),
-                  ),
-                ],
+                    if (chip != null)
+                      Container(
+                        key: const Key('lead-trip-countdown'),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: p.accent,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                        child: Text(chip,
+                            style: LinesType.eyebrow(p.onAccent, size: 14)),
+                      ),
+                    IconButton(
+                      key: Key('trip-actions-${trip.id}'),
+                      tooltip: 'Trip options',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onActions,
+                      icon: Icon(Icons.more_horiz_rounded, color: p.onAction),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(height: 12),
               Padding(
-                padding: const EdgeInsets.only(right: 8),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
                 child: Text(
                   trip.name.toUpperCase(),
                   maxLines: 2,
@@ -114,7 +122,7 @@ class LeadTripCard extends ConsumerWidget {
               ),
               const SizedBox(height: 6),
               Padding(
-                padding: const EdgeInsets.only(right: 8),
+                padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
                 child: Row(
                   children: [
                     Expanded(
@@ -148,7 +156,7 @@ class LeadTripCard extends ConsumerWidget {
               ),
               const SizedBox(height: 14),
               Padding(
-                padding: const EdgeInsets.only(right: 8),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                 child: progress,
               ),
             ],
@@ -199,24 +207,28 @@ class TripListRow extends ConsumerWidget {
         width: 26,
         height: 26,
         decoration: BoxDecoration(
-          color: selected ? p.ink : null,
-          border: Border.all(color: p.ink, width: 2),
+          color: selected ? p.action : null,
+          border: Border.all(color: selected ? p.action : p.ink, width: 2),
           borderRadius: BorderRadius.circular(3),
         ),
         child: selected
-            ? Icon(Icons.check_rounded, size: 18, color: p.surface)
+            ? Icon(Icons.check_rounded, size: 18, color: p.onAction)
             : null,
       );
     } else if (finished) {
       trailing = OutlinedButton(
         key: Key('trip-recap-${trip.id}'),
         onPressed: onRecap,
+        // Colour B: a cyan chip, the finished trip's highlight.
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(0, 34),
           padding: const EdgeInsets.symmetric(horizontal: 10),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          backgroundColor: p.accent,
+          foregroundColor: p.onAccent,
+          side: BorderSide(color: p.accent, width: 2),
         ),
-        child: Text('RECAP', style: LinesType.button(p.ink, size: 15)),
+        child: Text('RECAP', style: LinesType.button(p.onAccent, size: 15)),
       );
     } else {
       trailing = Icon(Icons.arrow_forward_rounded, size: 24, color: p.ink);
@@ -335,12 +347,12 @@ class LinesChip extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: selected ? p.ink : null,
-            border: Border.all(color: p.ink, width: 2),
+            color: selected ? p.action : null,
+            border: Border.all(color: selected ? p.action : p.ink, width: 2),
             borderRadius: BorderRadius.circular(3),
           ),
           child: Text(label,
-              style: LinesType.button(selected ? p.surface : p.ink, size: 15)),
+              style: LinesType.button(selected ? p.onAction : p.ink, size: 15)),
         ),
       ),
     );

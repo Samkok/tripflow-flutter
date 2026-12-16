@@ -143,14 +143,14 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
     ];
     Widget chip(String value, IconData icon, String label) {
       final on = _travelProfile == value;
-      final fg = on ? p.surface : p.ink;
+      final fg = on ? p.onAction : p.ink;
       final shape = RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(4),
         side: on ? BorderSide.none : BorderSide(color: p.rule, width: 1.5),
       );
       return Material(
         key: Key('travel-style-$value'),
-        color: on ? p.ink : p.surface,
+        color: on ? p.action : p.surface,
         shape: shape,
         child: InkWell(
           customBorder: shape,
@@ -191,12 +191,12 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
             Expanded(
               child: SliderTheme(
                 data: SliderTheme.of(context).copyWith(
-                  activeTrackColor: p.ink,
+                  activeTrackColor: p.action,
                   inactiveTrackColor: p.rule,
-                  thumbColor: p.ink,
-                  overlayColor: p.ink.withValues(alpha: 0.08),
-                  valueIndicatorColor: p.ink,
-                  activeTickMarkColor: p.surface.withValues(alpha: 0.5),
+                  thumbColor: p.action,
+                  overlayColor: p.action.withValues(alpha: 0.08),
+                  valueIndicatorColor: p.action,
+                  activeTickMarkColor: p.onAction.withValues(alpha: 0.5),
                   inactiveTickMarkColor: p.quiet.withValues(alpha: 0.4),
                 ),
                 child: Slider(
@@ -781,7 +781,7 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
             title: Text('Return to accommodation',
                 style:
                     LinesType.body(p.ink, size: 15, weight: FontWeight.w600)),
-            activeTrackColor: p.ink,
+            activeTrackColor: p.action,
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
@@ -1013,7 +1013,7 @@ class _StartPointTile extends StatelessWidget {
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(4),
       side: BorderSide(
-        color: isSelected ? p.ink : p.rule,
+        color: isSelected ? p.actionLine : p.rule,
         width: isSelected ? 2 : 1.5,
       ),
     );
@@ -1080,10 +1080,10 @@ class _StartPointTile extends StatelessWidget {
                     Container(
                       width: 24,
                       height: 24,
-                      decoration:
-                          BoxDecoration(color: p.ink, shape: BoxShape.circle),
-                      child:
-                          Icon(Icons.check_rounded, size: 16, color: p.surface),
+                      decoration: BoxDecoration(
+                          color: p.action, shape: BoxShape.circle),
+                      child: Icon(Icons.check_rounded,
+                          size: 16, color: p.onAction),
                     )
                   else
                     Container(

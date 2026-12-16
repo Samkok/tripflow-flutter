@@ -531,18 +531,18 @@ class _StopLine extends StatelessWidget {
                           height: 32,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: s.held ? p.ink : p.surface,
+                            color: s.held ? p.action : p.surface,
                             shape: BoxShape.circle,
                             border: Border.all(
-                                color: s.held ? p.ink : color, width: 2.5),
+                                color: s.held ? p.action : color, width: 2.5),
                           ),
                           child: s.number == 0
                               ? Icon(Icons.flag_rounded,
-                                  size: 16, color: s.held ? p.surface : p.ink)
+                                  size: 16, color: s.held ? p.onAction : p.ink)
                               : Text(
                                   s.number == null ? '' : '${s.number}',
                                   style: LinesType.button(
-                                      s.held ? p.surface : p.ink,
+                                      s.held ? p.onAction : p.ink,
                                       size: 15),
                                 ),
                         ),
@@ -692,14 +692,14 @@ class _TimingCardState extends ConsumerState<_TimingCard> {
                                     ref, TimeOfDay.fromDateTime(fixAt)),
                                 'Could not change the start time'),
                         style: FilledButton.styleFrom(
-                          backgroundColor: p.ink,
-                          foregroundColor: p.surface,
+                          backgroundColor: p.action,
+                          foregroundColor: p.onAction,
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                           shape: shape,
                         ),
                         child: FittedBox(
                           child: Text(startShiftLabel(start, fixAt),
-                              style: LinesType.button(p.surface, size: 14)),
+                              style: LinesType.button(p.onAction, size: 14)),
                         ),
                       ),
                     ),

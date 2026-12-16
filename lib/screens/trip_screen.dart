@@ -512,15 +512,20 @@ class _TripScreenState extends ConsumerState<TripScreen> {
           ),
         ],
         if (others.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 24, bottom: 2),
+          // Colour B: the list heading in blue over a blue rule.
+          Container(
+            margin: const EdgeInsets.only(top: 24, bottom: 2),
+            padding: const EdgeInsets.only(bottom: 6),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: p.actionLine, width: 3)),
+            ),
             child: Text(
               lead != null
                   ? 'OTHER TRIPS'
                   : cardIsThePage
                       ? 'SHARED WITH YOU'
                       : 'YOUR TRIPS',
-              style: LinesType.eyebrow(p.quiet, size: 13),
+              style: LinesType.eyebrow(p.actionText, size: 13),
             ),
           )
         else if (looseCount > 0)
@@ -686,7 +691,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
             ],
           ),
           const SizedBox(height: 10),
-          Container(height: 3, color: p.ink),
+          Container(height: 3, color: p.actionLine),
         ],
       ),
     );
@@ -719,7 +724,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
           const SizedBox(height: 8),
           Padding(
             padding: const EdgeInsets.only(left: 12),
-            child: Container(height: 3, color: p.ink),
+            child: Container(height: 3, color: p.actionLine),
           ),
         ],
       ),

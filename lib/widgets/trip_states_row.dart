@@ -56,7 +56,7 @@ class TripStatesRow extends StatelessWidget {
               final cell = c.maxWidth / states.length;
               return Padding(
                 padding: EdgeInsets.symmetric(horizontal: cell / 2),
-                child: Container(height: 3, color: lines.ink),
+                child: Container(height: 3, color: lines.actionLine),
               );
             }),
           ),
@@ -117,14 +117,14 @@ class _Dial extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: done ? lines.ink : lines.surface,
+        color: done ? lines.action : lines.surface,
         border: Border.all(
-          color: done ? lines.ink : lines.paleStrong,
+          color: done ? lines.action : lines.paleStrong,
           width: 2,
         ),
       ),
       child: done
-          ? Icon(Icons.check_rounded, size: size * 0.5, color: lines.surface)
+          ? Icon(Icons.check_rounded, size: size * 0.5, color: lines.onAction)
           : null,
     );
   }
