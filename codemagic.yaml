@@ -13,6 +13,8 @@
 #     JSON — use this exact variable name so the CLI auto-detects it too).
 #   • App Store Connect API key added as the integration named `CodeMagicKey`.
 #   • Android upload keystore uploaded to Codemagic as reference `voyza_key`.
+#     It is the ONLY keystore CI signs with (see "Create .env file"); no
+#     keystore lives in the repo.
 #   • Google Play: the FIRST .aab must be uploaded to Play Console manually
 #     once (to create the app + first release); Codemagic automates the rest.
 #   • App Store: the app listing must be complete or Apple review rejects.
@@ -46,10 +48,14 @@ workflows:
           echo "GOOGLE_DIRECTIONS_API_KEY=$GOOGLE_DIRECTIONS_API_KEY" >> .env
           echo "GOOGLE_PLACES_API_KEY=$GOOGLE_PLACES_API_KEY" >> .env
           echo "GOOGLE_MAPS_API_KEY=$GOOGLE_MAPS_API_KEY" >> .env
-          echo "storeFile=$storeFile" > android/key.properties
-          echo "storePassword=$storePassword" >> android/key.properties
-          echo "keyAlias=$keyAlias" >> android/key.properties
-          echo "keyPassword=$keyPassword" >> android/key.properties
+          # Sign with the keystore uploaded as `voyza_key` (android_signing
+          # above). Codemagic exposes it as CM_KEYSTORE_PATH / _PASSWORD and
+          # CM_KEY_ALIAS / CM_KEY_PASSWORD.
+          if [ -z "$CM_KEYSTORE_PATH" ]; then echo "voyza_key keystore missing on this build"; exit 1; fi
+          echo "storeFile=$CM_KEYSTORE_PATH" > android/key.properties
+          echo "storePassword=$CM_KEYSTORE_PASSWORD" >> android/key.properties
+          echo "keyAlias=$CM_KEY_ALIAS" >> android/key.properties
+          echo "keyPassword=$CM_KEY_PASSWORD" >> android/key.properties
           echo "GOOGLE_MAPS_API_KEY=$GOOGLE_MAPS_API_KEY" >> android/key.properties
       - name: Install dependencies
         script: |

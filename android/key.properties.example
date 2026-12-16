@@ -1,8 +1,10 @@
 # Copy to `android/key.properties` and fill in real values.
 # This file MUST NOT be committed (gitignored — see .gitignore).
+# The upload keystore lives OUTSIDE the repo: storeFile is its absolute path
+# (Gradle does not expand ~). Never commit a .jks or .keystore file.
 
 storePassword=YOUR_KEYSTORE_PASSWORD
 keyPassword=YOUR_KEY_PASSWORD
-keyAlias=voyza
-storeFile=./voyza_keystore.jks
+keyAlias=upload
+storeFile=/absolute/path/outside/the/repo/upload-keystore.jks
 GOOGLE_MAPS_API_KEY=YOUR_GOOGLE_MAPS_API_KEY

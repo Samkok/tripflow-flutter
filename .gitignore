@@ -32,7 +32,13 @@ pubspec.lock
 android/.gradle/
 android/local.properties
 android/key.properties
-android/app/voyza_keystore.jks
+
+# Signing keys never belong in this (public) repo. The Android upload
+# keystore lives outside the repo and in Codemagic as `voyza_key`.
+*.jks
+*.keystore
+*.p12
+*.p8
 
 # iOS
 ios/.symlinks/
