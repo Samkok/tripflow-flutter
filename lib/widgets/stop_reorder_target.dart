@@ -68,13 +68,22 @@ class StopReorderTarget<T extends Object> extends StatelessWidget {
   }
 }
 
-/// The handle a stop is dragged by on the map's list. [label] names the
-/// stop on the card that follows the finger.
-class StopDragHandle<T extends Object> extends StatelessWidget {
-  const StopDragHandle({
+/// A stop carried by holding it (Sam, 2026-12-16: a long press starts
+/// the drag; the drag handles are gone). [label] names the stop on the
+/// card that follows the finger, unless [feedback] brings its own card,
+/// carried at [feedbackAnchor] under the finger.
+///
+/// The tree is the same with [enabled] on or off and while carried, so
+/// the row keeps its state (an open photo strip) through all three.
+class StopLongPressDrag<T extends Object> extends StatelessWidget {
+  const StopLongPressDrag({
     super.key,
     required this.data,
     required this.label,
+    required this.child,
+    this.enabled = true,
+    this.feedback,
+    this.feedbackAnchor,
     this.onDragStarted,
     this.onDragEnded,
     this.onDragUpdate,
@@ -82,19 +91,29 @@ class StopDragHandle<T extends Object> extends StatelessWidget {
 
   final T data;
   final String label;
+  final Widget child;
+  final bool enabled;
+  final Widget? feedback;
+  final Offset? feedbackAnchor;
   final VoidCallback? onDragStarted;
   final VoidCallback? onDragEnded;
 
   /// Where the finger is, on screen, while the stop is carried.
   final ValueChanged<Offset>? onDragUpdate;
 
+  /// Width of the default label card under the finger.
+  static const double labelWidth = 240;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final muted = theme.textTheme.bodyMedium?.color?.withValues(alpha: 0.5);
-    final icon = Icon(Icons.drag_indicator, size: 22, color: muted);
-    return Draggable<T>(
+    final anchor = feedbackAnchor ?? const Offset(labelWidth / 2, 24);
+    return LongPressDraggable<T>(
       data: data,
+      // Off: no recogniser at all, so taps and scrolls are untouched.
+      maxSimultaneousDrags: enabled ? null : 0,
+      hapticFeedbackOnStart: false,
+      dragAnchorStrategy: (_, __, ___) => anchor,
       onDragStarted: () {
         HapticFeedback.mediumImpact();
         onDragStarted?.call();
@@ -102,40 +121,37 @@ class StopDragHandle<T extends Object> extends StatelessWidget {
       onDragUpdate:
           onDragUpdate == null ? null : (d) => onDragUpdate!(d.globalPosition),
       onDragEnd: (_) => onDragEnded?.call(),
-      feedback: Material(
-        color: Colors.transparent,
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 260),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: theme.cardColor,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: theme.colorScheme.primary, width: 1.5),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.4),
-                blurRadius: 16,
-                offset: const Offset(0, 8),
+      feedback: feedback ??
+          Material(
+            color: Colors.transparent,
+            child: Container(
+              width: labelWidth,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: theme.cardColor,
+                borderRadius: BorderRadius.circular(12),
+                border:
+                    Border.all(color: theme.colorScheme.primary, width: 1.5),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.4),
+                    blurRadius: 16,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
               ),
-            ],
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
           ),
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.titleSmall
-                ?.copyWith(fontWeight: FontWeight.w700),
-          ),
-        ),
-      ),
-      childWhenDragging: Opacity(opacity: 0.35, child: icon),
-      child: Tooltip(
-        message: 'Drag to change the order',
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-          child: icon,
-        ),
-      ),
+      // The row stays in place, faded, while it is carried.
+      childWhenDragging: Opacity(opacity: 0.35, child: child),
+      child: Opacity(opacity: 1, child: child),
     );
   }
 }

@@ -1516,8 +1516,8 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
   }
 
   /// The top row of a day's page and of To sort: back, the trip's name,
-  /// and [action].
-  Widget _buildSubPageHeader({Widget? action}) {
+  /// and [actions] (Select places, the map).
+  Widget _buildSubPageHeader({List<Widget> actions = const []}) {
     final p = LinesPalette.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 8, 16, 4),
@@ -1538,11 +1538,28 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
               style: LinesType.heading(p.ink, size: 20),
             ),
           ),
-          if (action != null) action,
+          for (var i = 0; i < actions.length; i++) ...[
+            if (i > 0) const SizedBox(width: 8),
+            actions[i],
+          ],
         ],
       ),
     );
   }
+
+  /// "Select places" on a page of stops: picking several to move or
+  /// delete starts here (Sam, 2026-12-16: a long press on a stop carries
+  /// it now, so it no longer starts selecting).
+  Widget _selectButton() => _squareButton(
+        key: const ValueKey('page-select'),
+        icon: Icons.checklist_rounded,
+        tooltip: 'Select places',
+        onPressed: () {
+          AppHaptics.light();
+          _selectedNotifier.state = {};
+          _selectionModeNotifier.state = true;
+        },
+      );
 
   /// A square outlined button, as the map button on a day's page.
   Widget _squareButton({
@@ -1598,15 +1615,17 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       slivers: [
         if (!_selectionMode)
           SliverToBoxAdapter(
-            child: _buildSubPageHeader(
-              action: _squareButton(
+            child: _buildSubPageHeader(actions: [
+              if ((g.byDay[day] ?? const <SavedLocation>[]).isNotEmpty)
+                _selectButton(),
+              _squareButton(
                 key: const ValueKey('day-page-map'),
                 icon: Icons.map_outlined,
                 tooltip: 'See this day on the map',
                 busy: _openingMap,
                 onPressed: _openingMap ? null : () => _openOnMap(day: day),
               ),
-            ),
+            ]),
           ),
         SliverToBoxAdapter(
           child: _buildDateSection(day, g.byDay[day] ?? const <SavedLocation>[],
@@ -1627,7 +1646,10 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       key: _listViewportKey,
       controller: _listScrollController,
       slivers: [
-        if (!_selectionMode) SliverToBoxAdapter(child: _buildSubPageHeader()),
+        if (!_selectionMode)
+          SliverToBoxAdapter(
+            child: _buildSubPageHeader(actions: [if (n > 0) _selectButton()]),
+          ),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           sliver: SliverList.list(children: [
@@ -2865,8 +2887,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
   }) {
     String coordAddress(SavedLocation l) =>
         '${l.lat.toStringAsFixed(5)}, ${l.lng.toStringAsFixed(5)}';
-    final showDragHandle = hasWriteAccess && !_selectionMode;
-    return OptimizedLocationCard(
+    final card = OptimizedLocationCard(
       key: ValueKey('${day?.toIso8601String() ?? 'bucket'}_${location.id}'),
       location: location.toLocationModel(address: coordAddress(location)),
       number: routeNumber ?? index + 1,
@@ -2884,7 +2905,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       // time — labelled honestly rather than passed off as a modification.
       footnote:
           'Added ${DateFormat('d MMM yyyy, h:mm a').format(location.createdAt.toLocal())}',
-      trailing: showDragHandle ? _buildDragHandle(location) : null,
       siblings: [
         for (final l in dateGroup) l.toLocationModel(address: coordAddress(l)),
       ],
@@ -2902,6 +2922,23 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
                   done: (l) => l.isDone,
                   skipped: (l) => l.isSkipped) ==
               location.id,
+    );
+    // Hold a stop to carry it to another place in its day or to another
+    // day (Sam, 2026-12-16: no drag handles; selecting moved to the menu).
+    return StopLongPressDrag<SavedLocation>(
+      key:
+          ValueKey('drag_${day?.toIso8601String() ?? 'bucket'}_${location.id}'),
+      data: location,
+      label: location.name,
+      enabled: hasWriteAccess && !_selectionMode,
+      feedback: _buildDragFeedback(location),
+      // The card centred on the finger, the finger just below its top
+      // edge, so it is carried rather than trailing off to one side.
+      feedbackAnchor: const Offset(_dragCardWidth / 2, 26),
+      onDragStarted: _startDragAutoScroll,
+      onDragUpdate: (at) => _dragPointerY = at.dy,
+      onDragEnded: _stopDragAutoScroll,
+      child: card,
     );
   }
 
@@ -2950,60 +2987,6 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
     ref.read(mapZoomToLocationRequestProvider.notifier).state =
         MapZoomToLocationRequest(LatLng(location.lat, location.lng));
     Navigator.of(context).popUntil((route) => route.isFirst);
-  }
-
-  /// Dedicated drag handle — a handle (vs. wrapping the whole card in
-  /// LongPressDraggable) avoids fighting the long-press → selection
-  /// gesture.
-  Widget _buildDragHandle(SavedLocation location) {
-    return Draggable<SavedLocation>(
-      data: location,
-      // Centre the card horizontally on the finger with the
-      // finger just below its top edge, so the card is
-      // carried rather than trailing off to one side.
-      dragAnchorStrategy: (_, __, ___) => const Offset(_dragCardWidth / 2, 26),
-      onDragStarted: () {
-        HapticFeedback.mediumImpact();
-        _startDragAutoScroll();
-      },
-      onDragUpdate: (d) => _dragPointerY = d.globalPosition.dy,
-      onDragEnd: (_) => _stopDragAutoScroll(),
-      onDragCompleted: _stopDragAutoScroll,
-      onDraggableCanceled: (_, __) => _stopDragAutoScroll(),
-      feedback: _buildDragFeedback(location),
-      childWhenDragging: Opacity(
-        opacity: 0.35,
-        child: Icon(
-          Icons.drag_indicator,
-          size: 22,
-          color: Theme.of(context)
-              .textTheme
-              .bodyMedium
-              ?.color
-              ?.withValues(alpha: 0.5),
-        ),
-      ),
-      child: Tooltip(
-        message: 'Drag to change the order or the day',
-        child: MouseRegion(
-          cursor: SystemMouseCursors.grab,
-          child: Padding(
-            // Roomier target: a 22px glyph is a hard thing
-            // to land a thumb on mid-scroll.
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-            child: Icon(
-              Icons.drag_indicator,
-              size: 22,
-              color: Theme.of(context)
-                  .textTheme
-                  .bodyMedium
-                  ?.color
-                  ?.withValues(alpha: 0.5),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   /// The day a place added from the page's button lands on: Day 1 of an

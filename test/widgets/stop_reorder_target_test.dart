@@ -1,11 +1,11 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voyza/widgets/stop_reorder_target.dart';
 
 void main() {
-  Future<List<String>> dragAndDrop(
-      WidgetTester tester, String from, String onto) async {
-    final moves = <String>[];
+  Future<void> pumpList(WidgetTester tester, List<String> moves,
+      {bool enabled = true, List<String>? taps}) async {
     const ids = ['a', 'b', 'c'];
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
@@ -17,24 +17,35 @@ void main() {
                 indexOf: ids.indexOf,
                 onMove: (d, {required after}) =>
                     moves.add('$d ${after ? 'after' : 'before'} ${ids[i]}'),
-                child: SizedBox(
-                  height: 80,
-                  child: Row(children: [
-                    Expanded(child: Text('stop ${ids[i]}')),
-                    StopDragHandle<String>(data: ids[i], label: ids[i]),
-                  ]),
+                child: StopLongPressDrag<String>(
+                  data: ids[i],
+                  label: ids[i],
+                  enabled: enabled,
+                  child: InkWell(
+                    onTap: () => taps?.add(ids[i]),
+                    child: SizedBox(
+                      height: 80,
+                      child: Center(child: Text('stop ${ids[i]}')),
+                    ),
+                  ),
                 ),
               ),
           ],
         ),
       ),
     ));
-    final handle = find.descendant(
-        of: find.ancestor(
-            of: find.text('stop $from'), matching: find.byType(Row)),
-        matching: find.byIcon(Icons.drag_indicator));
+  }
+
+  /// Hold [from] past the long-press delay, carry it onto [onto], drop.
+  Future<List<String>> dragAndDrop(
+      WidgetTester tester, String from, String onto,
+      {bool enabled = true}) async {
+    final moves = <String>[];
+    await pumpList(tester, moves, enabled: enabled);
     final target = tester.getCenter(find.text('stop $onto'));
-    final gesture = await tester.startGesture(tester.getCenter(handle));
+    final gesture =
+        await tester.startGesture(tester.getCenter(find.text('stop $from')));
+    await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
     await gesture.moveBy(const Offset(0, 20));
     await tester.pump();
     await gesture.moveTo(target);
@@ -55,6 +66,30 @@ void main() {
 
   testWidgets('dropped back on itself, nothing moves', (tester) async {
     expect(await dragAndDrop(tester, 'b', 'b'), isEmpty);
+  });
+
+  testWidgets('switched off, holding a stop carries nothing', (tester) async {
+    expect(await dragAndDrop(tester, 'a', 'c', enabled: false), isEmpty);
+  });
+
+  testWidgets('a quick tap still reaches the row', (tester) async {
+    final taps = <String>[];
+    await pumpList(tester, <String>[], taps: taps);
+    await tester.tap(find.text('stop b'));
+    await tester.pumpAndSettle();
+    expect(taps, ['b']);
+  });
+
+  testWidgets('a swipe without the hold carries nothing', (tester) async {
+    final moves = <String>[];
+    await pumpList(tester, moves);
+    final gesture =
+        await tester.startGesture(tester.getCenter(find.text('stop a')));
+    await gesture.moveTo(tester.getCenter(find.text('stop c')));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(moves, isEmpty);
   });
 
   test('a carried stop scrolls the list only near its ends', () {

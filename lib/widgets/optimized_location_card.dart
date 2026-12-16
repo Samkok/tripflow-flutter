@@ -72,7 +72,9 @@ class OptimizedLocationCard extends ConsumerStatefulWidget {
   /// Day labels; defaults to the map trip's.
   final DayLabeler? labeler;
 
-  /// Long-press and the checkbox take part in multi-select.
+  /// The checkbox and tap-to-select take part in multi-select, which the
+  /// trip page's menu starts ("Select places"). A long press no longer
+  /// does: it carries the stop (Sam, 2026-12-16).
   final bool selectable;
 
   /// Inline gallery open from the start (the trip page's habit).
@@ -81,7 +83,7 @@ class OptimizedLocationCard extends ConsumerStatefulWidget {
   /// One quiet line under the hours ("Added 5 Nov 2026, 3:12 PM").
   final String? footnote;
 
-  /// Trailing slot in the header row (the trip page's drag handle).
+  /// Trailing slot in the header row.
   final Widget? trailing;
 
   /// The other stops of the same day, for the detail sheet's From / To.
@@ -231,9 +233,6 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
             child: InkWell(
               onTap: () =>
                   _handleTap(context, ref, isSelectionMode, isSelected),
-              onLongPress: selectable
-                  ? () => _handleLongPress(ref, isSelectionMode)
-                  : null,
               // Stack instead of IntrinsicHeight: the bar is positioned to
               // fill the card vertically, so it naturally extends with the
               // photo gallery. IntrinsicHeight here would query the new
@@ -302,9 +301,6 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
         child: InkWell(
           borderRadius: BorderRadius.circular(4),
           onTap: () => _handleTap(context, ref, isSelectionMode, isSelected),
-          onLongPress: widget.selectable
-              ? () => _handleLongPress(ref, isSelectionMode)
-              : null,
           child: Stack(
             children: [
               if (line.inset > 0 && widget.timing != null)
@@ -1264,15 +1260,6 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
         ),
       );
     });
-  }
-
-  void _handleLongPress(WidgetRef ref, bool isSelectionMode) {
-    if (!isSelectionMode) {
-      ref.read(isSelectionModeProvider.notifier).state = true;
-      ref
-          .read(selectedLocationsProvider.notifier)
-          .update((state) => state.union({location.id}));
-    }
   }
 
   Widget _buildCheckbox(WidgetRef ref, bool isSelected) {

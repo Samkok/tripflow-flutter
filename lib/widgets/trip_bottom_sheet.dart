@@ -1681,15 +1681,6 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     // so `number` no longer equals position).
     for (var idx = 0; idx < visibleRows.length; idx++) {
       final location = visibleRows[idx];
-      final handle = canReorder
-          ? StopDragHandle<LocationModel>(
-              data: location,
-              label: location.name,
-              onDragStarted: _startDragScroll,
-              onDragUpdate: (at) => _dragPointerY = at.dy,
-              onDragEnded: _stopDragScroll,
-            )
-          : null;
       final Widget card;
       if (location.isDone) {
         card = OptimizedLocationCard(
@@ -1701,7 +1692,8 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           onLocationTap: onLocationTap,
           tripId: _mapTripId,
           day: selectedDay,
-          trailing: handle,
+          // The map has no selection bar; holding a row carries it.
+          selectable: false,
           line: lineAt(idx),
         );
       } else {
@@ -1739,7 +1731,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           onLocationTap: onLocationTap,
           tripId: _mapTripId,
           day: selectedDay,
-          trailing: handle,
+          selectable: false,
           line: lineAt(idx),
           hold: holds[location.id],
           isNextStop: location.id == nextStopId,
@@ -1754,7 +1746,16 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
         indexOf: (d) => visibleRows.indexWhere((l) => l.id == d.id),
         onMove: (d, {required after}) => _reorderOnMap(shownOrder, d, location,
             after: after, day: selectedDay),
-        child: card,
+        // Hold a stop to carry it (Sam, 2026-12-16: no drag handles).
+        child: StopLongPressDrag<LocationModel>(
+          data: location,
+          label: location.name,
+          enabled: canReorder,
+          onDragStarted: _startDragScroll,
+          onDragUpdate: (at) => _dragPointerY = at.dy,
+          onDragEnded: _stopDragScroll,
+          child: card,
+        ),
       ));
     }
 
@@ -1844,6 +1845,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
             onLocationTap: onLocationTap,
             tripId: _mapTripId,
             day: ref.watch(selectedDateProvider),
+            selectable: false,
           ),
         );
       }
