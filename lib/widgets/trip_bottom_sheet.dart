@@ -1716,6 +1716,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                 from: from,
                 to: location,
                 line: railLineAt(idx),
+                leaveAt: timings[from.id]?.departure,
               ));
             }
           }
@@ -1780,6 +1781,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           from: allNormal.last,
           to: home,
           line: railLine,
+          leaveAt: timings[allNormal.last.id]?.departure,
         ));
         widgets.add(Padding(
           // Generous bottom clearance — this terminal row sat too close

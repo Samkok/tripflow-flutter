@@ -25,6 +25,7 @@ class LegRail extends ConsumerWidget {
     required this.from,
     required this.to,
     this.line,
+    this.leaveAt,
   });
 
   final int legIndex;
@@ -36,6 +37,10 @@ class LegRail extends ConsumerWidget {
   /// colour so the stops above and below join up. Null keeps the dots and
   /// the bar.
   final StopLine? line;
+
+  /// When the plan leaves [from] (the list's stop times). A ride's
+  /// departure shows only when it fits this; null hides it.
+  final DateTime? leaveAt;
 
   String _fact(BuildContext context) {
     final distance = ((legData['distance'] as num?) ?? 0).toDouble();
@@ -319,8 +324,9 @@ class LegRail extends ConsumerWidget {
 
   /// The leg on the day's line (board App-09): the way to travel and how
   /// long as one line in capitals ("20 MIN WALK", "BUS 206 · 15 MIN") with
-  /// its icon and a chevron; the leg sheet, a tap away, has the steps, the
-  /// fare and the other ways.
+  /// its icon and a chevron. A transit leg keeps its steps under it (walk
+  /// › line › walk) and when it leaves and what it costs (Sam, 2026-12-16);
+  /// the leg sheet, a tap away, has the stops and the other ways.
   Widget _linesRow(BuildContext context, StopLine l, String mode,
       List<Map<String, dynamic>>? transit, VoidCallback open) {
     final p = LinesPalette.of(context);
@@ -331,6 +337,28 @@ class LegRail extends ConsumerWidget {
       duration: legData['duration'] as Duration?,
       metres: ((legData['distance'] as num?) ?? 0).toDouble(),
     );
+    final steps = mode == 'transit'
+        ? legListSteps((legData['transitSteps'] as List?)?.cast<Map>())
+        : const <LegStepPiece>[];
+    final firstRide = (rides != null && rides.isNotEmpty) ? rides.first : null;
+    String? departs;
+    final dep =
+        DateTime.tryParse((firstRide?['departureTime'] as String?) ?? '')
+            ?.toLocal();
+    if (dep != null && legDepartureFits(dep, leaveAt)) {
+      departs = MaterialLocalizations.of(context)
+          .formatTimeOfDay(TimeOfDay.fromDateTime(dep));
+    }
+    final headway = (firstRide?['headwaySeconds'] as num?)?.toInt() ?? 0;
+    final departsLine = mode == 'transit'
+        ? legDepartsLine(
+            departs: departs,
+            everyMinutes:
+                headway > 0 ? (headway / 60).round().clamp(1, 999) : null,
+            fare: TransitFare.ofLeg(legData)?.label)
+        : null;
+    // Under the caps line's text, past its icon.
+    const detailInset = 17.0 + 6;
     return InkWell(
       key: ValueKey('leg-line-${from.id}-${to.id}'),
       onTap: open,
@@ -346,32 +374,130 @@ class LegRail extends ConsumerWidget {
           Padding(
             padding: EdgeInsets.only(
                 left: l.inset + kStopLineColumn + 8, top: 6, bottom: 6),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  MarkerUtils.legModeIcon(mode,
-                      vehicleType: (rides != null && rides.isNotEmpty)
-                          ? rides.first['vehicleType'] as String?
-                          : null),
-                  size: 17,
-                  color: p.quiet,
+                Row(
+                  children: [
+                    Icon(
+                      MarkerUtils.legModeIcon(mode,
+                          vehicleType: (rides != null && rides.isNotEmpty)
+                              ? rides.first['vehicleType'] as String?
+                              : null),
+                      size: 17,
+                      color: p.quiet,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: LinesType.button(p.quiet, size: 14),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(Icons.chevron_right_rounded, size: 18, color: p.quiet),
+                  ],
                 ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: LinesType.button(p.quiet, size: 14),
+                // One ride and nothing else says no more than the caps
+                // line, so the steps show from two pieces up.
+                if (steps.length > 1)
+                  Padding(
+                    key: ValueKey('leg-steps-${from.id}-${to.id}'),
+                    padding: const EdgeInsets.only(left: detailInset, top: 4),
+                    child: _stepsWrap(p, steps),
                   ),
-                ),
-                const SizedBox(width: 2),
-                Icon(Icons.chevron_right_rounded, size: 18, color: p.quiet),
+                if (departsLine != null)
+                  Padding(
+                    padding: const EdgeInsets.only(left: detailInset, top: 3),
+                    child: Text(
+                      departsLine,
+                      key: ValueKey('leg-departs-${from.id}-${to.id}'),
+                      style: LinesType.body(p.quiet, size: 13),
+                    ),
+                  ),
               ],
             ),
           ),
         ],
       ),
+    );
+  }
+
+  /// Walk 3 min › [206] 8 min › Exit 3 › walk 1 min, wrapping as needed.
+  Widget _stepsWrap(LinesPalette p, List<LegStepPiece> steps) {
+    final text = LinesType.body(p.quiet, size: 13);
+    Widget piece(LegStepPiece s) {
+      switch (s.kind) {
+        case LegStepKind.walk:
+          return Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.directions_walk_rounded, size: 14, color: p.quiet),
+            const SizedBox(width: 2),
+            Text('${s.minutes} min', style: text),
+          ]);
+        case LegStepKind.entrance:
+        case LegStepKind.exit:
+          final entrance = s.kind == LegStepKind.entrance;
+          return Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(entrance ? Icons.login_rounded : Icons.logout_rounded,
+                size: 14, color: p.quiet),
+            const SizedBox(width: 3),
+            Text('${entrance ? 'Entrance' : 'Exit'} ${s.gate}', style: text),
+          ]);
+        case LegStepKind.ride:
+          final color = transitLineFill(s.step);
+          final name = ((s.step['lineShort'] as String?) ?? '').trim();
+          return Row(mainAxisSize: MainAxisSize.min, children: [
+            if (name.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                child: ConstrainedBox(
+                  // Some route names are whole sentences: cap the chip.
+                  constraints: const BoxConstraints(maxWidth: 110),
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: LinesType.text,
+                      color: lineBadgeTextColor(color,
+                          preferred: transitLineTextColor(s.step)),
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              )
+            else
+              Icon(
+                MarkerUtils.legModeIcon('transit',
+                    vehicleType: s.step['vehicleType'] as String?),
+                size: 14,
+                color: p.quiet,
+              ),
+            const SizedBox(width: 4),
+            Text('${s.minutes} min', style: text),
+          ]);
+      }
+    }
+
+    return Wrap(
+      spacing: 3,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        for (var i = 0; i < steps.length; i++) ...[
+          if (i > 0)
+            Icon(Icons.chevron_right_rounded,
+                size: 14, color: p.quiet.withValues(alpha: 0.6)),
+          piece(steps[i]),
+        ],
+      ],
     );
   }
 }

@@ -132,4 +132,65 @@ void main() {
     expect(legDistanceLine(800, null), '800 m');
     expect(legDistanceLine(1100, '  '), '1.1 km');
   });
+
+  group('legListSteps', () {
+    test('walk, ride, walk in order, minutes rounded up to 1', () {
+      final steps = legListSteps([
+        {'mode': 'WALK', 'durationSeconds': 200},
+        {'mode': 'TRANSIT', 'durationSeconds': 20, 'lineShort': '206'},
+        {'mode': 'WALK', 'durationSeconds': 90},
+      ]);
+      expect(steps.map((s) => s.kind),
+          [LegStepKind.walk, LegStepKind.ride, LegStepKind.walk]);
+      expect(steps.map((s) => s.minutes), [3, 1, 2]);
+      expect(steps[1].step['lineShort'], '206');
+    });
+
+    test('a kerb shuffle drops out, a gate stays', () {
+      final steps = legListSteps([
+        {'mode': 'WALK', 'durationSeconds': 12},
+        {
+          'mode': 'WALK',
+          'durationSeconds': 5,
+          'gateLabel': '3',
+          'gate': 'exit'
+        },
+        {
+          'mode': 'WALK',
+          'durationSeconds': 0,
+          'gateLabel': 'A',
+          'gate': 'entrance'
+        },
+      ]);
+      expect(
+          steps.map((s) => s.kind), [LegStepKind.exit, LegStepKind.entrance]);
+      expect(steps.map((s) => s.gate), ['3', 'A']);
+    });
+
+    test('no step data is no steps', () {
+      expect(legListSteps(null), isEmpty);
+    });
+  });
+
+  test('legDepartsLine: time beats frequency, fare joins either', () {
+    expect(legDepartsLine(departs: '9:34 AM', everyMinutes: 8, fare: '€1.80'),
+        'Departs 9:34 AM · €1.80');
+    expect(
+        legDepartsLine(everyMinutes: 8, fare: '€1.80'), 'Every 8 min · €1.80');
+    expect(legDepartsLine(fare: '€1.80'), '€1.80');
+    expect(legDepartsLine(everyMinutes: 0), isNull);
+    expect(legDepartsLine(), isNull);
+  });
+
+  test('legDepartureFits: from the leave time to two hours after', () {
+    final leave = DateTime(2027, 3, 1, 9, 30);
+    expect(legDepartureFits(DateTime(2027, 3, 1, 9, 36), leave), isTrue);
+    expect(legDepartureFits(DateTime(2027, 3, 1, 9, 29, 30), leave), isTrue);
+    // Routed for 9:00 while the plan leaves at 9:30.
+    expect(legDepartureFits(DateTime(2027, 3, 1, 9, 14), leave), isFalse);
+    expect(legDepartureFits(DateTime(2027, 3, 1, 11, 45), leave), isFalse);
+    // A plan moved to other dates.
+    expect(legDepartureFits(DateTime(2027, 2, 27, 9, 36), leave), isFalse);
+    expect(legDepartureFits(DateTime(2027, 3, 1, 9, 36), null), isFalse);
+  });
 }

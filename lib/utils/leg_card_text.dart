@@ -145,3 +145,76 @@ String legListLabel({
   final time = capsDuration(duration);
   return mode == 'transit' ? '$title · $time' : '$time $title';
 }
+
+/// One piece of a transit leg's steps on the day's list: a walk, a ride
+/// on a line, or the gate a ride is boarded or left through ("Exit 3").
+class LegStepPiece {
+  const LegStepPiece.walk(this.minutes)
+      : kind = LegStepKind.walk,
+        step = const {},
+        gate = null;
+  const LegStepPiece.ride(this.minutes, this.step)
+      : kind = LegStepKind.ride,
+        gate = null;
+  const LegStepPiece.gate(this.gate, {required bool entrance})
+      : kind = entrance ? LegStepKind.entrance : LegStepKind.exit,
+        minutes = 0,
+        step = const {};
+
+  final LegStepKind kind;
+  final int minutes;
+
+  /// The ride's step as the router gives it (line name and colours).
+  final Map step;
+  final String? gate;
+}
+
+enum LegStepKind { walk, ride, entrance, exit }
+
+/// A transit leg's steps in travel order, for the line under its caps
+/// line on the day's list (Sam, 2026-12-16: keep each bus and metro
+/// step). Walks under 20 s are a shuffle along the kerb and drop out;
+/// a step's minutes round to at least 1. Empty without step data.
+List<LegStepPiece> legListSteps(List<Map>? steps) {
+  final out = <LegStepPiece>[];
+  for (final s in steps ?? const <Map>[]) {
+    final secs = ((s['durationSeconds'] as num?) ?? 0).toInt();
+    final mins = (secs / 60).round().clamp(1, 999);
+    final gate = (s['gateLabel'] as String?)?.trim();
+    if (s['mode'] == 'TRANSIT') {
+      out.add(LegStepPiece.ride(mins, s));
+    } else if (gate != null && gate.isNotEmpty) {
+      out.add(LegStepPiece.gate(gate, entrance: s['gate'] == 'entrance'));
+    } else if (secs >= 20) {
+      out.add(LegStepPiece.walk(mins));
+    }
+  }
+  return out;
+}
+
+/// "Departs 9:34 AM · ₩1,500": when the first ride leaves and what the
+/// whole journey costs, each when known. Without a departure time, how
+/// often the first ride runs stands in ("Every 8 min · ₩1,500"). Null
+/// with none of them.
+String? legDepartsLine({String? departs, int? everyMinutes, String? fare}) {
+  final parts = [
+    if (departs != null && departs.isNotEmpty)
+      'Departs $departs'
+    else if (everyMinutes != null && everyMinutes > 0)
+      'Every $everyMinutes min',
+    if (fare != null && fare.isNotEmpty) fare,
+  ];
+  return parts.isEmpty ? null : parts.join(' · ');
+}
+
+/// Whether a ride's departure belongs on the day's list beside the
+/// stop times: not before the plan leaves the stop before it (a minute's
+/// grace) and within two hours of it. A time routed for another clock
+/// (the router's day clock skips the first stop's stay; a plan moved to
+/// other dates) would contradict the times the list shows. Without a
+/// leave time there is nothing to check against, so it stays off.
+bool legDepartureFits(DateTime departs, DateTime? leaveAt) {
+  if (leaveAt == null) return false;
+  final gap = departs.difference(leaveAt);
+  return gap >= const Duration(minutes: -1) && gap <= const Duration(hours: 2);
+}
