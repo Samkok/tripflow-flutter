@@ -4,6 +4,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../core/lines.dart';
 import '../providers/auth_provider.dart';
 import '../providers/email_verified_provider.dart';
 import '../providers/subscription_provider.dart';
@@ -200,7 +201,7 @@ class _SocialSignInButtonsState extends ConsumerState<SocialSignInButtons> {
                     ? SignInWithAppleButtonStyle.white
                     : SignInWithAppleButtonStyle.black,
                 // Same shape as the fields and the main button.
-                borderRadius: const BorderRadius.all(Radius.circular(12)),
+                borderRadius: const BorderRadius.all(Radius.circular(4)),
                 onPressed: () => _run(SocialProvider.apple),
               ),
             ),
@@ -244,7 +245,7 @@ class GoogleSignInButton extends StatelessWidget {
       child: Material(
         color: fill,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(4),
           side: BorderSide(color: stroke),
         ),
         clipBehavior: Clip.antiAlias,
@@ -296,9 +297,8 @@ class GoogleSignInButton extends StatelessWidget {
 class _ConsentLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall
-        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final p = LinesPalette.of(context);
+    final muted = LinesType.body(p.quiet, size: 12);
     return Wrap(
       alignment: WrapAlignment.center,
       children: [
@@ -308,9 +308,10 @@ class _ConsentLine extends StatelessWidget {
               .push(MaterialPageRoute(builder: (_) => const TermsScreen())),
           child: Text(
             'Terms & Conditions',
-            style: muted?.copyWith(
-              color: theme.colorScheme.primary,
+            style: muted.copyWith(
+              color: p.actionText,
               decoration: TextDecoration.underline,
+              decorationColor: p.actionText,
             ),
           ),
         ),

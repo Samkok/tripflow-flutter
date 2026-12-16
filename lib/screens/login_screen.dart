@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:voyza/screens/forgot_password_screen.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../core/lines.dart';
 import '../providers/trip_collaborator_provider.dart';
 import '../providers/user_trip_provider.dart';
 import '../providers/auth_provider.dart';
@@ -379,10 +380,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               child: TextButton(
                 onPressed: _isLoading ? null : dismiss,
                 child: Text(
-                  'Continue as guest',
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
+                  'CONTINUE AS GUEST',
+                  style:
+                      LinesType.button(LinesPalette.of(context).ink).copyWith(
+                    decoration: TextDecoration.underline,
+                    decorationThickness: 2,
                   ),
                 ),
               ),

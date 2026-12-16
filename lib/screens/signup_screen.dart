@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:voyza/screens/forgot_password_screen.dart';
 import 'package:voyza/screens/terms_screen.dart';
+import '../core/lines.dart';
 import '../providers/auth_provider.dart';
 import '../providers/onboarding_provider.dart';
 import '../providers/subscription_provider.dart';
@@ -492,8 +493,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                               onTap: () => Navigator.of(context).push(
                                   MaterialPageRoute(
                                       builder: (_) => const TermsScreen())),
-                              // The page's own link colour (AuthScaffold
-                              // deepens it in light mode).
+                              // The page's own link colour.
                               child: Builder(builder: (ctx) {
                                 final link = Theme.of(ctx).colorScheme.primary;
                                 return Text(
@@ -542,10 +542,10 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
           child: TextButton(
             onPressed: _isLoading ? null : _continueAsGuest,
             child: Text(
-              'Continue as guest',
-              style: TextStyle(
-                color: theme.colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
+              'CONTINUE AS GUEST',
+              style: LinesType.button(LinesPalette.of(context).ink).copyWith(
+                decoration: TextDecoration.underline,
+                decorationThickness: 2,
               ),
             ),
           ),
