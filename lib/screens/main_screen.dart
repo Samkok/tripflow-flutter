@@ -23,11 +23,14 @@ import 'package:voyza/services/notification_service.dart';
 import 'package:voyza/services/onboarding_service.dart';
 import 'package:voyza/services/trip_reminders.dart';
 import 'package:voyza/providers/day_plan_provider.dart';
+import 'package:voyza/widgets/keep_trip_sheet.dart';
 import 'package:voyza/widgets/reminders_sheet.dart';
 import 'package:voyza/providers/subscription_provider.dart';
 import 'package:voyza/screens/paywall_screen.dart';
 import 'package:voyza/providers/trip_provider.dart';
 import 'package:voyza/providers/user_trip_provider.dart';
+import 'package:voyza/models/saved_location.dart';
+import 'package:voyza/models/trip.dart';
 import 'package:voyza/utils/open_trip_on_map.dart';
 import 'package:voyza/providers/trip_listener_provider.dart';
 import 'package:voyza/widgets/analytics_consent_dialog.dart';
@@ -268,6 +271,68 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     return true;
   }
 
+  /// "Keep this trip" is on its way (one at a time).
+  bool _keepTripBusy = false;
+
+  /// "Keep this trip" (once per phone, signed out): when a place added
+  /// takes a trip to three or more.
+  void _onPlacesChanged(List<SavedLocation>? before, List<SavedLocation>? now) {
+    if (before == null || now == null || _keepTripBusy) return;
+    Map<String, int> perTrip(List<SavedLocation> rows) {
+      final out = <String, int>{};
+      for (final l in rows) {
+        final id = l.tripId;
+        if (id != null) out[id] = (out[id] ?? 0) + 1;
+      }
+      return out;
+    }
+
+    final signedIn = ref.read(currentUserIdProvider) != null;
+    final was = perTrip(before);
+    String? tripId;
+    for (final e in perTrip(now).entries) {
+      if (shouldOfferKeepTrip(
+        signedIn: signedIn,
+        alreadyShown: false,
+        placesBefore: was[e.key] ?? 0,
+        placesNow: e.value,
+      )) {
+        tripId = e.key;
+        break;
+      }
+    }
+    if (tripId == null) return;
+    _keepTripBusy = true;
+    unawaited(_offerKeepTrip(tripId).whenComplete(() => _keepTripBusy = false));
+  }
+
+  /// Nothing (sheet, dialog, page) is open over this screen, and no prompt
+  /// after a route is running.
+  bool get _quietForPrompt =>
+      (ModalRoute.of(context)?.isCurrent ?? true) && _afterRoute == null;
+
+  Future<void> _offerKeepTrip(String tripId) async {
+    if (await keepTripSheetShown()) return;
+    // Let the new place be seen, then wait (up to a minute) until nothing
+    // is open over this screen; otherwise the next place added tries again.
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    for (var i = 0; i < 60 && mounted && !_quietForPrompt; i++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    if (!mounted || !context.mounted || !_quietForPrompt) return;
+    if (ref.read(currentUserIdProvider) != null) return;
+    final trip = (ref.read(userTripsProvider).valueOrNull ?? const <Trip>[])
+        .where((t) => t.id == tripId)
+        .firstOrNull;
+    final places = (ref.read(savedLocationsProvider).valueOrNull ?? const [])
+        .where((l) => l.tripId == tripId)
+        .length;
+    if (trip == null || places < 3) return;
+    await markKeepTripSheetShown();
+    if (!mounted || !context.mounted) return;
+    await showKeepTripSheet(context, tripName: trip.name, places: places);
+  }
+
   /// Waits while the card after Optimize is on screen (until "Keep this
   /// route", "Keep my order", its close, or a change that takes it away).
   Future<void> _untilResultCardAnswered() async {
@@ -377,7 +442,10 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     // more: the result card is the reward (flow plan, section 2 row 9).
     // The morning reminders follow the places, the trips and the map
     // trip's day orders (dates moved, stops added, a day re-ordered).
-    ref.listen(savedLocationsProvider, (_, __) => _queueReminderSync());
+    ref.listen(savedLocationsProvider, (prev, next) {
+      _queueReminderSync();
+      _onPlacesChanged(prev?.valueOrNull, next.valueOrNull);
+    });
     ref.listen(userTripsProvider, (_, __) => _queueReminderSync());
     ref.listen(mapTripDayPlansProvider, (_, __) => _queueReminderSync());
 

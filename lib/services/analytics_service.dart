@@ -364,6 +364,17 @@ class AnalyticsService {
   void remindersAnswered({required String answer, required String source}) =>
       _fire('reminders_answered', {'answer': answer, 'source': source});
 
+  /// "Keep this trip" was shown to someone signed out whose trip reached
+  /// [places] places (once per phone).
+  void keepTripOffered(int places) =>
+      _fire('keep_trip_offered', {'places': places});
+
+  /// An answer on "Keep this trip": email (went to Create account) or
+  /// not_now. Apple and Google taps are social_sign_in_tapped with source
+  /// keep_trip.
+  void keepTripAnswered(String answer) =>
+      _fire('keep_trip_answered', {'answer': answer});
+
   /// A notification was tapped and opened what it talks about. [type] =
   /// trip_reminder (the morning reminders) or the server push's type
   /// (trip_nudge, collaborator_added, location_added, trip_rollover).
