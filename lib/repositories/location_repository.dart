@@ -101,6 +101,33 @@ class LocationRepository {
 
     await _repairLegacySyncFlags(prefs);
     await _backfillUnscheduledDates(prefs);
+    await _storeDaysAsCalendarDays(prefs);
+  }
+
+  static const String _calendarDaysKey = 'place_days_as_calendar_days_v1';
+
+  /// ONE-TIME rewrite of every row that has a day, so Hive keeps it as a
+  /// calendar day (`SavedLocationHiveAdapter`) instead of the local-midnight
+  /// moment older builds wrote. Reading already corrects a moved day (see
+  /// `placeCalendarDay`); writing it back pins that day for good, so later
+  /// timezone changes, however large, can't move it again. The values don't
+  /// change, so nothing is marked for upload.
+  Future<void> _storeDaysAsCalendarDays(SharedPreferences prefs) async {
+    if (prefs.getBool(_calendarDaysKey) ?? false) return;
+    final box = _box;
+    if (box == null || !box.isOpen) return;
+
+    final rows = <String, SavedLocation>{
+      for (final loc in box.values)
+        if (loc.scheduledDate != null || loc.scheduledEndDate != null)
+          loc.id: loc.copyWith(),
+    };
+    if (rows.isNotEmpty) {
+      await box.putAll(rows);
+      debugPrint('LocationRepository: stored ${rows.length} place days as '
+          'calendar days');
+    }
+    await prefs.setBool(_calendarDaysKey, true);
   }
 
   static const String _unscheduledBackfillKey = 'unscheduled_backfill_v1';

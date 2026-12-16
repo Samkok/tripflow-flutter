@@ -396,9 +396,7 @@ class SavedLocation extends HiveObject {
       // stranded rows under phantom dates (Hong Kong trip, Jul 2026).
       'scheduled_date': scheduledDate == null
           ? null
-          : DateTime(
-                  scheduledDate!.year, scheduledDate!.month, scheduledDate!.day)
-              .toIso8601String(),
+          : placeCalendarDay(scheduledDate!).toIso8601String(),
       'photo_reference': photoReference,
       'photo_references': photoReferences,
       'photo_attributions': photoAttributions,
@@ -410,9 +408,7 @@ class SavedLocation extends HiveObject {
       'hours_last_refreshed_at': hoursLastRefreshedAt?.toIso8601String(),
       'scheduled_end_date': scheduledEndDate == null
           ? null
-          : DateTime(scheduledEndDate!.year, scheduledEndDate!.month,
-                  scheduledEndDate!.day)
-              .toIso8601String(),
+          : placeCalendarDay(scheduledEndDate!).toIso8601String(),
       'is_accommodation': isAccommodation,
       'tag': tag,
       'place_types': placeTypes,
@@ -492,5 +488,74 @@ class SavedLocation extends HiveObject {
     final e = DateTime(
         scheduledEndDate!.year, scheduledEndDate!.month, scheduledEndDate!.day);
     return e.isAfter(s);
+  }
+}
+
+/// The calendar day a place's [SavedLocation.scheduledDate] or
+/// [SavedLocation.scheduledEndDate] means, as local midnight.
+///
+/// These fields are days, not moments, but Hive used to keep them as a
+/// moment: local midnight on the phone that wrote them. After the phone's
+/// timezone moves west, that moment reads back as the evening before
+/// (midnight in Hong Kong is 23:00 in Phnom Penh), and the place slides a
+/// day earlier: an undated trip showed "Day 0". So:
+///   - a UTC value is a stored calendar day (what [SavedLocationHiveAdapter]
+///     writes now): its own year, month and day;
+///   - a local value sitting exactly on a quarter hour but not at midnight is
+///     a midnight from another timezone (or a day stepped across a summer
+///     time change): rounded to the nearest midnight, so 23:00 is the next
+///     day and 05:00 the same day. Shifts of more than 12 hours can't be told
+///     apart from the day before; only rows written before this fix can
+///     carry one, and the one-time rewrite runs before most phones move;
+///   - anything else carries a real clock time (a raw now()): its own day.
+DateTime placeCalendarDay(DateTime d) {
+  if (d.isUtc) return DateTime(d.year, d.month, d.day);
+  final onQuarterHour = d.second == 0 &&
+      d.millisecond == 0 &&
+      d.microsecond == 0 &&
+      d.minute % 15 == 0;
+  if (onQuarterHour && d.hour >= 12) {
+    return DateTime(d.year, d.month, d.day + 1);
+  }
+  return DateTime(d.year, d.month, d.day);
+}
+
+DateTime? _storedDay(DateTime? d) {
+  if (d == null) return null;
+  final day = placeCalendarDay(d);
+  return DateTime.utc(day.year, day.month, day.day);
+}
+
+DateTime? _readDay(DateTime? d) => d == null ? null : placeCalendarDay(d);
+
+/// The Hive adapter the app registers for [SavedLocation]. It keeps the two
+/// day fields as UTC calendar days, which no timezone change can move, and
+/// hands them to the app as local midnight (see [placeCalendarDay]). Every
+/// other field is stored exactly as the generated adapter stores it; the
+/// subclass survives `build_runner` regenerating that adapter.
+class SavedLocationHiveAdapter extends SavedLocationAdapter {
+  @override
+  SavedLocation read(BinaryReader reader) {
+    final row = super.read(reader);
+    if (row.scheduledDate == null && row.scheduledEndDate == null) return row;
+    return row.copyWith(
+      scheduledDate: _readDay(row.scheduledDate),
+      scheduledEndDate: _readDay(row.scheduledEndDate),
+    );
+  }
+
+  @override
+  void write(BinaryWriter writer, SavedLocation obj) {
+    if (obj.scheduledDate == null && obj.scheduledEndDate == null) {
+      super.write(writer, obj);
+      return;
+    }
+    super.write(
+      writer,
+      obj.copyWith(
+        scheduledDate: _storedDay(obj.scheduledDate),
+        scheduledEndDate: _storedDay(obj.scheduledEndDate),
+      ),
+    );
   }
 }

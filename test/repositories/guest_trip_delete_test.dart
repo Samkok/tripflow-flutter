@@ -45,7 +45,7 @@ void main() {
     dir = await Directory.systemTemp.createTemp('voyza_guest_delete');
     Hive.init(dir.path);
     Hive.registerAdapter(OpeningPeriodAdapter());
-    Hive.registerAdapter(SavedLocationAdapter());
+    Hive.registerAdapter(SavedLocationHiveAdapter());
     repo = LocationRepository();
     await repo.init();
     box = Hive.box<SavedLocation>('locations');

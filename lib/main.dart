@@ -153,7 +153,9 @@ Future<void> _bootstrap() async {
         // rows reference OpeningPeriod values, and Hive throws on unknown
         // typeIds while decoding nested fields.
         Hive.registerAdapter(OpeningPeriodAdapter());
-        Hive.registerAdapter(SavedLocationAdapter());
+        // Not the generated SavedLocationAdapter: this one keeps place days
+        // as calendar days, so a timezone change can't move them.
+        Hive.registerAdapter(SavedLocationHiveAdapter());
       }),
     ]);
 
