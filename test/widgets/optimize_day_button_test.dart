@@ -11,7 +11,8 @@ Future<int Function()> _pump(WidgetTester tester,
     {required int stops,
     required bool routed,
     int joined = 0,
-    bool generating = false}) async {
+    bool generating = false,
+    VoidCallback? onClear}) async {
   var taps = 0;
   await tester.pumpWidget(ProviderScope(
     overrides: [
@@ -27,6 +28,7 @@ Future<int Function()> _pump(WidgetTester tester,
           routed: routed,
           joinedSince: joined,
           onPressed: () => taps++,
+          onClear: onClear,
         ),
       ),
     ),
@@ -53,6 +55,27 @@ void main() {
     expect(find.text('RE-OPTIMIZE'), findsOneWidget);
     await tester.tap(find.text('RE-OPTIMIZE'));
     expect(taps(), 1);
+  });
+
+  testWidgets('the map sheet puts CLEAR ROUTE beside Re-optimize',
+      (tester) async {
+    var clears = 0;
+    await _pump(tester, stops: 3, routed: true, onClear: () => clears++);
+    await tester.tap(find.byKey(const Key('clear-day-route')));
+    expect(clears, 1);
+    // Not without the callback.
+    await _pump(tester, stops: 3, routed: true);
+    expect(find.text('CLEAR ROUTE'), findsNothing);
+    // A day that is not a route has nothing to clear.
+    await _pump(tester, stops: 3, routed: false, onClear: () => clears++);
+    expect(find.text('CLEAR ROUTE'), findsNothing);
+  });
+
+  testWidgets('no CLEAR ROUTE while a route is being worked out',
+      (tester) async {
+    await _pump(tester,
+        stops: 3, routed: true, generating: true, onClear: () {});
+    expect(find.byKey(const Key('clear-day-route')), findsNothing);
   });
 
   testWidgets('places added since the route are counted on the chip',

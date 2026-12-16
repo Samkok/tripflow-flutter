@@ -175,6 +175,12 @@ class MapZoomToLocationRequest {
 final mapZoomToLocationRequestProvider =
     StateProvider<MapZoomToLocationRequest?>((_) => null);
 
+/// "Share the route as a picture", asked for from the map's sheet (the
+/// Optimize result card's SHARE THIS DAY, the day list's SHARE). MapScreen
+/// owns the share (it frames the camera and snapshots the map) and runs it
+/// each time this count goes up.
+final mapShareRouteRequestProvider = StateProvider<int>((_) => 0);
+
 /// Where the map was last left: its centre after the last gesture or
 /// animation settled. Written once per camera idle (no per-frame work) and
 /// READ, never watched, by the leg chip so it sits near what the person is

@@ -21,6 +21,7 @@ class OptimizeDayButton extends ConsumerWidget {
     required this.stopCount,
     required this.routed,
     required this.onPressed,
+    this.onClear,
     this.joinedSince = 0,
     this.margin = const EdgeInsets.only(top: 12),
     this.color,
@@ -39,6 +40,10 @@ class OptimizeDayButton extends ConsumerWidget {
   /// moved in since it was optimized or reordered); see [joinedSinceRouted].
   final int joinedSince;
   final VoidCallback onPressed;
+
+  /// The map sheet's "CLEAR ROUTE" beside RE-OPTIMIZE (flow A): takes the
+  /// day's route off the map and keeps the order. Null hides it.
+  final VoidCallback? onClear;
   final EdgeInsets margin;
 
   /// The day's colour (Lines): the button is filled with it, and the chip
@@ -81,7 +86,8 @@ class OptimizeDayButton extends ConsumerWidget {
         generating && dayKey(ref.watch(selectedDateProvider)) == dayKey(day);
     final onTap = generating ? null : onPressed;
     if (routed) {
-      return _reoptimizeChip(theme, p, mine: mine, onTap: onTap);
+      return _reoptimizeChip(theme, p,
+          mine: mine, onTap: onTap, onClear: generating ? null : onClear);
     }
     final label = (mine ? 'Optimizing…' : 'Optimize $dayLabel').toUpperCase();
     final icon = mine
@@ -118,7 +124,9 @@ class OptimizeDayButton extends ConsumerWidget {
   /// while the route covers every place; filled with the day's colour and
   /// a count once places joined the day.
   Widget _reoptimizeChip(ThemeData theme, LinesPalette p,
-      {required bool mine, required VoidCallback? onTap}) {
+      {required bool mine,
+      required VoidCallback? onTap,
+      required VoidCallback? onClear}) {
     final changed = joinedSince > 0;
     final accent = color ?? theme.colorScheme.primary;
     final fg = changed
@@ -136,37 +144,54 @@ class OptimizeDayButton extends ConsumerWidget {
       borderRadius: BorderRadius.circular(4),
       side: changed ? BorderSide.none : BorderSide(color: p.rule, width: 1.5),
     );
-    return Padding(
-      padding: margin,
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: Material(
-          key: const Key('reoptimize-chip'),
-          color: changed ? accent : Colors.transparent,
-          shape: shape,
-          child: InkWell(
-            customBorder: shape,
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  mine
-                      ? SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: fg),
-                        )
-                      : Icon(Icons.route_rounded, size: 16, color: fg),
-                  const SizedBox(width: 6),
-                  Text(label, style: LinesType.button(fg, size: 15)),
-                ],
-              ),
-            ),
+    final chip = Material(
+      key: const Key('reoptimize-chip'),
+      color: changed ? accent : Colors.transparent,
+      shape: shape,
+      child: InkWell(
+        customBorder: shape,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              mine
+                  ? SizedBox(
+                      width: 14,
+                      height: 14,
+                      child:
+                          CircularProgressIndicator(strokeWidth: 2, color: fg),
+                    )
+                  : Icon(Icons.route_rounded, size: 16, color: fg),
+              const SizedBox(width: 6),
+              Text(label, style: LinesType.button(fg, size: 15)),
+            ],
           ),
         ),
+      ),
+    );
+    return Padding(
+      padding: margin,
+      child: Row(
+        children: [
+          chip,
+          if (onClear != null) ...[
+            const SizedBox(width: 8),
+            TextButton.icon(
+              key: const Key('clear-day-route'),
+              onPressed: onClear,
+              style: TextButton.styleFrom(
+                foregroundColor: p.ink,
+                minimumSize: const Size(44, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              icon: Icon(Icons.close_rounded, size: 16, color: p.error),
+              label:
+                  Text('CLEAR ROUTE', style: LinesType.button(p.ink, size: 15)),
+            ),
+          ],
+        ],
       ),
     );
   }

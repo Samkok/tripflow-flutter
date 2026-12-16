@@ -38,6 +38,7 @@ class OptimizeResultCard extends ConsumerWidget {
     required this.stays,
     required this.startMinute,
     this.onSeeOnMap,
+    this.onShare,
     this.margin = const EdgeInsets.only(top: 10),
     this.color,
   });
@@ -62,6 +63,10 @@ class OptimizeResultCard extends ConsumerWidget {
 
   /// The trip page's "See it on the map".
   final VoidCallback? onSeeOnMap;
+
+  /// "SHARE THIS DAY" (the map's card, flow A): the route as a picture,
+  /// right where the new route is shown. Null hides it (the trip page).
+  final VoidCallback? onShare;
 
   /// The result the card shows for this screen, trip and day; null when
   /// it hides. The day's Optimize button hides while it shows.
@@ -102,6 +107,7 @@ class OptimizeResultCard extends ConsumerWidget {
       stays: stays,
       startMinute: startMinute,
       onSeeOnMap: onSeeOnMap,
+      onShare: onShare,
       margin: margin,
       color: color,
     );
@@ -122,6 +128,7 @@ class _CardBody extends ConsumerStatefulWidget {
     required this.stays,
     required this.startMinute,
     this.onSeeOnMap,
+    this.onShare,
     required this.margin,
     this.color,
   });
@@ -132,6 +139,7 @@ class _CardBody extends ConsumerStatefulWidget {
   final Duration stays;
   final int startMinute;
   final VoidCallback? onSeeOnMap;
+  final VoidCallback? onShare;
 
   @override
   ConsumerState<_CardBody> createState() => _CardBodyState();
@@ -391,6 +399,20 @@ class _CardBodyState extends ConsumerState<_CardBody> {
                 key: const Key('optimize-result-keep-yours'),
                 filled: yoursFirst,
                 onTap: _busy ? null : _keepYours),
+          ],
+          if (widget.onShare != null) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.center,
+              child: TextButton.icon(
+                key: const Key('optimize-result-share'),
+                onPressed: widget.onShare,
+                style: TextButton.styleFrom(foregroundColor: p.ink),
+                icon: const Icon(Icons.ios_share_rounded, size: 18),
+                label: Text('SHARE THIS DAY',
+                    style: LinesType.button(p.ink, size: 15)),
+              ),
+            ),
           ],
           if (widget.onSeeOnMap != null) ...[
             const SizedBox(height: 6),

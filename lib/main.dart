@@ -323,6 +323,9 @@ class MyApp extends ConsumerStatefulWidget {
 class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
   StreamSubscription<AuthState>? _authSubscription;
 
+  /// When the app last went to the background; null until it has.
+  DateTime? _pausedAt;
+
   /// Notification tap → the trip's details page. For location_added taps
   /// [locationId] is set and the details screen auto-opens that location's
   /// detail sheet once its data is in.
@@ -459,6 +462,8 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
 
+    if (state == AppLifecycleState.paused) _pausedAt = DateTime.now();
+
     // Refresh subscription when app comes to foreground
     if (state == AppLifecycleState.resumed) {
       debugPrint('App resumed - refreshing subscription status');
@@ -491,6 +496,16 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
       if (!mounted) return;
       await ref.read(locationRepositoryProvider).reconcileAfterResume();
       if (!mounted) return;
+      // The map's Refresh, done quietly (flow A): after a minute or more
+      // away, a buddy's trip changes (a new shared trip, a rename, dates)
+      // come in too. The trip lists are one-time fetches, not live.
+      final away = _pausedAt == null
+          ? Duration.zero
+          : DateTime.now().difference(_pausedAt!);
+      if (away >= const Duration(minutes: 1)) {
+        ref.invalidate(userTripsProvider);
+        ref.invalidate(sharedTripsProvider);
+      }
       // A new day may have started while the app was away.
       await TripRolloverService.runIfDue(ref);
       if (!mounted) return;

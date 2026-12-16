@@ -26,7 +26,41 @@ Future<void> showSwitchTripSheet(BuildContext context) {
   );
 }
 
-typedef _Row = ({Trip trip, String? permission});
+/// A trip the map can show: own (no permission) or shared ('read' /
+/// 'write').
+typedef MapTripChoice = ({Trip trip, String? permission});
+typedef _Row = MapTripChoice;
+
+/// Every trip the map can show, own trips first, then shared ones, each
+/// group by start date (undated trips sit on the far-future anchor, so they
+/// fall last on their own). Also the day picker's trip tabs.
+List<MapTripChoice> mapTripChoices(
+    List<Trip>? own, List<Map<String, dynamic>>? shared) {
+  int byStart(_Row a, _Row b) {
+    final x = a.trip.startDate, y = b.trip.startDate;
+    if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+    return x.compareTo(y);
+  }
+
+  final mine = [
+    for (final t in own ?? const <Trip>[]) (trip: t, permission: null)
+  ]..sort(byStart);
+  final theirs = <_Row>[];
+  for (final row in shared ?? const <Map<String, dynamic>>[]) {
+    final raw = row['trips'];
+    if (raw is! Map) continue;
+    try {
+      theirs.add((
+        trip: Trip.fromJson(Map<String, dynamic>.from(raw)),
+        permission: row['permission']?.toString(),
+      ));
+    } catch (_) {
+      // An incomplete embed row is left out rather than crashing the list.
+    }
+  }
+  theirs.sort(byStart);
+  return [...mine, ...theirs];
+}
 
 class SwitchTripSheet extends ConsumerWidget {
   const SwitchTripSheet({super.key});
@@ -79,7 +113,7 @@ class SwitchTripSheet extends ConsumerWidget {
                         context,
                         ref,
                         scrollController,
-                        _rows(own.valueOrNull, shared.valueOrNull),
+                        mapTripChoices(own.valueOrNull, shared.valueOrNull),
                         onMapId,
                         looseCount),
               ),
@@ -101,35 +135,6 @@ class SwitchTripSheet extends ConsumerWidget {
         );
       },
     );
-  }
-
-  /// Own trips first, then shared ones, each group by start date (undated
-  /// trips sit on the far-future anchor, so they fall last on their own).
-  List<_Row> _rows(List<Trip>? own, List<Map<String, dynamic>>? shared) {
-    int byStart(_Row a, _Row b) {
-      final x = a.trip.startDate, y = b.trip.startDate;
-      if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
-      return x.compareTo(y);
-    }
-
-    final mine = [
-      for (final t in own ?? const <Trip>[]) (trip: t, permission: null)
-    ]..sort(byStart);
-    final theirs = <_Row>[];
-    for (final row in shared ?? const <Map<String, dynamic>>[]) {
-      final raw = row['trips'];
-      if (raw is! Map) continue;
-      try {
-        theirs.add((
-          trip: Trip.fromJson(Map<String, dynamic>.from(raw)),
-          permission: row['permission']?.toString(),
-        ));
-      } catch (_) {
-        // An incomplete embed row is left out rather than crashing the list.
-      }
-    }
-    theirs.sort(byStart);
-    return [...mine, ...theirs];
   }
 
   /// The places saved without a trip, shown on the map like a trip is.

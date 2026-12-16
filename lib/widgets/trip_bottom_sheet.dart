@@ -1008,6 +1008,16 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
   }
 
   /// "Sort into days" while All days is on: every place onto a day.
+  /// A route on the map to share as a picture: the day's, or in All days
+  /// any day's. Not while a route is being worked out.
+  bool _canShareRoute(WidgetRef ref) {
+    if (ref.watch(isGeneratingRouteProvider)) return false;
+    if (ref.watch(allDaysModeProvider)) {
+      return ref.watch(allDayRoutesProvider).valueOrNull?.isNotEmpty ?? false;
+    }
+    return ref.watch(tripProvider.select((s) => s.optimizedRoute.isNotEmpty));
+  }
+
   Widget _sortIntoDaysButton(BuildContext context, WidgetRef ref) {
     final p = LinesPalette.of(context);
     final isGenerating = ref.watch(isGeneratingRouteProvider);
@@ -1653,6 +1663,24 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                 style: LinesType.eyebrow(p.ink, size: 13)),
             const Spacer(),
             Text(orderWord, style: LinesType.eyebrow(p.quiet, size: 12)),
+            // The route as a picture, on the day's line while there is a
+            // route to share (flow A; it left the layers sheet).
+            if (_canShareRoute(ref)) ...[
+              const SizedBox(width: 6),
+              TextButton.icon(
+                key: const ValueKey('sheet-share-route'),
+                onPressed: () =>
+                    ref.read(mapShareRouteRequestProvider.notifier).state++,
+                style: TextButton.styleFrom(
+                  foregroundColor: p.ink,
+                  minimumSize: const Size(44, 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                ),
+                icon: const Icon(Icons.ios_share_rounded, size: 16),
+                label: Text('SHARE', style: LinesType.button(p.ink, size: 14)),
+              ),
+            ],
           ],
         ),
       ));
@@ -1935,6 +1963,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
         startMinute: times.startMinute,
         margin: const EdgeInsets.fromLTRB(4, 14, 4, 0),
         color: _dayColor(context, ref, day),
+        onShare: () => ref.read(mapShareRouteRequestProvider.notifier).state++,
       ));
     }
     if (!cardShown) {
@@ -1948,6 +1977,15 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
             joinedSinceRouted(plan, [for (final l in stops) l.id]).length,
         margin: const EdgeInsets.fromLTRB(4, 16, 4, 0),
         onPressed: () => showPlanSheet(context, initial: PlanScope.day),
+        // The day's own route on the map can be taken off here (it left
+        // the layers sheet; a preview has its own Clear route on the map).
+        onClear: ref.watch(tripProvider.select(
+                (s) => s.optimizedRoute.isNotEmpty && !s.isRoutePreview))
+            ? () {
+                AnalyticsService.instance.routeCleared(preview: false);
+                ref.read(tripProvider.notifier).clearRouteByUser();
+              }
+            : null,
         color: _dayColor(context, ref, day),
       ));
     }

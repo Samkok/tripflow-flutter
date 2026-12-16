@@ -91,7 +91,7 @@ final _sim = TimingSimulationResult([
 ]);
 
 Future<ProviderContainer> _pump(WidgetTester tester, OptimizeResult result,
-    {TimingSimulationResult? sim}) async {
+    {TimingSimulationResult? sim, VoidCallback? onShare}) async {
   await useMockPrefs();
   final c = await pumpVoyza(
     tester,
@@ -103,6 +103,7 @@ Future<ProviderContainer> _pump(WidgetTester tester, OptimizeResult result,
         stays: const Duration(minutes: 225),
         startMinute: 13 * 60,
         color: const Color(0xFF0B7A4B),
+        onShare: onShare,
       ),
     ),
     overrides: [
@@ -190,6 +191,21 @@ void main() {
             of: find.byType(OutlinedButton),
             matching: find.text('KEEP THIS ROUTE')),
         findsOneWidget);
+  });
+
+  testWidgets('the map\'s card offers SHARE THIS DAY', (tester) async {
+    var shares = 0;
+    await _pump(tester, _result(sameOrder: true), onShare: () => shares++);
+    await tester.ensureVisible(find.byKey(const Key('optimize-result-share')));
+    await tester.tap(find.byKey(const Key('optimize-result-share')));
+    expect(shares, 1);
+    expect(find.text('SHARE THIS DAY'), findsOneWidget);
+  });
+
+  testWidgets('without a share callback (the trip page) there is no Share',
+      (tester) async {
+    await _pump(tester, _result(sameOrder: true));
+    expect(find.text('SHARE THIS DAY'), findsNothing);
   });
 
   testWidgets('the same order: one DONE, nothing to undo', (tester) async {
