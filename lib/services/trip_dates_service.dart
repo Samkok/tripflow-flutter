@@ -5,7 +5,10 @@ import 'package:uuid/uuid.dart';
 import '../models/saved_location.dart';
 import '../models/trip.dart';
 import '../providers/auth_provider.dart';
+import '../providers/day_plan_provider.dart';
+import '../providers/local_active_trip_provider.dart';
 import '../providers/location_provider.dart';
+import '../providers/map_ui_state_provider.dart';
 import '../providers/user_trip_provider.dart';
 import '../utils/fingerprint_utils.dart';
 import '../utils/trip_dates.dart';
@@ -31,13 +34,19 @@ class TripDatesService {
     final oldEnd = dayKey(trip.endDate ?? oldStart);
     final span = daySpanDays(oldStart, oldEnd).clamp(0, 1 << 20);
     final newEnd = shiftTripDay(newStart, span);
+    // Saved day orders move with their days (the server moves its rows in
+    // set_trip_dates; this keeps the phone copy in step).
+    final plans = ref.read(dayPlanRepositoryProvider);
 
     if (ref.read(currentUserIdProvider) != null) {
       await trips.setTripDatesRemote(trip.id, newStart);
+      await plans.shiftDays(trip.id, daySpanDays(oldStart, newStart));
+      await plans.refresh(trip.id);
       // The rows moved server-side; bring the cache up to date now rather
       // than waiting for the realtime echo.
       await locations.fetchRemoteLocations();
     } else {
+      await plans.shiftDays(trip.id, daySpanDays(oldStart, newStart));
       await locations.shiftTripDaysLocally(
           trip.id, daySpanDays(oldStart, newStart));
       await trips.updateTrip(
@@ -48,7 +57,20 @@ class TripDatesService {
       );
     }
     ref.invalidate(userTripsProvider);
+    followOnMap(ref, trip.id, oldStart, oldEnd, newStart);
     return trip.copyWith(startDate: newStart, endDate: newEnd, datesTbd: false);
+  }
+
+  /// The map's day moves with its trip: on "Day 2" before, on Day 2 after
+  /// (it stayed on the 2100 placeholder day, an empty plan; after a
+  /// reschedule, on a day outside the trip). Also used by the trip card's
+  /// Reschedule and Edit.
+  static void followOnMap(WidgetRef ref, String tripId, DateTime oldStart,
+      DateTime oldEnd, DateTime newStart) {
+    if (ref.read(localActiveTripIdProvider) != tripId) return;
+    final moved = dayAfterTripShift(
+        ref.read(selectedDateProvider), oldStart, oldEnd, newStart);
+    if (moved != null) ref.read(selectedDateProvider.notifier).state = moved;
   }
 
   /// Takes the dates OFF [trip]: Day 1 moves onto the anchor, every stop
@@ -78,11 +100,15 @@ class TripDatesService {
     final oldEnd = dayKey(trip.endDate ?? latest ?? oldStart);
     final span = daySpanDays(oldStart, oldEnd).clamp(0, 1 << 20);
     final newEnd = shiftTripDay(anchor, span);
+    final plans = ref.read(dayPlanRepositoryProvider);
 
     if (ref.read(currentUserIdProvider) != null) {
       await trips.clearTripDatesRemote(trip.id);
+      await plans.shiftDays(trip.id, daySpanDays(oldStart, anchor));
+      await plans.refresh(trip.id);
       await locations.fetchRemoteLocations();
     } else {
+      await plans.shiftDays(trip.id, daySpanDays(oldStart, anchor));
       await locations.shiftTripDaysLocally(
           trip.id, daySpanDays(oldStart, anchor));
       await trips.updateTrip(
@@ -93,6 +119,7 @@ class TripDatesService {
       );
     }
     ref.invalidate(userTripsProvider);
+    followOnMap(ref, trip.id, oldStart, oldEnd, anchor);
     return trip.copyWith(startDate: anchor, endDate: newEnd, datesTbd: true);
   }
 

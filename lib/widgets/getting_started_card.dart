@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../core/theme.dart';
+import '../core/lines.dart';
 import '../models/location_model.dart';
 import '../models/trip.dart';
 import '../providers/onboarding_checklist_provider.dart';
@@ -127,11 +127,10 @@ class GettingStartedCard extends ConsumerWidget {
   /// No trips of your own: the card is the page (see the class comment).
   final bool noTrips;
 
-  /// Links on this card: the app's cyan is too pale for text on white.
+  /// Links on this card: the Lines blue (Day 2's colour), lighter in dark
+  /// mode, so they read as links next to the ink text.
   static Color linkColor(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark
-          ? AppTheme.primaryColor
-          : const Color(0xFF1569C7);
+      LinesPalette.of(context).day(1);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -314,8 +313,9 @@ class _StepRow extends StatelessWidget {
     final copy = _copy[step]!;
     final waiting = !done && !open;
     final muted = theme.colorScheme.onSurface.withValues(alpha: 0.32);
+    final ink = theme.colorScheme.primary;
     final routeColor = nextDone
-        ? AppTheme.primaryColor
+        ? ink
         : (dark ? Colors.white : const Color(0xFF17263C))
             .withValues(alpha: 0.2);
 
@@ -325,16 +325,8 @@ class _StepRow extends StatelessWidget {
       height: 34,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: done || open ? AppTheme.primaryColor : Colors.transparent,
+        color: done || open ? ink : Colors.transparent,
         border: done || open ? null : Border.all(color: muted, width: 2),
-        boxShadow: open
-            ? [
-                BoxShadow(
-                  color: AppTheme.primaryColor.withValues(alpha: 0.45),
-                  blurRadius: 14,
-                ),
-              ]
-            : null,
       ),
       child: Center(
         child: AnimatedSwitcher(
@@ -342,15 +334,17 @@ class _StepRow extends StatelessWidget {
           transitionBuilder: (child, a) =>
               ScaleTransition(scale: a, child: child),
           child: done
-              ? const Icon(Icons.check_rounded,
-                  key: ValueKey('done'), size: 20, color: Colors.black)
+              ? Icon(Icons.check_rounded,
+                  key: const ValueKey('done'),
+                  size: 20,
+                  color: theme.colorScheme.onPrimary)
               : Text(
                   '$number',
                   key: const ValueKey('n'),
                   style: theme.textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w800,
                     fontSize: 15,
-                    color: open ? Colors.black : muted,
+                    color: open ? theme.colorScheme.onPrimary : muted,
                   ),
                 ),
         ),

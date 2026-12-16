@@ -120,6 +120,16 @@ final showPlaceNamesProvider = StateProvider<bool>((ref) {
   return SharedPrefsCache.maybeInstance?.getBool(_showPlaceNamesKey) ?? true;
 });
 
+/// Whether the map draws areas (circles around places close together).
+/// Remembered across launches, like [showPlaceNamesProvider].
+const _showAreasKey = 'map_show_areas';
+final showAreasProvider = StateProvider<bool>((ref) {
+  ref.listenSelf((_, next) {
+    SharedPrefsCache.maybeInstance?.setBool(_showAreasKey, next);
+  });
+  return SharedPrefsCache.maybeInstance?.getBool(_showAreasKey) ?? true;
+});
+
 final fabMenuOpenProvider = Provider<bool>((ref) {
   return ref.watch(mapUIStateProvider.select((state) => state.isFabMenuOpen));
 });
@@ -164,6 +174,12 @@ class MapZoomToLocationRequest {
 
 final mapZoomToLocationRequestProvider =
     StateProvider<MapZoomToLocationRequest?>((_) => null);
+
+/// "Share the route as a picture", asked for from the map's sheet (the
+/// Optimize result card's SHARE THIS DAY, the day list's SHARE). MapScreen
+/// owns the share (it frames the camera and snapshots the map) and runs it
+/// each time this count goes up.
+final mapShareRouteRequestProvider = StateProvider<int>((_) => 0);
 
 /// Where the map was last left: its centre after the last gesture or
 /// animation settled. Written once per camera idle (no per-frame work) and

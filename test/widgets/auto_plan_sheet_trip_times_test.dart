@@ -46,6 +46,7 @@ class FakeTrips extends Fake implements TripRepository {
     bool clearArrivalMinute = false,
     int? departureMinute,
     bool clearDepartureMinute = false,
+    List<String>? extraCountryCodes,
   }) async {
     return stored = stored.copyWith(
       arrivalMinute:

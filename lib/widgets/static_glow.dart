@@ -38,21 +38,9 @@ class StaticGlow extends StatelessWidget {
     this.maxAlpha = 0.95,
   });
 
+  /// The Lines look (decided 2026-12-15) draws no halos: emphasis comes
+  /// from black or day-coloured fills. So this shows [child] alone; each
+  /// screen drops the wrapper as it moves to Lines in its plan step.
   @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        shape: shape,
-        borderRadius: shape == BoxShape.rectangle ? borderRadius : null,
-        boxShadow: [
-          BoxShadow(
-            color: glowColor.withValues(alpha: (minAlpha + maxAlpha) / 2),
-            blurRadius: (minBlur + maxBlur) / 2,
-            spreadRadius: maxSpread / 2,
-          ),
-        ],
-      ),
-      child: child,
-    );
-  }
+  Widget build(BuildContext context) => child;
 }

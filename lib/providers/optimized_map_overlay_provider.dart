@@ -3,26 +3,30 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:voyza/models/location_model.dart';
+import 'package:voyza/models/stop_hold.dart';
 import 'package:voyza/models/transit_fare.dart';
 import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:voyza/providers/theme_provider.dart';
 import '../providers/trip_provider.dart';
 import 'building_outline_provider.dart';
 import '../providers/debounced_settings_provider.dart';
+import '../services/analytics_service.dart';
 import '../services/marker_cache_service.dart';
 import '../utils/zone_utils.dart';
-import '../utils/place_tags.dart';
 import '../utils/marker_ids.dart';
 import '../utils/marker_utils.dart';
 import '../utils/transit_line_style.dart'; // Needed for MarkerBitmapResult type
 import '../utils/polyline_simplify.dart';
 import '../utils/external_app_links.dart';
-import '../core/theme.dart';
+import 'day_plan_provider.dart';
 import 'trip_day_labeler_provider.dart';
 import 'pin_clock_provider.dart';
 import 'trip_simulation_provider.dart';
 import 'unvisited_places_provider.dart';
+import 'all_days_route_provider.dart';
+import '../core/lines.dart';
 import '../utils/pin_closing_status.dart';
 import '../utils/station_gates.dart';
 
@@ -130,9 +134,11 @@ final cachedMarkerBitmapsProvider =
   final todayView = selectedDate.year == now.year &&
       selectedDate.month == now.month &&
       selectedDate.day == now.day;
+  // Undated: the simulation still runs for stops held at a set time, but
+  // its arrivals have no weekday to judge opening hours against.
+  final sim = undated ? null : ref.watch(tripSimulationProvider);
   final arrivalById = <String, DateTime>{
-    for (final s in ref.watch(tripSimulationProvider)?.stops ?? const [])
-      s.locationId: s.arrival,
+    for (final s in sim?.stops ?? const []) s.locationId: s.arrival,
   };
   final previewTargetId = ref.watch(tripProvider.select((s) =>
       s.isRoutePreview &&
@@ -145,6 +151,16 @@ final cachedMarkerBitmapsProvider =
         s.legDetails.isNotEmpty ? s.legDetails.first['duration'] : null));
     if (travel is Duration) arrivalById[previewTargetId] = now.add(travel);
   }
+
+  // Stops held in place (flow plan, step 4) say so under their name.
+  final holds = holdsOf(ref.watch(selectedDayPlanProvider));
+  // The day's colour (board App-19): every ring on the map is the day's,
+  // as the sheet's line and the trip page's square are.
+  final dayColor = ref.watch(tripDayColorsProvider)[
+          DateTime(selectedDate.year, selectedDate.month, selectedDate.day)] ??
+      (isDarkMode ? LinesPalette.dark : LinesPalette.light).day(0);
+  String pinClock(int minute) => DateFormat.jm()
+      .format(DateTime(2000, 1, 1).add(Duration(minutes: minute)));
 
   final results = await Future.wait(specs.map((spec) {
     // "Might be closed": Google lists no opening period for this weekday.
@@ -170,27 +186,25 @@ final cachedMarkerBitmapsProvider =
       // day is optimized. Before that, pins carry a plain dot. An unvisited
       // leftover is off the day: never numbered.
       showNumber: routeActive && !unvisited,
-      // The start pin says so in words — the flag alone read as "just
-      // another marker" and its numbering confused the map↔list mapping.
-      name: spec.isStart ? '${spec.loc.name} (Start here)' : spec.loc.name,
-      // Status first (amber caution; done/skipped inside the builder),
-      // then the stop's tag colour, then the coral default.
-      backgroundColor: mightBeClosed
-          ? MarkerUtils.warningAmber
-          : (placeTagColor(spec.loc.tag) ?? AppTheme.accentColor),
+      // The start carries the flag, as in the sheet's strip and list.
+      name: spec.loc.name,
+      // The day's colour; status shows in the ring's fill and its chip.
+      backgroundColor: dayColor,
       textColor: Colors.white,
       isDarkMode: isDarkMode,
       isSkipped: spec.loc.isSkipped,
       isDone: spec.loc.isDone,
-      warningLine:
-          mightBeClosed ? 'Might be closed on this date — please check' : null,
-      // The hours status outranks the weekday hint: red/yellow name and
-      // its line replace the amber caution.
+      warningLine: mightBeClosed ? 'Might be closed this day' : null,
+      // The hours status outranks the weekday hint: its chip replaces the
+      // caution's.
       // A previewed leftover keeps the plain pin: the banner on the map
       // says what these are, the pin itself does not need to.
       nameColor: status.isNone ? null : status.color,
-      statusLine: status.isNone ? null : status.line,
+      statusLine: status.isNone ? null : status.chip,
       statusColor: status.isNone ? null : status.color,
+      holdLine: spec.loc.isDone || spec.loc.isSkipped
+          ? null
+          : holds[spec.loc.id]?.label(pinClock),
     );
   }));
   for (var i = 0; i < specs.length; i++) {
@@ -532,7 +546,11 @@ class ZoneCacheKey {
   String toString() => 'ZoneCacheKey($locationIds, $threshold)';
 }
 
-final memoizedAutomaticZonesProvider = Provider<Set<Circle>>((ref) {
+/// The selected day's areas (flow plan 4.3, "Areas and Nearby"): groups of
+/// 2+ places close together. Empty while areas are switched off in Map
+/// settings.
+final mapAreasProvider = Provider<List<MapArea>>((ref) {
+  if (!ref.watch(showAreasProvider)) return const [];
   // Watch all locations and the selected date to filter them.
   final allLocations =
       ref.watch(tripProvider.select((state) => state.pinnedLocations));
@@ -571,16 +589,20 @@ final memoizedAutomaticZonesProvider = Provider<Set<Circle>>((ref) {
   // DEBUG: Uncomment to track zone computation
   // debugPrint('📏 Computing zones with key: $cacheKey');
 
-  if (locationsForDate.isEmpty) {
-    return {};
-  }
+  if (locationsForDate.isEmpty) return const [];
+  return ZoneUtils.areasFor(locationsForDate, threshold);
+});
 
-  final zones = ZoneUtils.getZoneCircles(locationsForDate, threshold);
+/// An area circle was tapped; MapScreen shows its card and clears this.
+final areaTapRequestProvider = StateProvider<MapArea?>((ref) => null);
 
-  // DEBUG: Uncomment to track zone generation
-  // debugPrint('🏞️ Generated ${zones.length} automatic zone circles');
-
-  return zones;
+final memoizedAutomaticZonesProvider = Provider<Set<Circle>>((ref) {
+  final areas = ref.watch(mapAreasProvider);
+  return {
+    for (final a in areas)
+      ZoneUtils.circleFor(a,
+          onTap: () => ref.read(areaTapRequestProvider.notifier).state = a),
+  };
 });
 
 final styledPolylinesProvider = Provider<Set<Polyline>>((ref) {
@@ -594,6 +616,17 @@ final styledPolylinesProvider = Provider<Set<Polyline>>((ref) {
   final optimizedForDate = ref
       .watch(tripProvider.select((s) => s.optimizedLocationsForSelectedDate));
   final tappedPolylineId = ref.watch(tappedPolylineIdProvider);
+  // Board App-19: the day's walking and driving legs are drawn in the
+  // day's colour, over a casing in the map's surface colour; rides keep
+  // their line's own colour (the line is the information).
+  final selectedDay = ref.watch(selectedDateProvider);
+  final linesPalette = ref.watch(themeProvider) == ThemeMode.dark
+      ? LinesPalette.dark
+      : LinesPalette.light;
+  final dayColor = ref.watch(tripDayColorsProvider)[
+          DateTime(selectedDay.year, selectedDay.month, selectedDay.day)] ??
+      linesPalette.day(0);
+  final casingColor = linesPalette.surface.withValues(alpha: 0.9);
 
   // DEBUG: Uncomment to track polyline styling
   // debugPrint('🎨 Styling ${legPolylinesState.length} polylines, highlighted: $tappedPolylineId');
@@ -697,8 +730,8 @@ final styledPolylinesProvider = Provider<Set<Polyline>>((ref) {
           final isGate = run['gate'] != null;
           final runColor = isRide
               ? transitLineFill(run)
-              : Colors.white
-                  .withValues(alpha: isGate ? 0.3 : (emphasized ? 0.95 : 0.55));
+              : dayColor.withValues(
+                  alpha: isGate ? 0.35 : (emphasized ? 1.0 : 0.8));
           if (isRide) {
             polylines.add(
               Polyline(
@@ -772,9 +805,10 @@ final styledPolylinesProvider = Provider<Set<Polyline>>((ref) {
           Polyline(
             polylineId: PolylineId('${polylineId}_shadow'),
             points: legPoints,
-            color: Colors.black.withValues(
-                alpha: isHighlighted ? 0.2 : (isWalk ? 0.22 : 0.12)),
-            width: isHighlighted ? 10 : (isWalk ? 7 : 8),
+            color: mode == 'transit'
+                ? Colors.black.withValues(alpha: isHighlighted ? 0.2 : 0.12)
+                : casingColor,
+            width: isHighlighted ? 11 : (isWalk ? 8 : 9),
             consumeTapEvents: false,
             startCap: Cap.roundCap,
             endCap: Cap.roundCap,
@@ -791,23 +825,13 @@ final styledPolylinesProvider = Provider<Set<Polyline>>((ref) {
         Polyline(
           polylineId: PolylineId(polylineId),
           points: legPoints,
-          // Tapped vs untapped must be unmistakable: an untapped leg is
-          // neutral grey, the tapped one is the brand color (plus extra
-          // width and the white inner border added below). Transit keeps
-          // its line's official color in BOTH states — the line identity
-          // is the information — and selection shows via width + border.
+          // The day's colour (board App-19); a tapped leg is wider with
+          // the white inner border added below. Transit keeps its line's
+          // official colour in both states — the line identity is the
+          // information.
           color: transitColor ??
-              (mode == 'direct'
-                  ? const Color(0x66B9C1CC)
-                  : isHighlighted
-                      ? AppTheme.primaryColor
-                      : isWalk
-                          // Footpath core: thin, light, translucent — the
-                          // pedestrian line next to the car's solid grey.
-                          ? Colors.white.withValues(alpha: 0.72)
-                          : const Color(0xFFB9C1CC)),
-          // Professional width: thicker when highlighted
-          width: isHighlighted ? 8 : (mode == 'transit' ? 7 : (isWalk ? 4 : 6)),
+              (mode == 'direct' ? const Color(0x66B9C1CC) : dayColor),
+          width: isHighlighted ? 8 : (mode == 'transit' ? 7 : (isWalk ? 5 : 6)),
           patterns: patterns,
           // Ensure tap events are captured for interaction
           consumeTapEvents: true,
@@ -1194,6 +1218,12 @@ final routeInfoMarkersProvider = FutureProvider<Set<Marker>>((ref) async {
     }
   }
 
+  // Edged in the day's colour (board "B · the route box on the map").
+  final chipDark = ref.watch(themeProvider) == ThemeMode.dark;
+  final chipDay = ref.watch(selectedDateProvider);
+  final chipAccent = ref.watch(tripDayColorsProvider)[
+          DateTime(chipDay.year, chipDay.month, chipDay.day)] ??
+      (chipDark ? LinesPalette.dark : LinesPalette.light).day(0);
   final chipResult = await markerCache.getRouteLegChipMarker(
     distanceLabel: chipDistanceLabel,
     durationLabel: chipDurationLabel,
@@ -1202,12 +1232,14 @@ final routeInfoMarkersProvider = FutureProvider<Set<Marker>>((ref) async {
     badges: chipBadges,
     fromName: chipFromName,
     toName: chipToName,
+    accent: chipAccent,
+    isDarkMode: chipDark,
   );
 
-  // anchor=(0.5, 0.5) → the chip straddles the tapped geometry's midpoint
-  // (the leg's, or the tapped run's), so the line reads through on both
-  // sides of it. Tapping the chip always opens the FULL leg sheet — the
-  // run chip is a caption, the sheet is the journey.
+  // Anchored at the box's point → it stands just above the tapped
+  // geometry's midpoint (the leg's, or the tapped run's) and points at
+  // it. Tapping the chip always opens the FULL leg sheet — the run chip is
+  // a caption, the sheet is the journey.
   return {
     Marker(
         // Keyed by the tapped id (leg or run), not the leg index: a run
@@ -1222,6 +1254,7 @@ final routeInfoMarkersProvider = FutureProvider<Set<Marker>>((ref) async {
         zIndex: 100,
         consumeTapEvents: true,
         onTap: () {
+          AnalyticsService.instance.legOpened('map');
           ref.read(routeLegSheetRequestProvider.notifier).state =
               RouteLegSheetRequest(
             origin: fromLoc,
@@ -1260,19 +1293,17 @@ final routeInfoMarkersProvider = FutureProvider<Set<Marker>>((ref) async {
 
 /// Builds a synthetic [LocationModel] from a bare [LatLng] for legs whose
 /// "from" side is the device's current position (no saved place_id) — keeps
-/// [openDirectionsInGoogleMaps] / [openGrabRoute] callable without
+/// [openDirections] / [openGrabRoute] callable without
 /// nullable params.
-/// A tap on a leg's line (or one run of a transit leg). First tap selects
-/// it: highlight, chip, camera. A tap on the line that is ALREADY selected
-/// opens its sheet — the selected leg is drawn above the others, so where
-/// legs share a road every further tap lands on it; without this, the
-/// other legs there could never be reached from the map (the sheet steps
-/// through all of them).
+/// A tap on a leg's line (or one run of a transit leg) selects it
+/// (highlight, chip) and opens its sheet in the same tap (flow plan,
+/// "Directions and legs": one tap, from the list or the map). Where legs
+/// share a road the top one gets the tap; the sheet steps through all of
+/// them, so the others are one swipe away.
 void _onLegGeometryTap(Ref ref, String tappedId, int legIndex) {
   final ui = ref.read(mapUIStateProvider.notifier);
   if (ref.read(tappedPolylineIdProvider) != tappedId) {
     ui.setTappedPolyline(tappedId);
-    return;
   }
   final s = ref.read(tripProvider);
   final request = routeLegSheetRequestFor(
@@ -1283,6 +1314,7 @@ void _onLegGeometryTap(Ref ref, String tappedId, int legIndex) {
     legIndex: legIndex,
   );
   if (request != null) {
+    AnalyticsService.instance.legOpened('map');
     ref.read(routeLegSheetRequestProvider.notifier).state = request;
   }
 }

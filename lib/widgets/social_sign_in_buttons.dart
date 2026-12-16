@@ -4,6 +4,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../core/lines.dart';
 import '../providers/auth_provider.dart';
 import '../providers/email_verified_provider.dart';
 import '../providers/subscription_provider.dart';
@@ -180,30 +181,15 @@ class _SocialSignInButtonsState extends ConsumerState<SocialSignInButtons> {
     final apple = SocialAuthService.appleAvailable;
     final google = SocialAuthService.googleAvailable;
     if (!apple && !google) return const SizedBox.shrink();
-    final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
     final busy = _busy != null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (apple) ...[
-          // Apple's own button (Human Interface Guidelines look).
-          AbsorbPointer(
-            absorbing: busy,
-            child: Opacity(
-              opacity: busy && _busy != SocialProvider.apple ? 0.5 : 1,
-              child: SignInWithAppleButton(
-                text: 'Continue with Apple',
-                height: 52,
-                style: dark
-                    ? SignInWithAppleButtonStyle.white
-                    : SignInWithAppleButtonStyle.black,
-                // Same shape as the fields and the main button.
-                borderRadius: const BorderRadius.all(Radius.circular(12)),
-                onPressed: () => _run(SocialProvider.apple),
-              ),
-            ),
+          AppleSignInButton(
+            busy: _busy == SocialProvider.apple,
+            onPressed: busy ? null : () => _run(SocialProvider.apple),
           ),
           const SizedBox(height: 10),
         ],
@@ -219,10 +205,85 @@ class _SocialSignInButtonsState extends ConsumerState<SocialSignInButtons> {
   }
 }
 
-/// Google's "Continue with Google" button, per its branding guidelines:
-/// the unmodified four-colour G, Roboto Medium, a rounded rectangle; white
-/// with a grey outline in light mode, near-black with a grey outline in
-/// dark.
+/// The shared shape of the two sign-in buttons: the height, the corners
+/// and the type of the app's other buttons (Lines).
+const double _socialHeight = 50;
+final _socialShape = BorderRadius.circular(4);
+
+/// "Continue with Apple" in the Lines look. Apple's rules for a custom
+/// button (Human Interface Guidelines, "Creating a custom Sign in with
+/// Apple button") allow the app's own font, the title in capitals and the
+/// app's corner radius; they fix the title wording, Apple's logo artwork
+/// (AppleLogoPainter, from the sign_in_with_apple package), and a black or
+/// white button with the logo and title in the other one.
+class AppleSignInButton extends StatelessWidget {
+  const AppleSignInButton({
+    super.key,
+    required this.onPressed,
+    this.busy = false,
+  });
+
+  final VoidCallback? onPressed;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final fill = dark ? Colors.white : Colors.black;
+    final ink = dark ? Colors.black : Colors.white;
+    return Opacity(
+      opacity: onPressed == null && !busy ? 0.5 : 1,
+      child: Material(
+        color: fill,
+        shape: RoundedRectangleBorder(borderRadius: _socialShape),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const Key('continue-with-apple'),
+          onTap: onPressed,
+          child: SizedBox(
+            height: _socialHeight,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (busy)
+                  SizedBox.square(
+                    dimension: 18,
+                    child:
+                        CircularProgressIndicator(strokeWidth: 2, color: ink),
+                  )
+                else
+                  Padding(
+                    // Lifts the logo onto the capitals' optical centre.
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: SizedBox(
+                      width: 15,
+                      height: 18,
+                      child: CustomPaint(painter: AppleLogoPainter(color: ink)),
+                    ),
+                  ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    'CONTINUE WITH APPLE',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: LinesType.button(ink, size: 18),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Continue with Google" next to it, adapted to the app as Google's
+/// branding guidelines allow ("to match your app design"), keeping what
+/// they fix: the unmodified four-colour G, the wording, and Google's own
+/// colours (white with a #747775 outline and #1F1F1F text in light mode;
+/// #131314 with a #8E918F outline and #E3E3E3 text in dark).
 class GoogleSignInButton extends StatelessWidget {
   const GoogleSignInButton({
     super.key,
@@ -244,7 +305,7 @@ class GoogleSignInButton extends StatelessWidget {
       child: Material(
         color: fill,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: _socialShape,
           side: BorderSide(color: stroke),
         ),
         clipBehavior: Clip.antiAlias,
@@ -254,7 +315,7 @@ class GoogleSignInButton extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: SizedBox(
-              height: 52,
+              height: _socialHeight,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -265,20 +326,14 @@ class GoogleSignInButton extends StatelessWidget {
                           strokeWidth: 2, color: text),
                     )
                   else
-                    const GoogleLogo(size: 20),
-                  const SizedBox(width: 12),
+                    const GoogleLogo(size: 18),
+                  const SizedBox(width: 10),
                   Flexible(
                     child: Text(
-                      'Continue with Google',
+                      'CONTINUE WITH GOOGLE',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: 'Roboto',
-                        fontWeight: FontWeight.w500,
-                        fontSize: 16,
-                        color: text,
-                        letterSpacing: 0.25,
-                      ),
+                      style: LinesType.button(text, size: 18),
                     ),
                   ),
                 ],
@@ -296,9 +351,8 @@ class GoogleSignInButton extends StatelessWidget {
 class _ConsentLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall
-        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final p = LinesPalette.of(context);
+    final muted = LinesType.body(p.quiet, size: 12);
     return Wrap(
       alignment: WrapAlignment.center,
       children: [
@@ -308,9 +362,10 @@ class _ConsentLine extends StatelessWidget {
               .push(MaterialPageRoute(builder: (_) => const TermsScreen())),
           child: Text(
             'Terms & Conditions',
-            style: muted?.copyWith(
-              color: theme.colorScheme.primary,
+            style: muted.copyWith(
+              color: p.actionText,
               decoration: TextDecoration.underline,
+              decorationColor: p.actionText,
             ),
           ),
         ),

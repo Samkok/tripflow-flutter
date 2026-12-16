@@ -1,10 +1,14 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:timezone/timezone.dart' as tz;
+import 'package:voyza/services/analytics_service.dart';
 import 'package:voyza/services/supabase_service.dart';
+import 'package:voyza/services/trip_reminders.dart';
 
 // Top-level function required by Firebase for background message handling.
 //
@@ -51,7 +55,18 @@ class NotificationService {
   static const _channelDescription =
       'Trip collaboration and activity notifications';
 
+  // Morning reminders on trip days (trip_reminders.dart): their own channel,
+  // so Android's settings can turn them off apart from collaboration pushes.
+  static const _remindersChannelId = 'trip_mornings';
+  static const _remindersChannelName = 'Morning reminders';
+  static const _remindersChannelDescription =
+      'At 8:00 on each day of a trip: that day\'s stops';
+
   bool _initialized = false;
+
+  /// The local notifications plugin is ready (it can start without
+  /// Firebase: morning reminders work for guests, who never start push).
+  bool _localReady = false;
 
   // ============================================================================
   // Public API
@@ -267,6 +282,9 @@ class NotificationService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kOptedOut, true);
     await deregisterToken();
+    // Switched off means all of VoyZa's notifications, the morning
+    // reminders too (they come back when switched on again).
+    await scheduleTripReminders(const []);
   }
 
   /// Marks the current user's device token as inactive on sign-out.
@@ -297,8 +315,16 @@ class NotificationService {
   // Private helpers
   // ============================================================================
 
-  /// Configures flutter_local_notifications for foreground display.
+  /// Starts the local notifications part alone (no Firebase): morning
+  /// reminders, and the tap that opened the app from one. Push stays lazy
+  /// (see main.dart: not at app start, for the Android launch stalls).
+  Future<void> startLocal() => _initLocalNotifications();
+
+  /// Configures flutter_local_notifications: foreground display of pushes,
+  /// the morning reminders, and their taps. Once per run.
   Future<void> _initLocalNotifications() async {
+    if (_localReady) return;
+    _localReady = true;
     const androidSettings =
         AndroidInitializationSettings('@mipmap/ic_launcher');
     const iosSettings = DarwinInitializationSettings(
@@ -308,32 +334,105 @@ class NotificationService {
       requestSoundPermission: false,
     );
 
-    await _localNotifications.initialize(
-      const InitializationSettings(android: androidSettings, iOS: iosSettings),
-      onDidReceiveNotificationResponse: (response) {
-        // Tapped a local notification (foreground)
-        final payload = response.payload;
-        if (payload != null) {
-          // Minimal routing — foreground taps navigate to the relevant screen
-          debugPrint(
-              'NotificationService: Local notification tapped: $payload');
-        }
-      },
-    );
+    try {
+      await _localNotifications.initialize(
+        const InitializationSettings(
+            android: androidSettings, iOS: iosSettings),
+        // Tapped while the app runs (or sat in the background).
+        onDidReceiveNotificationResponse: (response) =>
+            _onLocalTap(response.payload),
+      );
 
-    // Create Android notification channel
-    if (Platform.isAndroid) {
-      await _localNotifications
-          .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
-          ?.createNotificationChannel(
-            const AndroidNotificationChannel(
-              _channelId,
-              _channelName,
-              description: _channelDescription,
-              importance: Importance.high,
+      // Create the Android notification channels
+      if (Platform.isAndroid) {
+        final android =
+            _localNotifications.resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>();
+        await android?.createNotificationChannel(
+          const AndroidNotificationChannel(
+            _channelId,
+            _channelName,
+            description: _channelDescription,
+            importance: Importance.high,
+          ),
+        );
+        await android?.createNotificationChannel(
+          const AndroidNotificationChannel(
+            _remindersChannelId,
+            _remindersChannelName,
+            description: _remindersChannelDescription,
+          ),
+        );
+      }
+
+      // A tap on a local notification that started the app.
+      final launch =
+          await _localNotifications.getNotificationAppLaunchDetails();
+      if (launch?.didNotificationLaunchApp ?? false) {
+        _onLocalTap(launch!.notificationResponse?.payload);
+      }
+    } catch (e) {
+      debugPrint('NotificationService: local notifications init failed: $e');
+      _localReady = false; // Allow retry
+    }
+  }
+
+  /// A local notification's payload is the data of the push it shows, or
+  /// a morning reminder's: both open what they talk about.
+  void _onLocalTap(String? payload) {
+    if (payload == null || payload.isEmpty) return;
+    debugPrint('NotificationService: Local notification tapped: $payload');
+    try {
+      final data = jsonDecode(payload);
+      if (data is Map) _handleNotificationTap(data.cast<String, dynamic>());
+    } catch (_) {
+      // Not ours (an old payload format): nothing to open.
+    }
+  }
+
+  /// Replaces the waiting morning reminders with [reminders] (none =
+  /// cancel them all). Other notifications are left alone.
+  Future<void> scheduleTripReminders(List<TripReminder> reminders) async {
+    await _initLocalNotifications();
+    if (!_localReady) return;
+    try {
+      final pending = await _localNotifications.pendingNotificationRequests();
+      for (final r in pending) {
+        if (r.payload?.contains('"type":"$tripReminderType"') ?? false) {
+          await _localNotifications.cancel(r.id);
+        }
+      }
+      for (final r in reminders) {
+        // The moment of 8:00 on the phone's clock now; worked out again
+        // each time the app comes back, so a phone that changed time zone
+        // moves them.
+        await _localNotifications.zonedSchedule(
+          r.id,
+          r.title,
+          r.body,
+          tz.TZDateTime.from(r.at, tz.UTC),
+          const NotificationDetails(
+            android: AndroidNotificationDetails(
+              _remindersChannelId,
+              _remindersChannelName,
+              channelDescription: _remindersChannelDescription,
+              icon: '@mipmap/ic_launcher',
             ),
-          );
+            iOS: DarwinNotificationDetails(
+              presentAlert: true,
+              presentSound: true,
+            ),
+          ),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          payload: r.payload,
+        );
+      }
+      debugPrint('NotificationService: ${reminders.length} morning '
+          'reminder(s) scheduled');
+    } catch (e) {
+      debugPrint('NotificationService: scheduling reminders failed: $e');
     }
   }
 
@@ -367,6 +466,8 @@ class NotificationService {
           presentSound: true,
         ),
       ),
+      // A tap opens what the push is about, as it does in the background.
+      payload: jsonEncode(message.data),
     );
   }
 
@@ -377,46 +478,42 @@ class NotificationService {
     _handleNotificationTap(message.data);
   }
 
-  /// Routes to the appropriate screen based on notification type and data.
+  /// Routes to the appropriate screen based on notification type and data
+  /// (see [notificationOpenTarget]): the trip, and the place or the day the
+  /// notification is about.
   void _handleNotificationTap(Map<String, dynamic> data) {
     final type = data['type'] as String?;
-    final tripId = data['trip_id'] as String?;
-    final locationId = data['location_id'] as String?;
-
-    debugPrint(
-        'NotificationService: Handling tap — type: $type, tripId: $tripId');
-
-    switch (type) {
-      case 'collaborator_added':
-      case 'location_added':
-      case 'trip_rollover':
-        _requestOpenTrip(tripId, locationId);
-        break;
-      default:
-        debugPrint(
-            'NotificationService: No navigation handler for type: $type');
+    debugPrint('NotificationService: Handling tap — type: $type, '
+        'tripId: ${data['trip_id']}');
+    final target = notificationOpenTarget(data);
+    if (target == null) {
+      debugPrint('NotificationService: No navigation handler for type: $type');
+      return;
     }
+    AnalyticsService.instance.notificationOpened(type ?? '');
+    _requestOpenTrip(target.tripId, target.locationId, target.day);
   }
 
   /// Set by the app layer (main.dart) once the navigator exists. Kept as a
   /// callback so this service never imports main.dart (circular dependency).
   /// [locationId] is non-null for location_added taps — the details screen
-  /// opens that location's detail sheet on arrival.
-  static void Function(String tripId, String? locationId)? onOpenTripRequest;
+  /// opens that location's detail sheet on arrival. [day] is the trip day a
+  /// reminder talks about: the trip opens on it.
+  static void Function(String tripId, String? locationId, DateTime? day)?
+      onOpenTripRequest;
 
   /// A tap that arrived before the app layer registered its callback
   /// (terminated-state launch). Consumed by [consumePendingOpenTrip].
-  static ({String tripId, String? locationId})? _pendingOpenTrip;
+  static ({String tripId, String? locationId, DateTime? day})? _pendingOpenTrip;
 
-  void _requestOpenTrip(String? tripId, String? locationId) {
-    if (tripId == null) return;
+  void _requestOpenTrip(String tripId, String? locationId, DateTime? day) {
     final cb = onOpenTripRequest;
     if (cb != null) {
-      cb(tripId, locationId);
+      cb(tripId, locationId, day);
     } else {
       debugPrint(
           'NotificationService: Navigator not ready — buffering trip open');
-      _pendingOpenTrip = (tripId: tripId, locationId: locationId);
+      _pendingOpenTrip = (tripId: tripId, locationId: locationId, day: day);
     }
   }
 
@@ -427,7 +524,7 @@ class NotificationService {
     final cb = onOpenTripRequest;
     if (pending != null && cb != null) {
       _pendingOpenTrip = null;
-      cb(pending.tripId, pending.locationId);
+      cb(pending.tripId, pending.locationId, pending.day);
     }
   }
 

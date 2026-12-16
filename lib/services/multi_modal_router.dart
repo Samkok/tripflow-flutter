@@ -5,9 +5,12 @@ import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../models/location_model.dart';
+import '../models/stop_hold.dart';
 import '../models/transit_fare.dart';
 import '../utils/routing_place_id.dart';
 import 'google_maps_service.dart';
+import 'hold_planner.dart';
+import 'timing_simulation.dart' show transitWait;
 
 /// One routed leg of an itinerary, in whatever mode the ladder (or the user)
 /// chose. `mode` ∈ drive | walk | bicycle | two_wheeler | transit | direct
@@ -436,6 +439,11 @@ class MultiModalRouter {
     required List<LocationModel> orderedStops,
     required String profile, // 'auto' | 'walk' | 'drive'
     required DateTime departureAnchor,
+    // How long the day stays at its origin before the first leg: the start
+    // stop's own visit when the day starts AT a stop still to see (the
+    // list's times count it). Zero for the phone's position or a stop
+    // already done. Transit departures are asked for from the end of it.
+    Duration originStay = Duration.zero,
     Map<String, String> legModeOverrides = const {},
     bool transitEnabled = true,
     // The user's "Max walk between stops" preference, in ROUTED meters.
@@ -457,6 +465,21 @@ class MultiModalRouter {
     // ends wherever the route does. (Callers also withhold [returnTo] when
     // OFF, so start-at-hotel days get no return leg either.)
     bool endAtAccommodation = true,
+    // A saved order (flow plan, step 2): route the stops exactly as given.
+    // No travel-time reordering, no far-point or accommodation ending:
+    // the order already says where the day ends. Loop home ([returnTo])
+    // still appends the ride back.
+    bool keepOrder = false,
+    // Stops held in place (flow plan, step 4), by location id: the first
+    // stop, the last, or at a set time. The other stops are ordered around
+    // them; see [_routeAroundHolds]. With [keepOrder] they move nothing,
+    // but a set time still times the clock: a stop reached early is
+    // waited for, as the list's times do.
+    Map<String, StopHold> holds = const {},
+    // Only the visit order: returns {'orderedStops': ...} once the stops
+    // are ordered, without routing the legs (the holds path orders the
+    // free stops this way, then routes the whole day once).
+    bool orderOnly = false,
     void Function(int done, int total)? onLegProgress,
   }) async {
     // The walk-always shortcut LOWERS with a small max-walk preference but
@@ -491,6 +514,31 @@ class MultiModalRouter {
     };
     final anchorMode = isCity ? 'walk' : 'drive';
 
+    // The clock leaves the origin once its own visit is over, as the day's
+    // times on the list do (timing_simulation.dart).
+    final leaveOrigin = departureAnchor.add(originStay);
+
+    if (!keepOrder && !orderOnly && holds.isNotEmpty) {
+      final around = await _routeAroundHolds(
+        origin: origin,
+        originId: originId,
+        originPlaceId: originPlaceId,
+        orderedStops: orderedStops,
+        holds: holds,
+        profile: profile,
+        departureAnchor: leaveOrigin,
+        legModeOverrides: legModeOverrides,
+        transitEnabled: transitEnabled,
+        maxWalkMeters: maxWalkMeters,
+        returnTo: returnTo,
+        finalStopId: finalStopId,
+        endAtAccommodation: endAtAccommodation,
+        isCity: isCity,
+        onLegProgress: onLegProgress,
+      );
+      if (around != null) return around;
+    }
+
     // 1) ORDER + route in one call: Google's optimizeWaypointOrder is a
     //    real travel-time TSP (roads, rivers, one-ways), replacing the old
     //    client heuristic whose within-cluster order was just the order the
@@ -508,12 +556,12 @@ class MultiModalRouter {
     // comes first in that sequence is the TSP destination; the rest are
     // appended as extra legs and resolved by the same per-leg ladder.
     LocationModel? finalStop;
-    if (finalStopId != null) {
+    if (finalStopId != null && !keepOrder) {
       final i = stops.indexWhere((s) => s.id == finalStopId);
       if (i != -1) finalStop = stops.removeAt(i);
     }
     LocationModel? endAcc;
-    if (endAtAccommodation) {
+    if (endAtAccommodation && !keepOrder) {
       // Hotel-change day with two accommodations: the one farther from the
       // start is where the night is spent.
       var bestIdx = -1;
@@ -573,7 +621,7 @@ class MultiModalRouter {
     // pins an explicit end; with a final stop the day is an open path to it
     // and the loop-home block appends the ride home afterwards.
     final closedTour = loopHome && pinnedDest == null;
-    if (!loopHome && pinnedDest == null && stops.length >= 2) {
+    if (!keepOrder && !loopHome && pinnedDest == null && stops.length >= 2) {
       var destIdx = 0;
       var destScore = double.negativeInfinity;
       for (var i = 0; i < stops.length; i++) {
@@ -587,7 +635,7 @@ class MultiModalRouter {
       stops.add(chosen);
     }
 
-    if (stops.length > 2 || (closedTour && stops.length == 2)) {
+    if (!keepOrder && (stops.length > 2 || (closedTour && stops.length == 2))) {
       // Closed tour: destination = home and EVERY stop is a free
       // intermediate, so Google solves the loop. Open day: the last stop
       // (final / accommodation / far point) is the pinned destination.
@@ -663,6 +711,11 @@ class MultiModalRouter {
       }
     }
 
+    if (orderOnly)
+      return {
+        'orderedStops': [...stops, ...tailRest]
+      };
+
     // Fallback chain (and the ≤2-stop case, where order is trivial): route
     // along the given order; anchor fails wholesale (drive in Venice / walk
     // across a bay) → try the opposite base mode before going leg-by-leg.
@@ -710,7 +763,14 @@ class MultiModalRouter {
 
     // 2+3) Resolve each leg. Cumulative clock feeds transit departures.
     final resolved = <LegRoute>[];
-    var clock = departureAnchor;
+    var clock = leaveOrigin;
+    final setMinutes = {
+      for (final e in holds.entries)
+        if (e.value.kind == HoldKind.time && e.value.minute != null)
+          e.key: e.value.minute!,
+    };
+    final dayStart = DateTime(
+        departureAnchor.year, departureAnchor.month, departureAnchor.day);
     for (var i = 0; i < legCount; i++) {
       final from = points[i];
       final to = points[i + 1];
@@ -854,11 +914,19 @@ class MultiModalRouter {
       leg ??= _directFallback(from, to);
       resolved.add(leg);
 
-      // Advance the clock: travel + the stop's dwell time.
-      final stay = stops[i].stayDuration;
+      // Advance the clock as the list's times do: a wait for the first
+      // ride, the travel, a wait for a set time reached early, then the
+      // stop's own stay (its real one, even zero; it used to be a flat
+      // hour when zero).
       clock = clock
-          .add(leg.duration)
-          .add(stay > Duration.zero ? stay : const Duration(minutes: 60));
+          .add(transitWait(leg.departureTime, leg.steps, clock))
+          .add(leg.duration);
+      final setMinute = setMinutes[stops[i].id];
+      if (setMinute != null) {
+        final due = dayStart.add(Duration(minutes: setMinute));
+        if (clock.isBefore(due)) clock = due;
+      }
+      clock = clock.add(stops[i].stayDuration);
       onLegProgress?.call(i + 1, legCount);
     }
 
@@ -917,5 +985,138 @@ class MultiModalRouter {
       // cards and travel-time attribution match the legs.
       'orderedStops': stops,
     };
+  }
+
+  /// Optimize with stops held in place (flow plan, step 4). Null when none
+  /// of [holds] is on the day, so the usual path runs.
+  ///
+  /// 1. The free stops are ordered from the held first stop (or the day's
+  ///    start) to the held last stop (or the stop the day ends at), as an
+  ///    ordinary Optimize would: one ordering call, no legs routed.
+  /// 2. The held first stop leads; the stop the day ends at comes right
+  ///    after the held last one.
+  /// 3. Stops held at a set time go where they are reached by their time
+  ///    ([insertTimedStops]), before the day's held end.
+  /// 4. The day is routed once along that order, as a saved order is.
+  static Future<Map<String, dynamic>?> _routeAroundHolds({
+    required LatLng origin,
+    required String originId,
+    String? originPlaceId,
+    required List<LocationModel> orderedStops,
+    required Map<String, StopHold> holds,
+    required String profile,
+    required DateTime departureAnchor,
+    required Map<String, String> legModeOverrides,
+    required bool transitEnabled,
+    required double maxWalkMeters,
+    LocationModel? returnTo,
+    String? finalStopId,
+    required bool endAtAccommodation,
+    required bool isCity,
+    void Function(int done, int total)? onLegProgress,
+  }) async {
+    LocationModel? first;
+    LocationModel? last;
+    final timed = <TimedStop<LocationModel>>[];
+    final rest = <LocationModel>[];
+    for (final s in orderedStops) {
+      final hold = holds[s.id];
+      if (hold?.kind == HoldKind.first && first == null) {
+        first = s;
+      } else if (hold?.kind == HoldKind.last && last == null) {
+        last = s;
+      } else if (hold?.kind == HoldKind.time) {
+        timed.add((stop: s, minute: hold!.minute!));
+      } else {
+        rest.add(s);
+      }
+    }
+    if (first == null && last == null && timed.isEmpty) return null;
+
+    // The stop the person said the day ends at stays the end; a held last
+    // stop comes just before it.
+    LocationModel? endStop;
+    if (finalStopId != null) {
+      final i = rest.indexWhere((s) => s.id == finalStopId);
+      if (i != -1) endStop = rest.removeAt(i);
+    }
+
+    // 1. The free stops in order.
+    final tail = last ?? endStop;
+    final toOrder = [...rest, if (tail != null) tail];
+    var ordered = toOrder;
+    if (toOrder.length >= 2) {
+      final res = await routeItinerary(
+        origin: first?.coordinates ?? origin,
+        originId: first?.id ?? originId,
+        originPlaceId: first != null ? routingPlaceId(first) : originPlaceId,
+        orderedStops: toOrder,
+        profile: profile,
+        departureAnchor: departureAnchor,
+        legModeOverrides: legModeOverrides,
+        transitEnabled: transitEnabled,
+        maxWalkMeters: maxWalkMeters,
+        returnTo: returnTo,
+        finalStopId: tail?.id,
+        endAtAccommodation: endAtAccommodation,
+        orderOnly: true,
+      );
+      final o = res['orderedStops'];
+      if (o is List<LocationModel> && o.length == toOrder.length) ordered = o;
+    }
+
+    // 2. The whole order.
+    final sequence = <LocationModel>[if (first != null) first, ...ordered];
+    if (last != null && endStop != null) {
+      sequence.insert(sequence.indexOf(last) + 1, endStop);
+    }
+
+    // 3. The timed stops, before the day's held end (its last stop, the
+    //    stop it ends at, or the stay it ends at).
+    if (timed.isNotEmpty) {
+      var maxSlot = sequence.length;
+      final ends = {if (last != null) last.id, if (endStop != null) endStop.id};
+      final i = sequence.indexWhere((s) => ends.contains(s.id));
+      if (i != -1) {
+        maxSlot = i;
+      } else if (endAtAccommodation &&
+          sequence.isNotEmpty &&
+          sequence.last.isAccommodation) {
+        maxSlot = sequence.length - 1;
+      }
+      final placed = insertTimedStops<LocationModel>(
+        sequence: sequence,
+        timed: timed,
+        origin: origin,
+        start: departureAnchor,
+        at: (s) => s.coordinates,
+        stay: (s) => s.stayDuration,
+        travel: (a, b) => estimateTravel(_meters(a, b), city: isCity),
+        minSlot: first != null ? 1 : 0,
+        maxSlot: maxSlot,
+      );
+      sequence
+        ..clear()
+        ..addAll(placed);
+    }
+
+    // 4. The day along that order.
+    return routeItinerary(
+      origin: origin,
+      originId: originId,
+      originPlaceId: originPlaceId,
+      orderedStops: sequence,
+      profile: profile,
+      departureAnchor: departureAnchor,
+      legModeOverrides: legModeOverrides,
+      transitEnabled: transitEnabled,
+      maxWalkMeters: maxWalkMeters,
+      returnTo: returnTo,
+      endAtAccommodation: endAtAccommodation,
+      keepOrder: true,
+      // Set times time the clock (the anchor already left the origin).
+      holds: holds,
+      onLegProgress: onLegProgress,
+    );
   }
 }

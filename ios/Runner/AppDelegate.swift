@@ -2,6 +2,7 @@ import AppTrackingTransparency
 import FBSDKCoreKit
 import Flutter
 import UIKit
+import UserNotifications
 import GoogleMaps
 import Firebase
 import app_links
@@ -30,6 +31,14 @@ import app_links
 
     // Initialize Google Maps with API key
     GMSServices.provideAPIKey("AIzaSyDuBPtEpO7gM7409RVrkTkXWimCKmNkgw8")
+
+    // Notifications shown and tapped reach every plugin that handles them:
+    // firebase_messaging (pushes) and flutter_local_notifications (morning
+    // reminders on trip days). With this app delegate as the notification
+    // centre's delegate, firebase_messaging leaves it in place and Flutter
+    // passes each call on to both.
+    UNUserNotificationCenter.current().delegate =
+      self as? UNUserNotificationCenterDelegate
 
     flutterEngine.run()
     GeneratedPluginRegistrant.register(with: flutterEngine)

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/trip.dart';
+import '../widgets/lines_kit.dart';
 import 'countries.dart';
 
 enum TripDateCheckResult {
@@ -174,41 +175,21 @@ Future<bool> ensureLocationsFitNewTripRange(
 
   if (outside.isEmpty) return true;
 
-  final fmt = DateFormat('MMM d, y');
+  final fmt = DateFormat('EEE d MMM');
   final rangeStr = (s != null && e != null)
-      ? '${fmt.format(s)} - ${fmt.format(e)}'
-      : (s != null ? 'starting ${fmt.format(s)}' : 'ending ${fmt.format(e!)}');
-
-  final result = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: const Row(
-        children: [
-          Icon(Icons.warning_amber_rounded, color: Colors.orange),
-          SizedBox(width: 12),
-          Expanded(child: Text('Locations outside new dates')),
-        ],
-      ),
-      content: Text(
-        '${outside.length} location${outside.length == 1 ? '' : 's'} '
-        'in "$tripName" ${outside.length == 1 ? 'is' : 'are'} scheduled '
-        'outside the new range ($rangeStr). They will stay on their current '
-        'dates. Update anyway?',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(ctx, true),
-          child: const Text('Update anyway'),
-        ),
-      ],
-    ),
+      ? '${fmt.format(s)} – ${fmt.format(e)}'
+      : (s != null ? 'from ${fmt.format(s)}' : 'until ${fmt.format(e!)}');
+  final n = outside.length;
+  return showLinesConfirm(
+    context,
+    eyebrow: 'New dates',
+    title: 'Places outside the dates',
+    message: '$n place${n == 1 ? '' : 's'} in "$tripName" '
+        '${n == 1 ? 'is' : 'are'} planned outside the new dates ($rangeStr). '
+        '${n == 1 ? 'It stays' : 'They stay'} on '
+        '${n == 1 ? 'its' : 'their'} current day.',
+    confirmLabel: 'Save the dates',
   );
-  return result == true;
 }
 
 /// Confirms with the user when an added location is in a different country
@@ -235,7 +216,10 @@ Future<bool> assertLocationInTripCountry(
   // manual-coord paths (no place_id, no reverse-geocode hit) would be
   // unreachable. We only block on a *known* mismatch.
   if (locationCountryCode == null) return true;
-  if (locationCountryCode.toUpperCase() == tripCode.toUpperCase()) return true;
+  // Any country the trip goes to fits (its main one and those added).
+  if (trip.countryCodes.contains(locationCountryCode.toUpperCase())) {
+    return true;
+  }
 
   final tripCountry = findCountryByCode(tripCode);
   final locationCountry = findCountryByCode(locationCountryCode);
@@ -271,4 +255,55 @@ Future<bool> assertLocationInTripCountry(
     ),
   );
   return false;
+}
+
+/// The add path's country question (flow plan 4.3, "Add a place" rule 5).
+/// Returns true when the place may be added: no trip, a trip without a
+/// country, a place whose country is unknown, a country the trip already
+/// goes to, or "Add anyway" in the dialog. On "Add anyway" [onAddCountry]
+/// runs with the place's country (upper-case) before this returns, so the
+/// trip goes to that country too and the question is not asked again.
+Future<bool> confirmPlaceCountry(
+  BuildContext context,
+  Trip? trip,
+  String? placeCountryCode, {
+  Future<void> Function(String code)? onAddCountry,
+}) async {
+  if (trip == null || trip.countryCode == null) return true;
+  if (placeCountryCode == null || placeCountryCode.isEmpty) return true;
+  final code = placeCountryCode.toUpperCase();
+  if (trip.countryCodes.contains(code)) return true;
+
+  final place = findCountryByCode(code)?.name ?? code;
+  final tripCountries = [
+    for (final c in trip.countryCodes) findCountryByCode(c)?.name ?? c,
+  ];
+  final goes = tripCountries.length == 1
+      ? tripCountries.single
+      : '${tripCountries.sublist(0, tripCountries.length - 1).join(', ')} '
+          'and ${tripCountries.last}';
+  final add = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Add anyway?'),
+      content: Text(
+        'This place is in $place. "${trip.name}" goes to $goes. Adding it '
+        'adds $place to the trip.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('add-anyway'),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Add anyway'),
+        ),
+      ],
+    ),
+  );
+  if (add != true) return false;
+  await onAddCountry?.call(code);
+  return true;
 }

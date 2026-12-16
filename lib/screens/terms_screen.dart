@@ -3,7 +3,6 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:voyza/core/measurement_config.dart';
-import 'package:voyza/widgets/rotating_globe_background.dart';
 
 class TermsScreen extends StatelessWidget {
   const TermsScreen({super.key});
@@ -19,7 +18,6 @@ class TermsScreen extends StatelessWidget {
         Positioned.fill(
           child: ColoredBox(
             color: Theme.of(context).scaffoldBackgroundColor,
-            child: const RotatingGlobeBackground(),
           ),
         ),
         Scaffold(

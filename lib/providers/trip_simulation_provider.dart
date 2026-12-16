@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/day_route_summary.dart' show dayStartMinute;
+import '../models/stop_hold.dart';
 import '../services/timing_simulation.dart';
+import '../utils/trip_times.dart';
+import 'day_plan_provider.dart';
 import 'map_ui_state_provider.dart';
+import 'trip_listener_provider.dart';
 import 'trip_provider.dart';
 import 'trip_day_labeler_provider.dart';
 
@@ -21,24 +26,34 @@ final tripStartTimeOverrideProvider = StateProvider<TimeOfDay?>((ref) => null);
 /// not a rounded now). If they want a different anchor they pick one
 /// explicitly (writes [tripStartTimeOverrideProvider]); the Start-at card's
 /// "Reset to now" clears the override back to this default.
+///
+/// A day's saved start (its plan's start_minute, flow plan step 3) comes
+/// between the two: an editor's pick is saved there, so it is remembered
+/// and shared; the session override is what a view-only member picks.
 final effectiveTripStartTimeProvider = Provider<DateTime>((ref) {
   final selectedDate = ref.watch(selectedDateProvider);
   final override = ref.watch(tripStartTimeOverrideProvider);
+  final saved =
+      ref.watch(selectedDayPlanProvider.select((p) => p?.startMinute));
 
-  final TimeOfDay resolved;
-  if (override != null) {
-    resolved = override;
-  } else {
-    final now = DateTime.now();
-    resolved = TimeOfDay(hour: now.hour, minute: now.minute);
-  }
+  // The same start the day's heading and the trip page use: a future day
+  // starts when Auto-plan would start it, not at the current clock time.
+  final minute = dayStartMinute(
+    planStart: saved,
+    sessionStart:
+        override == null ? null : override.hour * 60 + override.minute,
+    now: DateTime.now(),
+    day: selectedDate,
+    arrivalStart: arrivalDayStart(
+        ref.watch(realtimeActiveTripProvider).valueOrNull, selectedDate),
+  );
 
   return DateTime(
     selectedDate.year,
     selectedDate.month,
     selectedDate.day,
-    resolved.hour,
-    resolved.minute,
+    minute ~/ 60,
+    minute % 60,
   );
 });
 
@@ -61,7 +76,11 @@ final tripSimulationProvider = Provider<TimingSimulationResult?>((ref) {
   if (selectedDay.isBefore(today)) return null;
 
   // No dates yet → no weekday → opening-hours warnings would be guesses.
-  if (ref.watch(activeTripDayLabelerProvider).tbd) return null;
+  // Stops held at a set time (flow plan, step 4) are still checked: a
+  // clock time needs no weekday.
+  final setTimes = ref.watch(daySetTimesProvider);
+  final tbd = ref.watch(activeTripDayLabelerProvider).tbd;
+  if (tbd && setTimes.isEmpty) return null;
 
   // Point-to-point previews ("route from A to B") aren't a plan for the
   // day — timing warnings there are noise, so no simulation runs at all.
@@ -81,7 +100,20 @@ final tripSimulationProvider = Provider<TimingSimulationResult?>((ref) {
     startWallTime: startWall,
     orderedStops: routable,
     legDetails: legDetails,
+    setTimes: setTimes,
+    checkHours: !tbd,
   );
+});
+
+/// The map day's stops held at a set time: minutes after midnight by
+/// location id (flow plan, step 4).
+final daySetTimesProvider = Provider<Map<String, int>>((ref) {
+  final holds = holdsOf(ref.watch(selectedDayPlanProvider));
+  if (holds.isEmpty) return const {};
+  return {
+    for (final e in holds.entries)
+      if (e.value.kind == HoldKind.time) e.key: e.value.minute!,
+  };
 });
 
 /// Stop IDs whose timing warning the user has explicitly accepted via

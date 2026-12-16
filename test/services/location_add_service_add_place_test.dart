@@ -136,8 +136,9 @@ void main() {
     expect(row.name, 'Din Tai Fung');
     expect(h.trips.routeClears, 1, reason: 't1 is the trip on the map');
     await _letTheNudgeLand(tester);
-    expect(find.textContaining('First place saved'), findsOneWidget,
-        reason: 'the first place points at Optimize, Pro or not');
+    expect(find.textContaining('First place saved'), findsNothing,
+        reason: 'one prompt at a time: the add sheet confirms with its own '
+            'toast (Change, Undo), the trip page offers the map');
   });
 
   testWidgets(

@@ -65,7 +65,7 @@ void main() {
     expect(find.text('Plan your next trip in four steps.'), findsOneWidget);
     expect(find.byKey(const Key('getting-started-createTrip')), findsOneWidget);
     // Its Create a trip is the page's only one.
-    expect(find.text('Add trip'), findsNothing);
+    expect(find.byKey(const Key('trips-new-trip')), findsNothing);
     await _settleTimers(tester);
   });
 
@@ -76,7 +76,7 @@ void main() {
         const ChecklistState(
             loaded: true, done: {ChecklistStep.createTrip}, skipped: true));
     expect(find.byKey(const Key('getting-started-card')), findsOneWidget);
-    expect(find.text('Add trip'), findsNothing);
+    expect(find.byKey(const Key('trips-new-trip')), findsNothing);
     await _settleTimers(tester);
   });
 
@@ -84,8 +84,8 @@ void main() {
       (tester) async {
     await _pumpTrips(tester, [_tokyo], allDone);
     expect(find.byKey(const Key('getting-started-card')), findsNothing);
-    expect(find.text('Tokyo'), findsWidgets);
-    expect(find.text('Add trip'), findsOneWidget);
+    expect(find.text('TOKYO'), findsWidgets);
+    expect(find.byKey(const Key('trips-new-trip')), findsOneWidget);
     await _settleTimers(tester);
   });
 }

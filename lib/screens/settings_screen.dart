@@ -6,13 +6,10 @@ import 'package:geolocator/geolocator.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart' as ph;
 import 'package:url_launcher/url_launcher.dart';
-import 'package:voyza/core/theme.dart';
-import 'package:voyza/providers/theme_provider.dart';
-import 'package:voyza/providers/onboarding_provider.dart';
 import 'package:voyza/screens/terms_screen.dart';
 import 'package:voyza/services/review_prompt_service.dart';
+import 'package:voyza/widgets/appearance_picker.dart';
 import 'package:voyza/widgets/app_toast.dart';
-import 'package:voyza/widgets/rotating_globe_background.dart';
 
 import '../providers/auth_provider.dart';
 import '../providers/email_verified_provider.dart';
@@ -32,6 +29,11 @@ import '../widgets/email_verify_banner.dart';
 import '../widgets/logout_confirmation_dialog.dart';
 import '../widgets/delete_account_dialog.dart';
 import '../widgets/pro_status_row.dart';
+import '../core/lines.dart';
+import '../providers/passport_provider.dart';
+import '../services/celebrations_prefs.dart';
+import '../services/analytics_service.dart';
+import '../widgets/passport_card.dart';
 import 'change_email_screen.dart';
 import 'login_screen.dart';
 import 'profile_screen.dart';
@@ -39,193 +41,91 @@ import 'referral_screen.dart';
 import 'security_screen.dart';
 import 'signup_screen.dart';
 import '../services/social_auth_service.dart';
-import '../widgets/google_logo.dart';
+import '../widgets/lines_settings.dart';
+import '../widgets/social_sign_in_buttons.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final themeMode = ref.watch(themeProvider);
-
-    return Stack(
-      children: [
-        // Ambient rotating globe behind the whole page (the translucent
-        // cards let it show through). Paused while this tab is offstage.
-        Positioned.fill(
-          child: ColoredBox(
-            color: Theme.of(context).colorScheme.surface,
-            child: RotatingGlobeBackground(
-              animate: ref.watch(selectedTabIndexProvider) == 2,
-            ),
-          ),
-        ),
-        Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            title: const Text('Settings'),
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            centerTitle: true,
-          ),
-          body: ListView(
-            padding: const EdgeInsets.all(16.0),
-            children: [
-              // The one subscription surface: free, trial or Pro, one row.
-              const ProStatusRow(),
-              const SizedBox(height: 16),
-
-              // Profile Section
-              _buildSectionHeader(context, 'Profile'),
-              _buildProfileCard(context, ref),
-              // Unverified-email nudge — renders nothing when verified,
-              // signed out, or dismissed.
-              const EmailVerifyBanner(),
-              const SizedBox(height: 24),
-
-              // Invite friends — referral program (signed-in users only).
-              // Top of the page (owner call): the growth surface leads.
-              if (ref.watch(currentUserProvider) != null) ...[
-                _buildSectionHeader(context, 'Invite friends'),
-                _buildInviteFriendsTile(context, ref),
-                const SizedBox(height: 24),
-              ],
-
-              // Security Section (only for signed-in users)
-              if (ref.watch(currentUserProvider) != null) ...[
-                _buildSectionHeader(context, 'Security'),
-                // A Google / Apple-only account has no password to change
-                // and its email belongs to that provider: one line saying
-                // how it signs in instead.
-                if (_signInMethods(ref).hasPassword) ...[
-                  _buildSecurityTile(context),
-                  const SizedBox(height: 12),
-                  _buildEmailTile(context, ref),
-                ] else
-                  _buildSignInMethodTile(context, ref),
-                const SizedBox(height: 24),
-              ],
-
-              // Preferences Section
-              _buildSectionHeader(context, 'Preferences'),
-              _buildThemeTile(context, ref, themeMode),
-              const SizedBox(height: 12),
-              const _NotificationTile(),
-              const SizedBox(height: 12),
-              const _LocationTile(),
-              const SizedBox(height: 12),
-              const _ArrivalRadiusTile(),
-              const SizedBox(height: 12),
-              const _IncludeCurrentInFitTile(),
-              const SizedBox(height: 12),
-              // One switch today; two (usage analytics, ads measurement)
-              // in builds that measure advertising.
-              if (MeasurementConfig.adsMeasurement)
-                const MeasurementSettingsTiles()
-              else
-                const _AnalyticsTile(),
-              const SizedBox(height: 24),
-
-              // About Section
-              _buildSectionHeader(context, 'About'),
-              _buildTermsTile(context),
-              const SizedBox(height: 12),
-              _buildPrivacyTile(context),
-              const SizedBox(height: 12),
-              _buildRateTile(context),
-              const SizedBox(height: 12),
-              _buildFeedbackTile(context),
-              const SizedBox(height: 12),
-              const _VersionLine(),
-              const SizedBox(height: 12),
-
-              // Danger Zone - only show for authenticated users
-              if (ref.watch(currentUserProvider) != null) ...[
-                _buildDangerSection(context, ref),
-                const SizedBox(height: 100),
-              ] else
-                const SizedBox(height: 100),
+    final p = LinesPalette.of(context);
+    final signedIn = ref.watch(currentUserProvider) != null;
+    return Scaffold(
+      backgroundColor: p.surface,
+      body: SafeArea(
+        bottom: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 110),
+          children: [
+            // The You tab (Lines board "B · You"): the passport on top,
+            // then keeping it (guests), Pro, and the settings in groups.
+            const _YouHeader(),
+            const SizedBox(height: 16),
+            const _PassportSection(),
+            const SizedBox(height: 14),
+            if (!signedIn) ...[
+              const _KeepTripsBox(),
+              const SizedBox(height: 14),
             ],
-          ),
-        ),
-      ],
-    );
-  }
+            // The one subscription surface: free, trial or Pro, one row.
+            const ProStatusRow(),
 
-  Widget _buildSectionHeader(BuildContext context, String title) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12.0, left: 4.0),
-      child: Text(
-        title,
-        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              color: Theme.of(context).colorScheme.primary,
-              fontWeight: FontWeight.bold,
-            ),
+            if (signedIn) ...[
+              const LinesSettingsGroup('Account'),
+              _buildAccountRow(context, ref),
+              // Unverified-email nudge — renders nothing when verified or
+              // dismissed.
+              const EmailVerifyBanner(),
+              _buildInviteFriendsRow(context, ref),
+              // A Google / Apple-only account has no password to change and
+              // its email belongs to that provider: one line saying how it
+              // signs in instead.
+              if (_signInMethods(ref).hasPassword) ...[
+                _buildPasswordRow(context),
+                _buildEmailRow(context, ref),
+              ] else
+                _buildSignInMethodRow(context, ref),
+              _buildSignOutRow(context, ref),
+            ],
+
+            const LinesSettingsGroup('Look and map'),
+            const _AppearanceRow(),
+            const _LocationTile(),
+            const _ArrivalRadiusTile(),
+            const _IncludeCurrentInFitTile(),
+
+            const LinesSettingsGroup('Alerts'),
+            const _NotificationTile(),
+            const _CelebrationsTile(),
+
+            const LinesSettingsGroup('Privacy'),
+            // One switch today; two (usage analytics, ads measurement) in
+            // builds that measure advertising.
+            if (MeasurementConfig.adsMeasurement)
+              const MeasurementSettingsTiles()
+            else
+              const _AnalyticsTile(),
+
+            const LinesSettingsGroup('About'),
+            _buildRateRow(context),
+            _buildFeedbackRow(context),
+            _buildTermsRow(context),
+            _buildPrivacyRow(context),
+            if (signedIn) _buildDeleteRow(context, ref),
+            const SizedBox(height: 14),
+            const _VersionLine(),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildProfileCard(BuildContext context, WidgetRef ref) {
-    final currentUser = ref.watch(currentUserProvider);
-
-    if (currentUser == null) {
-      return Container(
-        decoration: BoxDecoration(
-          color: Theme.of(context).cardColor.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
-            ),
-          ],
-          border: Border.all(
-            color: Theme.of(context).dividerColor.withValues(alpha: 0.1),
-          ),
-        ),
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          children: [
-            Text(
-              'Sign in to sync your trips',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                            builder: (context) => const LoginScreen()),
-                      );
-                    },
-                    child: const Text('Sign In'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                            builder: (context) => const SignupScreen()),
-                      );
-                    },
-                    child: const Text('Sign Up'),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
-    }
-
-    // Name from the profile row (may still be loading — email leads until
-    // it arrives); verified badge from VoyZa's own OTP layer.
+  /// The person: name (once the profile row arrives) or email, opening the
+  /// profile.
+  Widget _buildAccountRow(BuildContext context, WidgetRef ref) {
+    final p = LinesPalette.of(context);
+    final user = ref.watch(currentUserProvider);
     final profile = ref.watch(userProfileProvider).valueOrNull;
     final fullName = [profile?.firstName, profile?.lastName]
         .whereType<String>()
@@ -233,224 +133,67 @@ class SettingsScreen extends ConsumerWidget {
         .where((s) => s.isNotEmpty)
         .join(' ');
     final emailVerified = ref.watch(emailVerifiedProvider).valueOrNull == true;
-    final email = currentUser.email ?? 'User';
-
-    return GestureDetector(
+    final email = user?.email ?? '';
+    final sub = [
+      if (fullName.isNotEmpty && email.isNotEmpty) email,
+      emailVerified ? 'Verified · syncing' : 'Syncing',
+    ].join(' · ');
+    return LinesSettingsRow(
+      key: const ValueKey('settings-account'),
+      icon: Icons.person_outline_rounded,
+      tile: p.day(1),
+      label:
+          fullName.isNotEmpty ? fullName : (email.isEmpty ? 'Account' : email),
+      sub: sub,
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const ProfileScreen()),
       ),
-      child: Container(
-        decoration: BoxDecoration(
-          color: Theme.of(context).cardColor.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
-            ),
-          ],
-          border: Border.all(
-            color: Theme.of(context).dividerColor.withValues(alpha: 0.1),
-          ),
-        ),
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                CircleAvatar(
-                  radius: 30,
-                  backgroundColor: AppTheme.primaryColor,
-                  child: Text(
-                    (fullName.isNotEmpty ? fullName : email)
-                        .substring(0, 1)
-                        .toUpperCase(),
-                    style: const TextStyle(
-                      fontSize: 24,
-                      color: Colors.black,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (fullName.isNotEmpty) ...[
-                        Text(
-                          fullName,
-                          style:
-                              Theme.of(context).textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 2),
-                      ],
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              email,
-                              style: fullName.isNotEmpty
-                                  ? Theme.of(context)
-                                      .textTheme
-                                      .bodyMedium
-                                      ?.copyWith(
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .onSurfaceVariant,
-                                      )
-                                  : Theme.of(context)
-                                      .textTheme
-                                      .titleMedium
-                                      ?.copyWith(
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          if (emailVerified) ...[
-                            const SizedBox(width: 4),
-                            Icon(
-                              Icons.verified_rounded,
-                              size: 16,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Account Sync Active',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              color: Colors.green,
-                            ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () async {
-                  final shouldLogout = await showDialog<bool>(
-                    context: context,
-                    builder: (context) => const LogoutConfirmationDialog(),
-                  );
-
-                  if (shouldLogout == true) {
-                    // Clear cached data BEFORE signing out so the brief
-                    // window between auth tear-down and navigator swap
-                    // doesn't re-render stale trip/location data.
-                    ref.invalidate(sharedTripsProvider);
-                    ref.invalidate(userTripsProvider);
-                    ref.invalidate(tripProvider);
-
-                    // Kick off subscription reinit in parallel — it
-                    // doesn't gate navigation, so awaiting it just adds
-                    // perceived sign-out latency.
-                    ref.read(subscriptionProvider.notifier).reinitialize();
-
-                    // signOut now finishes in ~100–300 ms (local clears
-                    // only; network cleanups fire-and-forget). The
-                    // `signedOut` event triggers main.dart's listener
-                    // which swaps to LoginScreen.
-                    await ref.read(authServiceProvider).signOut();
-                  }
-                },
-                icon: const Icon(Icons.logout),
-                label: const Text('Sign Out'),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
-  Widget _buildThemeTile(
-      BuildContext context, WidgetRef ref, ThemeMode themeMode) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: SwitchListTile(
-        title: const Text('Dark Mode'),
-        subtitle: const Text('Toggle app appearance'),
-        secondary: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(
-            themeMode == ThemeMode.dark ? Icons.dark_mode : Icons.light_mode,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        ),
-        value: themeMode == ThemeMode.dark,
-        onChanged: (value) {
-          ref.read(themeProvider.notifier).toggleTheme();
-        },
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
-      ),
+  Widget _buildSignOutRow(BuildContext context, WidgetRef ref) {
+    final p = LinesPalette.of(context);
+    return LinesSettingsRow(
+      key: const ValueKey('settings-sign-out'),
+      icon: Icons.logout_rounded,
+      tile: p.quiet,
+      label: 'Sign out',
+      onTap: () async {
+        final shouldLogout = await showDialog<bool>(
+          context: context,
+          builder: (context) => const LogoutConfirmationDialog(),
+        );
+
+        if (shouldLogout == true) {
+          // Clear cached data BEFORE signing out so the brief window
+          // between auth tear-down and navigator swap doesn't re-render
+          // stale trip/location data.
+          ref.invalidate(sharedTripsProvider);
+          ref.invalidate(userTripsProvider);
+          ref.invalidate(tripProvider);
+
+          // Kick off subscription reinit in parallel — it doesn't gate
+          // navigation, so awaiting it just adds perceived sign-out
+          // latency.
+          ref.read(subscriptionProvider.notifier).reinitialize();
+
+          // signOut finishes in ~100–300 ms (local clears only; network
+          // cleanups fire-and-forget). The `signedOut` event triggers
+          // main.dart's listener which swaps to LoginScreen.
+          await ref.read(authServiceProvider).signOut();
+        }
+      },
     );
   }
 
-  Widget _buildSecurityTile(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: ListTile(
-        onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const SecurityScreen()),
-          );
-        },
-        leading: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(
-            Icons.lock_outline_rounded,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        ),
-        title: const Text('Change Password'),
-        subtitle: const Text('Update your account password'),
-        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
+  Widget _buildPasswordRow(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return LinesSettingsRow(
+      icon: Icons.lock_outline_rounded,
+      tile: p.day(1),
+      label: 'Change password',
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const SecurityScreen()),
       ),
     );
   }
@@ -467,401 +210,158 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 
-  /// Security row for an account without a password (Google / Apple only).
-  Widget _buildSignInMethodTile(BuildContext context, WidgetRef ref) {
+  /// Security line for an account without a password (Google / Apple only).
+  Widget _buildSignInMethodRow(BuildContext context, WidgetRef ref) {
+    final p = LinesPalette.of(context);
     final methods = _signInMethods(ref);
     final label = methods.google && methods.apple
         ? 'Google or Apple'
         : methods.apple
             ? 'Apple'
             : 'Google';
+    return LinesSettingsRow(
+      icon:
+          methods.apple && !methods.google ? Icons.apple : Icons.login_rounded,
+      tile: p.quiet,
+      label: 'Signed in with $label',
+      sub: 'No password on this account',
+    );
+  }
+
+  /// Change email, next to Change password.
+  Widget _buildEmailRow(BuildContext context, WidgetRef ref) {
+    final p = LinesPalette.of(context);
     final email = ref.watch(currentUserProvider)?.email ?? '';
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: ListTile(
-        leading: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: methods.apple && !methods.google
-              ? Icon(Icons.apple, color: Theme.of(context).colorScheme.primary)
-              : const GoogleLogo(size: 22),
-        ),
-        title: Text('Signed in with $label'),
-        subtitle: Text(
-          email.isEmpty
-              ? 'No password on this account'
-              : '$email · no password on this account',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
+    return LinesSettingsRow(
+      icon: Icons.alternate_email_rounded,
+      tile: p.day(1),
+      label: 'Change email',
+      sub: email.isEmpty ? 'Move this account to a new email' : email,
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const ChangeEmailScreen()),
       ),
     );
   }
 
-  /// Change-email entry, surfaced next to Change Password so all account
-  /// credentials live under one Security section.
-  Widget _buildEmailTile(BuildContext context, WidgetRef ref) {
-    final email = ref.watch(currentUserProvider)?.email ?? '';
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: ListTile(
-        onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const ChangeEmailScreen()),
-          );
-        },
-        leading: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(
-            Icons.alternate_email_rounded,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        ),
-        title: const Text('Change Email'),
-        subtitle: Text(
-          email.isEmpty ? 'Move this account to a new email' : email,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildInviteFriendsTile(BuildContext context, WidgetRef ref) {
+  Widget _buildInviteFriendsRow(BuildContext context, WidgetRef ref) {
+    final p = LinesPalette.of(context);
     // Mirror the referral screen's banked-months card: when the user has
-    // earned months parked behind an active paid plan, this tile says so
+    // earned months parked behind an active paid plan, this row says so
     // instead of the generic pitch.
     final monthsBanked = ref.watch(referralMonthsBankedProvider);
-    const bankedColor = Color(0xFF38BDF8);
     final banked = monthsBanked > 0;
-
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: ListTile(
-        onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (context) => const ReferralScreen()),
-          );
-        },
-        leading: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: banked
-                ? bankedColor.withValues(alpha: 0.12)
-                : Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(
-            banked ? Icons.savings_rounded : Icons.card_giftcard_rounded,
-            color: banked ? bankedColor : Theme.of(context).colorScheme.primary,
-          ),
-        ),
-        title: const Text('Invite friends'),
-        subtitle: Text(
-          banked
-              ? (monthsBanked == 1
-                  ? '1 free month banked — starts when your plan ends'
-                  : '$monthsBanked free months banked — start when your plan ends')
-              : 'Give a month of Pro, get a month free',
-          style: banked
-              ? const TextStyle(color: bankedColor, fontWeight: FontWeight.w600)
-              : null,
-        ),
-        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+    return LinesSettingsRow(
+      key: const ValueKey('settings-invite'),
+      icon: banked ? Icons.savings_outlined : Icons.card_giftcard_rounded,
+      tile: p.day(6),
+      label: 'Invite friends',
+      sub: banked
+          ? (monthsBanked == 1
+              ? '1 free month banked, starts when your plan ends'
+              : '$monthsBanked free months banked, start when your plan ends')
+          : 'Give a month of Pro, get a month free',
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (context) => const ReferralScreen()),
       ),
     );
   }
 
-  Widget _buildTermsTile(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: ListTile(
-        onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (context) => const TermsScreen()),
-          );
-        },
-        leading: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(
-            Icons.description_outlined,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        ),
-        title: const Text('Terms & Conditions'),
-        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
+  Widget _buildTermsRow(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return LinesSettingsRow(
+      icon: Icons.description_outlined,
+      tile: p.quiet,
+      label: 'Terms',
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (context) => const TermsScreen()),
       ),
     );
   }
 
-  Widget _buildPrivacyTile(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: ListTile(
-        onTap: () async {
-          final uri = Uri.parse('https://voyza.xtremon.com/privacy');
-          if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-            if (context.mounted) {
-              AppToast.error(context, 'Could not open the privacy policy.');
-            }
+  Widget _buildPrivacyRow(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return LinesSettingsRow(
+      icon: Icons.lock_outline_rounded,
+      tile: p.quiet,
+      label: 'Privacy policy',
+      onTap: () async {
+        final uri = Uri.parse('https://voyza.xtremon.com/privacy');
+        if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+          if (context.mounted) {
+            AppToast.error(context, 'Could not open the privacy policy.');
           }
-        },
-        leading: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(
-            Icons.privacy_tip_outlined,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        ),
-        title: const Text('Privacy Policy'),
-        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
-      ),
+        }
+      },
     );
   }
 
-  Widget _buildRateTile(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: ListTile(
-        onTap: () async {
-          final shown =
-              await ReviewPromptService.instance.requestReviewManually();
-          if (!shown && context.mounted) {
-            // The OS may silently no-op (e.g. Apple annual cap, Simulator,
-            // sideloaded build). Surface a small hint so the tap doesn't
-            // look broken.
-            AppToast.info(
+  Widget _buildRateRow(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return LinesSettingsRow(
+      icon: Icons.star_outline_rounded,
+      tile: p.day(3),
+      label: 'Rate VoyZa',
+      onTap: () async {
+        final shown =
+            await ReviewPromptService.instance.requestReviewManually();
+        if (!shown && context.mounted) {
+          // The OS may silently no-op (e.g. Apple annual cap, Simulator,
+          // sideloaded build). Surface a small hint so the tap doesn't
+          // look broken.
+          AppToast.info(
+            context,
+            'Thanks! The rating prompt is unavailable right now — '
+            'please try again later.',
+          );
+        }
+      },
+    );
+  }
+
+  Widget _buildFeedbackRow(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return LinesSettingsRow(
+      icon: Icons.mail_outline_rounded,
+      tile: p.day(5),
+      label: 'Send feedback',
+      sub: 'Report a bug or suggest a feature',
+      onTap: () async {
+        final uri = Uri(
+          scheme: 'mailto',
+          path: 'hengsamkok76@gmail.com',
+          queryParameters: {'subject': 'VoyZa Feedback'},
+        );
+        try {
+          final ok = await launchUrl(uri);
+          if (!ok && context.mounted) {
+            AppToast.warning(
               context,
-              'Thanks! The rating prompt is unavailable right now — '
-              'please try again later.',
+              'No mail app available. Email us at hengsamkok76@gmail.com',
             );
           }
-        },
-        leading: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(
-            Icons.star_outline_rounded,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        ),
-        title: const Text('Rate VoyZa'),
-        subtitle: const Text('Enjoying the app? Leave a quick review'),
-        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFeedbackTile(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: ListTile(
-        onTap: () async {
-          final uri = Uri(
-            scheme: 'mailto',
-            path: 'hengsamkok76@gmail.com',
-            queryParameters: {'subject': 'VoyZa Feedback'},
-          );
-          try {
-            final ok = await launchUrl(uri);
-            if (!ok && context.mounted) {
-              AppToast.warning(
-                context,
-                'No mail app available. Email us at hengsamkok76@gmail.com',
-              );
-            }
-          } catch (_) {
-            if (context.mounted) {
-              AppToast.error(
-                context,
-                'Could not open mail. Email us at hengsamkok76@gmail.com',
-              );
-            }
+        } catch (_) {
+          if (context.mounted) {
+            AppToast.error(
+              context,
+              'Could not open mail. Email us at hengsamkok76@gmail.com',
+            );
           }
-        },
-        leading: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(
-            Icons.mail_outline_rounded,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        ),
-        title: const Text('Send Feedback'),
-        subtitle: const Text('Report a bug or suggest a feature'),
-        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
-      ),
+        }
+      },
     );
   }
 
-  Widget _buildDangerSection(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12.0, left: 4.0),
-          child: Text(
-            'Danger Zone',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.bold,
-              color: Colors.red,
-            ),
-          ),
-        ),
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: Colors.red.withValues(alpha: 0.05),
-            border: Border.all(color: Colors.red.withValues(alpha: 0.3)),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.warning_rounded,
-                      color: Colors.red, size: 20),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Delete Account',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: Colors.red,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Permanently delete your account and all associated data. This action cannot be undone.',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: () => _showDeleteAccountDialog(context, ref),
-                  icon: const Icon(Icons.delete_forever),
-                  label: const Text('Delete My Account'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.red,
-                    side: const BorderSide(color: Colors.red),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
+  /// Delete account: the last row, in red, behind the confirm dialog.
+  Widget _buildDeleteRow(BuildContext context, WidgetRef ref) {
+    final p = LinesPalette.of(context);
+    return LinesSettingsRow(
+      key: const ValueKey('settings-delete-account'),
+      icon: Icons.delete_outline_rounded,
+      tile: p.error,
+      label: 'Delete account',
+      labelColor: p.error,
+      sub: 'Your account and all its data, for good',
+      onTap: () => _showDeleteAccountDialog(context, ref),
     );
   }
 
@@ -1057,36 +557,17 @@ class _LocationTileState extends State<_LocationTile>
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: SwitchListTile(
-        title: const Text('Location Access'),
-        subtitle: const Text('Used for map and nearby search'),
-        secondary: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(
-            _enabled ? Icons.location_on_rounded : Icons.location_off_outlined,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        ),
-        value: _enabled,
-        onChanged: _loading ? null : _onToggle,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      ),
+    final p = LinesPalette.of(context);
+    return LinesSettingsRow(
+      key: const ValueKey('settings-location'),
+      icon: _enabled ? Icons.location_on_outlined : Icons.location_off_outlined,
+      tile: p.day(2),
+      label: 'Location',
+      sub: 'For the map and Nearby',
+      trailing: LinesSettingsValue(_enabled ? 'Allowed' : 'Off'),
+      // Allowed: the system settings (it cannot be revoked from here).
+      // Off: the system question, or the settings once refused for good.
+      onTap: _loading ? null : () => _onToggle(!_enabled),
     );
   }
 }
@@ -1192,37 +673,18 @@ class _NotificationTileState extends State<_NotificationTile>
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: SwitchListTile(
-        title: const Text('Push Notifications'),
-        subtitle: const Text('Trip invites and activity alerts'),
-        secondary: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(
-            _enabled
-                ? Icons.notifications_rounded
-                : Icons.notifications_off_outlined,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        ),
+    final p = LinesPalette.of(context);
+    return LinesSettingsRow(
+      key: const ValueKey('settings-notifications'),
+      icon: _enabled
+          ? Icons.notifications_none_rounded
+          : Icons.notifications_off_outlined,
+      tile: p.day(0),
+      label: 'Notifications',
+      sub: 'Invites and trip activity',
+      trailing: Switch(
         value: _enabled,
         onChanged: _loading ? null : _onToggle,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
     );
   }
@@ -1242,6 +704,195 @@ class _NotificationTileState extends State<_NotificationTile>
 
 /// Settings toggle for analytics consent. Reflects the effective state
 /// (EU/UK/CH default OFF; elsewhere ON) and lets the user opt in/out anytime.
+/// "YOU" with the person's first name on the right, over a rule.
+class _YouHeader extends ConsumerWidget {
+  const _YouHeader();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final lines = LinesPalette.of(context);
+    final me = ref.watch(currentUserIdProvider);
+    final name = me == null
+        ? null
+        : ref.watch(userProfileByIdProvider(me)).valueOrNull?.firstName;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Text('YOU', style: LinesType.title(lines.ink, size: 46)),
+            ),
+            if (name != null && name.trim().isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(name.trim(),
+                    style: LinesType.body(lines.ink,
+                        size: 15, weight: FontWeight.w600)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Container(height: 3, color: lines.actionLine),
+      ],
+    );
+  }
+}
+
+/// The passport; for guests, a line saying an account keeps it.
+class _PassportSection extends ConsumerWidget {
+  const _PassportSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return PassportCard(
+      passport: ref.watch(passportProvider),
+      isPro: ref.watch(isProProvider),
+      onThisPhone: ref.watch(currentUserProvider) == null,
+    );
+  }
+}
+
+/// Signed out: the trips and the passport live only on this phone. An
+/// account keeps them (Lines board "B · You").
+class _KeepTripsBox extends StatelessWidget {
+  const _KeepTripsBox();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    void open(Widget screen) =>
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+    TextStyle link(Color c) =>
+        LinesType.body(c, size: 15, weight: FontWeight.w600)
+            .copyWith(decoration: TextDecoration.underline, decorationColor: c);
+    return Container(
+      key: const ValueKey('settings-keep-trips'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: p.pale,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('NOT SIGNED IN',
+              style: LinesType.eyebrow(p.actionText, size: 12)),
+          const SizedBox(height: 6),
+          Text('KEEP YOUR TRIPS SAFE', style: LinesType.title(p.ink, size: 28)),
+          const SizedBox(height: 8),
+          Text(
+            'Your trips and your passport live only on this phone. An '
+            'account keeps them if you lose or change it, and lets friends '
+            'plan with you.',
+            style: LinesType.body(p.quiet, size: 15),
+          ),
+          const SizedBox(height: 14),
+          if (SocialSignInButtons.anyAvailable)
+            SocialSignInButtons(
+              source: 'settings',
+              // Signed in: this tab redraws as the account's own.
+              onSignedIn: (_) {},
+            )
+          else
+            SizedBox(
+              height: 50,
+              child: ElevatedButton(
+                onPressed: () => open(const SignupScreen()),
+                child: Text('CREATE ACCOUNT',
+                    style: LinesType.button(p.onAction, size: 17)),
+              ),
+            ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              if (SocialSignInButtons.anyAvailable)
+                InkWell(
+                  key: const ValueKey('keep-trips-email'),
+                  onTap: () => open(const SignupScreen()),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text('Use email instead', style: link(p.actionText)),
+                  ),
+                ),
+              const Spacer(),
+              InkWell(
+                key: const ValueKey('keep-trips-sign-in'),
+                onTap: () => open(const LoginScreen()),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Text('I have an account', style: link(p.ink)),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Appearance: Light / Dark / as the phone is (step 9a), the small switch
+/// at the end of its row.
+class _AppearanceRow extends StatelessWidget {
+  const _AppearanceRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return LinesSettingsRow(
+      icon: Icons.dark_mode_outlined,
+      tile: p.day(4),
+      label: 'Appearance',
+      trailing: const AppearancePicker(compact: true),
+    );
+  }
+}
+
+/// Celebrations on or off (the stamp on a stop, the trip-ready moment).
+
+class _CelebrationsTile extends StatefulWidget {
+  const _CelebrationsTile();
+
+  @override
+  State<_CelebrationsTile> createState() => _CelebrationsTileState();
+}
+
+class _CelebrationsTileState extends State<_CelebrationsTile> {
+  bool? _on;
+
+  @override
+  void initState() {
+    super.initState();
+    CelebrationsPrefs.isOn().then((v) {
+      if (mounted) setState(() => _on = v);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return LinesSettingsRow(
+      icon: Icons.auto_awesome_outlined,
+      tile: p.day(7),
+      label: 'Celebrations',
+      sub: 'The stamp on a stop, the trip-ready moment',
+      trailing: Switch(
+        key: const ValueKey('celebrations-switch'),
+        value: _on ?? true,
+        onChanged: _on == null
+            ? null
+            : (v) async {
+                setState(() => _on = v);
+                AnalyticsService.instance.celebrationsSwitched(v);
+                await CelebrationsPrefs.setOn(v);
+              },
+      ),
+    );
+  }
+}
+
 class _AnalyticsTile extends StatefulWidget {
   const _AnalyticsTile();
 
@@ -1262,20 +913,13 @@ class _AnalyticsTileState extends State<_AnalyticsTile> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: SwitchListTile(
+    final p = LinesPalette.of(context);
+    return LinesSettingsRow(
+      icon: Icons.insights_rounded,
+      tile: p.day(1),
+      label: 'Share usage analytics',
+      sub: 'Privacy-friendly. Helps us improve VoyZa.',
+      trailing: Switch(
         value: _enabled ?? false,
         onChanged: _enabled == null
             ? null
@@ -1283,17 +927,6 @@ class _AnalyticsTileState extends State<_AnalyticsTile> {
                 setState(() => _enabled = v);
                 await AnalyticsConsentService.instance.setConsent(v);
               },
-        secondary: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(Icons.insights_rounded, color: theme.colorScheme.primary),
-        ),
-        title: const Text('Share usage analytics'),
-        subtitle: const Text('Privacy-friendly. Helps us improve VoyZa.'),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
     );
   }
@@ -1304,39 +937,16 @@ class _IncludeCurrentInFitTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final p = LinesPalette.of(context);
     final value = ref.watch(includeCurrentInFitProvider);
-    final theme = Theme.of(context);
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: SwitchListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        secondary:
-            Icon(Icons.my_location, color: theme.colorScheme.primary, size: 22),
-        title: Text(
-          'Include current location in fit',
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        subtitle: Text(
-          'When you tap the zoom-to-fit button, also frame your current location alongside your stops.',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
+    return LinesSettingsRow(
+      icon: Icons.fit_screen_outlined,
+      tile: p.day(3),
+      label: 'Fit includes me',
+      sub: 'Fit on the map frames your spot with your stops',
+      trailing: Switch(
         value: value,
         onChanged: (v) => ref.read(includeCurrentInFitProvider.notifier).set(v),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
     );
   }
@@ -1354,71 +964,71 @@ class _ArrivalRadiusTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final p = LinesPalette.of(context);
     final value = ref.watch(arrivalRadiusProvider);
-    final theme = Theme.of(context);
-    final label = '${value.round()} m';
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
+    return LinesSettingsRow(
+      key: const ValueKey('settings-arrival-radius'),
+      icon: Icons.adjust_rounded,
+      tile: p.day(5),
+      label: 'Arrival radius',
+      sub: 'How close counts as there',
+      trailing: LinesSettingsValue('${value.round()} m'),
+      onTap: () => showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: p.surface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+        ),
+        builder: (_) => const _ArrivalRadiusSheet(),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.adjust_rounded,
-                  color: theme.colorScheme.primary, size: 22),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Arrival radius',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'When a stop comes within this distance of you, '
-                      'VoyZa asks whether to mark it done. It\'s the dotted '
-                      'ring around your position on the map.',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
+    );
+  }
+}
+
+/// The arrival radius slider, in a small sheet.
+class _ArrivalRadiusSheet extends ConsumerWidget {
+  const _ArrivalRadiusSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = LinesPalette.of(context);
+    final value = ref.watch(arrivalRadiusProvider);
+    final label = '${value.round()} m';
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Text('ARRIVAL RADIUS',
+                      style: LinesType.title(p.ink, size: 30)),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                label,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: theme.colorScheme.primary,
-                ),
-              ),
-            ],
-          ),
-          Slider(
-            value: value,
-            min: ArrivalRadiusNotifier.minRadius,
-            max: ArrivalRadiusNotifier.maxRadius,
-            divisions: 18,
-            label: label,
-            onChanged: (v) => ref.read(arrivalRadiusProvider.notifier).set(v),
-          ),
-        ],
+                Text(label, style: LinesType.title(p.actionText, size: 30)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'When a stop comes within this distance of you, VoyZa asks '
+              'whether to mark it done. It\'s the dotted ring around your '
+              'position on the map.',
+              style: LinesType.body(p.quiet, size: 14),
+            ),
+            const SizedBox(height: 8),
+            Slider(
+              value: value,
+              min: ArrivalRadiusNotifier.minRadius,
+              max: ArrivalRadiusNotifier.maxRadius,
+              divisions: 18,
+              label: label,
+              onChanged: (v) => ref.read(arrivalRadiusProvider.notifier).set(v),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1470,7 +1080,7 @@ class _VersionLineState extends State<_VersionLine> {
   Widget build(BuildContext context) {
     final label = _label;
     if (label == null) return const SizedBox(height: 20);
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     final tester = TestTrafficService.instance.isInternal;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -1480,8 +1090,7 @@ class _VersionLineState extends State<_VersionLine> {
         child: Center(
           child: Text(
             tester ? '$label · test device' : label,
-            style: theme.textTheme.bodySmall
-                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            style: LinesType.body(p.quiet, size: 13),
           ),
         ),
       ),

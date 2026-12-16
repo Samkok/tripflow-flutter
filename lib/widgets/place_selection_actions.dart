@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/all_days_route_provider.dart';
+import '../providers/location_provider.dart';
 import '../providers/map_ui_state_provider.dart';
 import '../providers/trip_day_labeler_provider.dart';
 import '../providers/trip_listener_provider.dart';
@@ -118,7 +119,9 @@ Future<DateTime?> _pickPlanDay(
   WidgetRef ref, {
   required Set<DateTime> highlightedDates,
   required DateTime earliestDate,
+  bool copy = false,
 }) {
+  final title = copy ? 'Copy to which day?' : 'Move to which day?';
   final labeler = ref.read(activeTripDayLabelerProvider);
   if (labeler.tbd) {
     return showTripDayPicker(
@@ -127,6 +130,7 @@ Future<DateTime?> _pickPlanDay(
       labeler: labeler,
       selected: ref.read(selectedDateProvider),
       marked: highlightedDates,
+      title: title,
     );
   }
   return DatePickerUtils.showCustomDatePicker(
@@ -136,6 +140,9 @@ Future<DateTime?> _pickPlanDay(
     lastDate: DateTime.now().add(const Duration(days: 365 * 5)),
     highlightedDates: highlightedDates,
     highlightRange: activeTripDateRange(ref),
+    eyebrow: 'Selected places',
+    title: title,
+    confirmLabel: copy ? 'Copy to' : 'Move to',
   );
 }
 
@@ -150,12 +157,22 @@ Future<void> _moveOrCopySelectedToDay(
   required bool copy,
   required BuildContext promptContext,
   required bool followDay,
+  Set<String>? ids,
 }) async {
   // A copy creates new place rows: adds like any other, so they count
   // against the free places (one paywall for the whole selection).
   if (copy) {
-    final count = ref.read(selectedLocationsProvider).length;
-    if (await SubscriptionLimitService(ref).canAddPlaces(context, count) <
+    final selected = ref.read(selectedLocationsProvider);
+    final count = selected.length;
+    // The copies stay in the selection's trip.
+    final tripId = ref
+        .read(savedLocationsProvider)
+        .valueOrNull
+        ?.where((l) => selected.contains(l.id))
+        .map((l) => l.tripId)
+        .firstOrNull;
+    if (await SubscriptionLimitService(ref)
+            .canAddPlaces(context, count, tripId: tripId) <
         count) {
       return;
     }
@@ -167,7 +184,9 @@ Future<void> _moveOrCopySelectedToDay(
       : DateTime.now();
 
   final newDate = await _pickPlanDay(context, ref,
-      highlightedDates: highlightedDates, earliestDate: earliestDate);
+      highlightedDates: highlightedDates,
+      earliestDate: earliestDate,
+      copy: copy);
   if (newDate == null) return;
 
   final activeTrip = ref.read(realtimeActiveTripProvider).valueOrNull;
@@ -180,7 +199,8 @@ Future<void> _moveOrCopySelectedToDay(
   );
   if (!allowed) return;
 
-  final selectedIds = ref.read(selectedLocationsProvider);
+  final Set<String> selectedIds =
+      ids ?? ref.read<Set<String>>(selectedLocationsProvider);
   // Captured before the write: landing on a previously-empty day
   // materializes a new trip day → ask about accommodation after.
   final dayKey = DateTime(newDate.year, newDate.month, newDate.day);
@@ -198,7 +218,7 @@ Future<void> _moveOrCopySelectedToDay(
   } else {
     await notifier.updateMultipleLocationsScheduledDate(allowedIds, newDate);
   }
-  clearPlaceSelection(ref);
+  if (ids == null) clearPlaceSelection(ref);
   if (followDay) ref.read(selectedDateProvider.notifier).state = newDate;
 
   if (dayWasEmpty && activeTrip != null && promptContext.mounted) {
@@ -215,6 +235,18 @@ Future<void> moveSelectedPlacesToDay(BuildContext context, WidgetRef ref,
         {required BuildContext promptContext, bool followDay = false}) =>
     _moveOrCopySelectedToDay(context, ref,
         copy: false, promptContext: promptContext, followDay: followDay);
+
+/// Move [ids] (not the selection) onto a day the user picks: an area's
+/// places still to sort ("Put these on one day").
+Future<void> movePlacesToDay(BuildContext context, WidgetRef ref,
+        {required Set<String> ids,
+        required BuildContext promptContext,
+        bool followDay = false}) =>
+    _moveOrCopySelectedToDay(context, ref,
+        copy: false,
+        promptContext: promptContext,
+        followDay: followDay,
+        ids: ids);
 
 Future<void> copySelectedPlacesToDay(BuildContext context, WidgetRef ref,
         {required BuildContext promptContext, bool followDay = false}) =>
@@ -239,7 +271,9 @@ Future<void> moveSelectedPlacesToTrip(
 
 void markSelectedPlacesDone(WidgetRef ref) {
   final selectedIds = ref.read(selectedLocationsProvider);
-  ref.read(tripProvider.notifier).markLocationsAsDone(selectedIds);
+  ref
+      .read(tripProvider.notifier)
+      .markLocationsAsDone(selectedIds, source: 'select');
   clearPlaceSelection(ref);
 }
 

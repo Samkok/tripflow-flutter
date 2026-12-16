@@ -26,11 +26,17 @@ class DebouncedProximityThreshold {
   }
 }
 
+/// The area distance until someone changes it in Map settings. Optimize
+/// always groups by this one (it decides the order only when Google can't
+/// order the day); the setting only changes the circles on the map.
+const double kDefaultAreaDistanceMeters = 1000.0;
+
 class DebouncedProximityThresholdNotifier
     extends StateNotifier<DebouncedProximityThreshold> {
   DebouncedProximityThresholdNotifier()
       : super(const DebouncedProximityThreshold(
-            previewValue: 1000.0, committedValue: 1000.0)) {
+            previewValue: kDefaultAreaDistanceMeters,
+            committedValue: kDefaultAreaDistanceMeters)) {
     _loadProximityThreshold();
   }
 
@@ -39,7 +45,8 @@ class DebouncedProximityThresholdNotifier
   void _loadProximityThreshold() {
     // PERFORMANCE: Use cached SharedPreferences - no async needed
     final prefs = SharedPrefsCache.instance;
-    final savedValue = prefs.getDouble(_proximityThresholdKey) ?? 1000.0;
+    final savedValue =
+        prefs.getDouble(_proximityThresholdKey) ?? kDefaultAreaDistanceMeters;
     state = DebouncedProximityThreshold(
       previewValue: savedValue,
       committedValue: savedValue,

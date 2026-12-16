@@ -13,6 +13,11 @@ class Trip {
   final int totalDurationMinutes;
   final String? countryCode; // ISO 3166-1 alpha-2, e.g. 'JP', 'KH'
 
+  /// More countries the trip goes to, added when a place in another
+  /// country was added anyway (flow plan 4.3). [countryCode] stays the
+  /// trip's main country (its flag, the country searches lean to).
+  final List<String> extraCountryCodes;
+
   /// Public sharing: anyone with [shareCode] can COPY (not join) this trip
   /// while [isPublic] is true. The code survives unpublish (re-publishing
   /// restores the same code); toggling private makes it inert server-side.
@@ -58,6 +63,13 @@ class Trip {
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  /// Every country the trip goes to, upper-case: the main one first. Empty
+  /// for a trip without a country (any place fits it).
+  List<String> get countryCodes => {
+        if (countryCode != null) countryCode!.toUpperCase(),
+        for (final c in extraCountryCodes) c.toUpperCase(),
+      }.toList();
+
   Trip({
     required this.id,
     required this.userId,
@@ -70,6 +82,7 @@ class Trip {
     this.totalDistance = 0,
     this.totalDurationMinutes = 0,
     this.countryCode,
+    this.extraCountryCodes = const [],
     this.isPublic = false,
     this.shareCode,
     this.copyCount = 0,
@@ -98,6 +111,11 @@ class Trip {
       totalDistance: (json['total_distance'] as num?)?.toDouble() ?? 0,
       totalDurationMinutes: json['total_duration_minutes'] as int? ?? 0,
       countryCode: (json['country_code'] as String?)?.toUpperCase(),
+      extraCountryCodes: [
+        if (json['extra_country_codes'] case final List codes)
+          for (final c in codes)
+            if (c is String && c.isNotEmpty) c.toUpperCase(),
+      ],
       isPublic: json['is_public'] as bool? ?? false,
       shareCode: json['share_code'] as String?,
       copyCount: json['copy_count'] as int? ?? 0,
@@ -132,6 +150,7 @@ class Trip {
       'total_distance': totalDistance,
       'total_duration_minutes': totalDurationMinutes,
       'country_code': countryCode,
+      'extra_country_codes': extraCountryCodes,
       'is_public': isPublic,
       'share_code': shareCode,
       'copy_count': copyCount,
@@ -191,6 +210,7 @@ class Trip {
     double? totalDistance,
     int? totalDurationMinutes,
     String? countryCode,
+    List<String>? extraCountryCodes,
     bool? isPublic,
     String? shareCode,
     int? copyCount,
@@ -213,6 +233,7 @@ class Trip {
       totalDistance: totalDistance ?? this.totalDistance,
       totalDurationMinutes: totalDurationMinutes ?? this.totalDurationMinutes,
       countryCode: countryCode ?? this.countryCode,
+      extraCountryCodes: extraCountryCodes ?? this.extraCountryCodes,
       isPublic: isPublic ?? this.isPublic,
       shareCode: shareCode ?? this.shareCode,
       copyCount: copyCount ?? this.copyCount,

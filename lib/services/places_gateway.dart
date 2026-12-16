@@ -39,6 +39,16 @@ abstract class PlacesGateway {
     required int radiusMeters,
   });
 
+  /// "Where to?": cities, regions and countries matching [query]. Empty
+  /// when Google has none (or in a fake that does not answer it).
+  Future<List<PlacePrediction>> destinations(String query) async => const [];
+
+  /// Suggested places for a new trip to [destination]: Google's famous
+  /// sights there, at most [limit].
+  Future<List<NearbyPlace>> topSights(String destination, LatLng center,
+          {int limit = 8}) async =>
+      const [];
+
   /// A pasted Google Maps link → the place it points at.
   ///
   /// Coordinates in the link win (reverse-geocoded); otherwise the link's
@@ -113,6 +123,15 @@ class StaticPlacesGateway extends PlacesGateway {
           {required int radiusMeters}) =>
       PlacesService.searchNearbyByText(query, center,
           radiusMeters: radiusMeters);
+
+  @override
+  Future<List<PlacePrediction>> destinations(String query) =>
+      PlacesService.searchDestinations(query);
+
+  @override
+  Future<List<NearbyPlace>> topSights(String destination, LatLng center,
+          {int limit = 8}) =>
+      PlacesService.searchTopSights(destination, center, limit: limit);
 }
 
 final placesGatewayProvider =

@@ -3,13 +3,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voyza/models/trip.dart';
 import 'package:voyza/providers/auth_provider.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:voyza/providers/trip_suggestions_provider.dart';
 import 'package:voyza/providers/user_trip_provider.dart';
 import 'package:voyza/repositories/trip_repository.dart';
 import 'package:voyza/screens/create_trip_screen.dart';
 import 'package:voyza/providers/onboarding_checklist_provider.dart';
 import 'package:voyza/services/analytics_service.dart';
+import 'package:voyza/services/places_gateway.dart';
+import 'package:voyza/services/places_service.dart';
 import 'package:voyza/utils/trip_dates.dart';
 
+import '../helpers/fakes.dart';
 import '../helpers/pump.dart';
 
 typedef _Created = ({
@@ -63,22 +68,40 @@ typedef _H = ({
   _Trips trips,
   List<({Trip trip, bool first})> created,
   ProviderContainer container,
+  FakePlacesGateway places,
 });
+
+final _kyoto = PlacePrediction(
+  placeId: 'kyoto',
+  description: 'Kyoto, Kyoto Prefecture, Japan',
+  mainText: 'Kyoto',
+  secondaryText: 'Kyoto Prefecture, Japan',
+);
+
+final _kyotoDetails = PlaceDetails(
+  name: 'Kyoto',
+  address: 'Kyoto, Japan',
+  coordinates: const LatLng(35.0116, 135.7681),
+  countryCode: 'JP',
+  placeId: 'kyoto',
+);
 
 Future<_H> _pump(
   WidgetTester tester, {
-  String? initialCountryCode,
   PickDateRange? pickDateRange,
   List<Trip> existing = const [],
   String? source,
 }) async {
   await useMockPrefs();
   final trips = _Trips();
+  final places = FakePlacesGateway(
+    destinationPredictions: [_kyoto],
+    detailsById: {'kyoto': _kyotoDetails},
+  );
   final created = <({Trip trip, bool first})>[];
   final container = await pumpVoyza(
     tester,
     CreateTripScreen(
-      initialCountryCode: initialCountryCode,
       pickDateRange: pickDateRange,
       source: source,
       onCreated: (trip, {required wasFirstTrip}) =>
@@ -88,13 +111,43 @@ Future<_H> _pump(
       tripRepositoryProvider.overrideWithValue(trips),
       currentUserIdProvider.overrideWithValue('u1'),
       userTripsProvider.overrideWith((ref) async => existing),
+      placesGatewayProvider.overrideWithValue(places),
     ],
     scaffold: false,
   );
   // The first-trip answer needs the trips list to have arrived.
   await container.read(userTripsProvider.future);
   await tester.pumpAndSettle();
-  return (trips: trips, created: created, container: container);
+  return (
+    trips: trips,
+    created: created,
+    container: container,
+    places: places,
+  );
+}
+
+final _oldTrip = Trip(
+  id: 'old',
+  userId: 'u1',
+  name: 'Old',
+  startDate: DateTime(2026, 1, 1),
+  endDate: DateTime(2026, 1, 2),
+  createdAt: DateTime(2026),
+  updatedAt: DateTime(2026),
+);
+
+/// Types "Kyo", waits for Google, taps Kyoto.
+Future<void> _pickKyoto(WidgetTester tester) async {
+  await tester.enterText(find.byKey(const Key('create-trip-name')), 'Kyo');
+  await tester.pump(const Duration(milliseconds: 350));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('create-trip-destination-kyoto')));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tapCreate(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('create-trip-submit')));
+  await tester.pumpAndSettle();
 }
 
 bool _submitEnabled(WidgetTester tester) =>
@@ -122,22 +175,52 @@ void main() {
   });
   tearDown(() => AnalyticsService.debugOnFire = null);
 
-  testWidgets('a name alone creates an undated three-day trip', (tester) async {
+  testWidgets(
+      'a picked destination names the trip, gives it its country and, on a '
+      'first trip, its suggested places', (tester) async {
     final h = await _pump(tester);
-    expect(find.text('No dates yet · 3 days'), findsOneWidget);
-    expect(_submitEnabled(tester), isFalse, reason: 'no name yet');
+    expect(find.text('3 DAYS'), findsOneWidget, reason: 'Not sure yet first');
+    expect(_submitEnabled(tester), isFalse, reason: 'nowhere yet');
 
-    await _typeAndCreate(tester);
+    await _pickKyoto(tester);
+    expect(find.text('The trip is called Kyoto. You can rename it later.'),
+        findsOneWidget);
+    await _tapCreate(tester);
 
     final row = h.trips.created.single;
-    expect(row.name, 'Taipei');
+    expect(row.name, 'Kyoto');
+    expect(row.countryCode, 'JP');
     expect(row.userId, 'u1');
     expect(row.datesTbd, isTrue);
     expect(row.start, tripDatesTbdAnchor);
     expect(row.end, shiftTripDay(tripDatesTbdAnchor, 2));
-    expect(row.countryCode, isNull);
     expect(h.created.single.first, isTrue, reason: 'the first trip ever');
     expect(fired, ['trip_created']);
+    final suggested = h.container.read(firstTripDestinationsProvider)['new'];
+    expect(suggested?.name, 'Kyoto');
+    expect(suggested?.center, _kyotoDetails.coordinates);
+  });
+
+  testWidgets('text alone names the trip, without a country', (tester) async {
+    final h = await _pump(tester);
+    await _typeAndCreate(tester, 'Honeymoon');
+    final row = h.trips.created.single;
+    expect(row.name, 'Honeymoon');
+    expect(row.countryCode, isNull);
+    expect(h.container.read(firstTripDestinationsProvider), isEmpty,
+        reason: 'no place to suggest around');
+  });
+
+  testWidgets('typing after a pick lets the pick go', (tester) async {
+    final h = await _pump(tester);
+    await _pickKyoto(tester);
+    await tester.enterText(
+        find.byKey(const Key('create-trip-name')), 'Kyoto and Osaka');
+    await tester.pumpAndSettle();
+    await _tapCreate(tester);
+    final row = h.trips.created.single;
+    expect(row.name, 'Kyoto and Osaka');
+    expect(row.countryCode, isNull);
   });
 
   testWidgets('trip_created names the button that opened the form',
@@ -153,59 +236,50 @@ void main() {
     ]);
   });
 
-  testWidgets(
-      'created from the getting-started card, the trip opens with Add place '
-      'up', (tester) async {
-    final h = await _pump(tester, source: TripEntrySource.checklist);
-    await _typeAndCreate(tester);
-    expect(h.container.read(checklistGuideRequestProvider),
-        ChecklistGuide.addLocations);
+  testWidgets('every new trip opens with Add a place up', (tester) async {
+    for (final source in [
+      TripEntrySource.checklist,
+      TripEntrySource.addTripMenu,
+    ]) {
+      final h = await _pump(tester, source: source);
+      await _typeAndCreate(tester);
+      expect(h.container.read(checklistGuideRequestProvider),
+          ChecklistGuide.addLocations,
+          reason: source);
+    }
   });
 
-  testWidgets('created from elsewhere, nothing is opened for the person',
+  testWidgets('the stepper sets the number of days; not a first trip',
       (tester) async {
-    final h = await _pump(tester, source: TripEntrySource.addTripMenu);
-    await _typeAndCreate(tester);
-    expect(h.container.read(checklistGuideRequestProvider), isNull);
-  });
-
-  testWidgets('the stepper sets the number of days', (tester) async {
-    final h = await _pump(tester, existing: [
-      Trip(
-        id: 'old',
-        userId: 'u1',
-        name: 'Old',
-        startDate: DateTime(2026, 1, 1),
-        endDate: DateTime(2026, 1, 2),
-        createdAt: DateTime(2026),
-        updatedAt: DateTime(2026),
-      ),
-    ]);
+    final h = await _pump(tester, existing: [_oldTrip]);
     await tester.tap(find.byKey(const Key('create-trip-days-plus')));
     await tester.tap(find.byKey(const Key('create-trip-days-plus')));
     await tester.pumpAndSettle();
-    expect(find.text('No dates yet · 5 days'), findsOneWidget);
+    expect(find.text('5 DAYS'), findsOneWidget);
 
-    await _typeAndCreate(tester);
+    await _pickKyoto(tester);
+    await _tapCreate(tester);
     expect(h.trips.created.single.end, shiftTripDay(tripDatesTbdAnchor, 4));
     expect(h.created.single.first, isFalse, reason: 'not the first trip');
+    expect(h.container.read(firstTripDestinationsProvider), isEmpty,
+        reason: 'suggestions are for the first trip only');
   });
 
-  testWidgets('Pick dates makes a dated trip; No dates yet flips back',
+  testWidgets('Pick dates makes a dated trip; Not sure yet flips back',
       (tester) async {
     final range =
         DateTimeRange(start: DateTime(2027, 3, 9), end: DateTime(2027, 3, 12));
     final h = await _pump(tester, pickDateRange: (_, __) async => range);
-    await tester.tap(find.text('Pick dates'));
+    await tester.tap(find.byKey(const Key('create-trip-pick-dates')));
     await tester.pumpAndSettle();
-    expect(find.text('Mar 9 – Mar 12, 2027 (4 days)'), findsOneWidget);
+    expect(find.text('Tue 9 Mar – Fri 12 Mar 2027 · 4 days'), findsOneWidget);
     expect(find.byKey(const Key('create-trip-days-plus')), findsNothing);
 
-    await tester.tap(find.text('No dates yet'));
+    await tester.tap(find.byKey(const Key('create-trip-not-sure')));
     await tester.pumpAndSettle();
-    expect(find.text('No dates yet · 3 days'), findsOneWidget);
+    expect(find.text('3 DAYS'), findsOneWidget);
 
-    await tester.tap(find.text('Pick dates'));
+    await tester.tap(find.byKey(const Key('create-trip-pick-dates')));
     await tester.pumpAndSettle();
     await _typeAndCreate(tester);
     final row = h.trips.created.single;
@@ -214,18 +288,22 @@ void main() {
     expect(row.end, range.end);
   });
 
-  testWidgets('the country hand-off is upper-cased', (tester) async {
-    final h = await _pump(tester, initialCountryCode: 'jp');
-    expect(find.text('Japan'), findsOneWidget, reason: 'named, not coded');
+  testWidgets('a cancelled date picker keeps Not sure yet', (tester) async {
+    final h = await _pump(tester, pickDateRange: (_, __) async => null);
+    await tester.tap(find.byKey(const Key('create-trip-pick-dates')));
+    await tester.pumpAndSettle();
+    expect(find.text('3 DAYS'), findsOneWidget);
     await _typeAndCreate(tester);
-    expect(h.trips.created.single.countryCode, 'JP');
+    expect(h.trips.created.single.datesTbd, isTrue);
   });
 
-  testWidgets('an empty country hand-off means none', (tester) async {
-    final h = await _pump(tester, initialCountryCode: '');
-    expect(find.text('Add a country · optional'), findsOneWidget);
-    await _typeAndCreate(tester);
-    expect(h.trips.created.single.countryCode, isNull);
+  test('the dates line adds the year only when it is not this year', () {
+    final range =
+        DateTimeRange(start: DateTime(2027, 4, 14), end: DateTime(2027, 4, 17));
+    expect(datesLabel(range, today: DateTime(2027, 1, 1)),
+        'Wed 14 Apr – Sat 17 Apr · 4 days');
+    expect(datesLabel(range, today: DateTime(2026, 12, 15)),
+        'Wed 14 Apr – Sat 17 Apr 2027 · 4 days');
   });
 
   testWidgets('a failed create shows the toast and re-enables the button',

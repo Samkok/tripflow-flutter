@@ -1,20 +1,27 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:ui';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
-import 'package:voyza/core/theme.dart';
+import '../widgets/stamp_sheet.dart';
 import '../widgets/add_place_sheet.dart';
-import 'package:voyza/widgets/static_glow.dart';
+import '../widgets/map_poi_sheet.dart';
+import '../services/map_poi_taps.dart';
+import 'package:voyza/core/haptics.dart';
+import 'package:voyza/core/lines.dart';
+import 'package:voyza/widgets/trip_page_parts.dart';
+import 'package:voyza/models/optimize_result.dart';
+import 'package:voyza/widgets/place_selection_actions.dart';
+import 'package:voyza/utils/zone_utils.dart';
+import 'package:voyza/widgets/area_card_sheet.dart';
 import 'package:voyza/widgets/clear_route_button.dart';
 import 'package:voyza/widgets/route_leg_sheet.dart';
 import 'package:voyza/widgets/day_legend.dart';
-import 'package:voyza/widgets/tag_legend.dart';
 import 'package:voyza/providers/onboarding_checklist_provider.dart';
 import 'package:voyza/widgets/review_sentiment_dialog.dart';
 import 'package:voyza/widgets/location_detail_sheet.dart';
@@ -42,7 +49,10 @@ import '../providers/trip_collaborator_provider.dart';
 import '../providers/user_trip_provider.dart';
 import '../providers/trip_listener_provider.dart';
 import '../providers/local_active_trip_provider.dart';
+import '../providers/day_plan_provider.dart';
+import '../models/day_plan.dart';
 import '../widgets/map_settings_sheet.dart';
+import '../utils/open_trip_on_map.dart';
 import '../widgets/switch_trip_sheet.dart';
 import '../providers/onboarding_provider.dart';
 import '../providers/auth_provider.dart';
@@ -51,10 +61,15 @@ import '../providers/arrival_radius_provider.dart';
 import '../providers/zoom_fit_settings_provider.dart';
 import '../utils/countries.dart';
 import '../widgets/app_toast.dart';
+import '../models/saved_location.dart';
+import '../utils/trip_progress.dart';
+import '../widgets/trip_ready_sheet.dart';
+import '../services/celebrations_prefs.dart';
+import 'plan_together_screen.dart';
+import 'trip_details_screen.dart';
 import '../widgets/getting_started_card.dart';
 import '../services/analytics_service.dart';
 import '../services/first_run_coordinator.dart';
-import '../widgets/celebration_dialogs.dart';
 import '../widgets/map_widget.dart';
 import '../widgets/plan_sheet.dart';
 import '../widgets/trip_bottom_sheet.dart';
@@ -69,8 +84,27 @@ class MapScreen extends ConsumerStatefulWidget {
 class _MapScreenState extends ConsumerState<MapScreen>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   GoogleMapController? _mapController;
+
+  /// Taps on Google's own places (shops, temples), reported by our copy of
+  /// the map plugin (third_party/README.md). Re-attached to each new map.
+  late final MapPoiTaps _poiTaps = MapPoiTaps(_onPoiTap);
   bool _preparingShare = false;
+
+  /// A route card asked for from the trip page's Export (build step 7):
+  /// the day it is for, when it was asked, and the check that waits for
+  /// that day's route to be on the map.
+  DateTime? _routeCardDay;
+  DateTime? _routeCardAskedAt;
+  Timer? _routeCardTimer;
   DraggableScrollableController? _sheetController;
+
+  /// The plan card is ready and waits for a route's free slot.
+  bool _planCardWaiting = false;
+
+  /// The trip and day the camera was last framed for ([_frameKey]).
+  String? _framedFor;
+  String _frameKey() =>
+      '${ref.read(localActiveTripIdProvider)}|${ref.read(selectedDateProvider)}';
   bool _isTrackingLocation = false;
   int? _highlightedLocationIndex;
 
@@ -152,6 +186,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// in-button spinner.
   bool _isManualRefreshing = false;
 
+  /// Part of the day's pins is off the clear part of the map (set on each
+  /// camera idle): shows "SHOW DAY 2" next to My location (flow A).
+  bool _dayOffScreen = false;
+
   // Country of the device's current location, reverse-geocoded from the known
   // position (see [_resolveCurrentLocationCountry]). Used by "zoom to fit" to
   // exclude the current location when it's in a different country than the
@@ -191,6 +229,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _sheetController = DraggableScrollableController();
     // Compass stops while the plan sheet covers the map (thermal).
     _sheetController!.addListener(_syncCompassToSheetExtent);
+    _sheetController!.addListener(_onSheetSizeForPadding);
     // NOT here: MapScreen is built inside MainScreen's IndexedStack, so its
     // initState runs at launch even when the Map tab is offstage — which
     // fired the OS location prompt on the very first frame, before the user
@@ -213,7 +252,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   void _startPinClock() {
     _pinClockTimer?.cancel();
-    ref.read(pinClockProvider.notifier).state = DateTime.now();
+    // After the frame: this runs from initState, and writing a provider
+    // others watch while the tree builds trips Riverpod's debug check.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(pinClockProvider.notifier).state = DateTime.now();
+    });
     _pinClockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (!mounted) return;
       ref.read(pinClockProvider.notifier).state = DateTime.now();
@@ -264,8 +307,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // OPTIMIZATION: Remove lifecycle observer
     WidgetsBinding.instance.removeObserver(this);
     _pinClockTimer?.cancel();
+    _routeCardTimer?.cancel();
 
     _sheetController?.removeListener(_syncCompassToSheetExtent);
+    _sheetController?.removeListener(_onSheetSizeForPadding);
+    _padTimer?.cancel();
     _sheetController?.dispose();
 
     // PERFORMANCE: Cancel location stream to prevent memory leaks and battery drain
@@ -276,6 +322,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
     // OPTIMIZATION: Dispose map controller if still active
     _mapController = null;
+    _poiTaps.detach();
 
     super.dispose();
   }
@@ -307,8 +354,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// to the Map tab.
   void _openLocationGate() {
     // No automatic location prompt in the session that showed the consent
-    // prompt (My location still asks).
-    if (FirstRunCoordinator.instance.consentShown) return;
+    // prompt, nor before the first route (My location still asks).
+    if (!FirstRunCoordinator.instance.mayPromptLocation) return;
     _locationGateOpen = true;
     // From here on the OS dialog is allowed — the map is what the user is
     // looking at, so the request finally has context.
@@ -684,9 +731,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           icon: Icon(Icons.place_rounded,
               color: Theme.of(ctx).colorScheme.primary, size: 34),
-          title: Text('You\'re at ${arrived.name}!'),
-          content: const Text('Looks like you\'ve arrived. Mark this stop as '
-              'done so your route stays up to date?'),
+          title: Text('You\'re at ${arrived.name}'),
+          content: const Text('Looks like you\'ve arrived. Tap "I\'m here" '
+              'to stamp it and see your next stop.'),
           actionsAlignment: MainAxisAlignment.center,
           actions: [
             // The primary action is deliberately the big, filled, full-width
@@ -695,8 +742,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
               width: double.infinity,
               child: FilledButton.icon(
                 onPressed: () => Navigator.of(ctx).pop(true),
-                icon: const Icon(Icons.check_circle_outline),
-                label: const Text('Mark as done'),
+                icon: const Icon(Icons.check_rounded),
+                label: const Text("I'm here"),
               ),
             ),
             TextButton(
@@ -707,14 +754,58 @@ class _MapScreenState extends ConsumerState<MapScreen>
         ),
       );
       if (markDone == true && mounted) {
-        await ref.read(tripProvider.notifier).markLocationsAsDone({arrived.id});
-        if (mounted) {
-          AppToast.success(context, '${arrived.name} marked as done ✓');
-        }
+        // The same as "I'm here" on the card: a stamp lands with the next
+        // stop under it (flow plan, "On the trip").
+        AppHaptics.medium();
+        await markHere(context, ref, arrived, source: 'arrival');
       }
     } finally {
       _arrivalDialogOpen = false;
     }
+  }
+
+  /// Opens the share card for the asked-for day once its route is on the
+  /// map: this day selected (not all days), a route that is not a preview,
+  /// and stops that are this day's. Gives up after 10 s with a note.
+  void _checkRouteCardRequest() {
+    final day = _routeCardDay;
+    if (!mounted || day == null) return _stopRouteCardRequest();
+    if (ref.read(routeCardRequestProvider) != day) {
+      return _stopRouteCardRequest();
+    }
+    final tripState = ref.read(tripProvider);
+    final tripId = ref.read(localActiveTripIdProvider);
+    final plan = tripId == null
+        ? null
+        : ref.read(dayPlansProvider(tripId)).valueOrNull?[dayPlanKey(day)];
+    final dayStops = plan?.stopOrder.toSet() ?? const <String>{};
+    final ready = !ref.read(allDaysModeProvider) &&
+        dayKey(ref.read(selectedDateProvider)) == day &&
+        tripState.optimizedRoute.isNotEmpty &&
+        !tripState.isRoutePreview &&
+        tripState.optimizedLocationsForSelectedDate
+            .any((l) => dayStops.contains(l.id));
+    if (ready) {
+      _stopRouteCardRequest();
+      ref.read(routeCardRequestProvider.notifier).state = null;
+      _shareRouteMapImage();
+      return;
+    }
+    final askedAt = _routeCardAskedAt;
+    if (askedAt != null &&
+        DateTime.now().difference(askedAt) > const Duration(seconds: 10)) {
+      _stopRouteCardRequest();
+      ref.read(routeCardRequestProvider.notifier).state = null;
+      AppToast.info(context,
+          "The day's route didn't load in time. Share it from the day's route on the map.");
+    }
+  }
+
+  void _stopRouteCardRequest() {
+    _routeCardTimer?.cancel();
+    _routeCardTimer = null;
+    _routeCardDay = null;
+    _routeCardAskedAt = null;
   }
 
   /// Captures a live snapshot of the actual map (route polyline + numbered
@@ -801,7 +892,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final int? shareTotalPlaces;
       List<ShareDayLegendEntry>? shareDayLegend;
       if (allDaysMode) {
-        final legend = ref.read(tripDayLegendProvider);
+        final legend =
+            ref.read(tripDayLegendProvider).where((e) => e.stops > 0).toList();
         final shown = legend.where((e) => e.visible).toList();
         shareDayLegend = [
           for (final e in shown)
@@ -1015,6 +1107,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   void _onMapCreated(GoogleMapController controller) async {
     _mapController = controller;
+    _poiTaps.attach(controller.mapId);
     // Set the initial map style.
     final themeMode = ref.read(themeProvider);
     final showPlaceNames = ref.read(showPlaceNamesProvider);
@@ -1024,6 +1117,47 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // created when the tab is visible, so this is also a valid in-context
     // trigger; the guard inside keeps it to one run.
     _maybeInitLocationForVisibleMap();
+  }
+
+  /// One of Google's own places was tapped: its sheet, with "Add to Day N"
+  /// for the map's trip and day (like the long-press, which stays Nearby).
+  void _onPoiTap(MapPoi poi) {
+    if (!mounted) return;
+    // Something sits over the map (a sheet, a dialog): not a map tap.
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    HapticFeedback.lightImpact();
+    FocusManager.instance.primaryFocus?.unfocus();
+    showMapPoiSheet(
+      context,
+      poi: poi,
+      trip: ref.read(realtimeActiveTripProvider).valueOrNull,
+      day: ref.read(selectedDateProvider),
+    );
+  }
+
+  /// The map's Nearby button: the add sheet on Nearby, looking around the
+  /// middle of what the map shows ("search this area").
+  Future<void> _openNearbyHere() async {
+    final hasWriteAccess =
+        await ref.read(hasActiveTripWriteAccessProvider.future);
+    if (!mounted) return;
+    if (!hasWriteAccess) {
+      AppToast.warning(
+        context,
+        'You don\'t have permission to add places to this trip.',
+      );
+      return;
+    }
+    AppHaptics.tick();
+    final center = ref.read(mapCameraTargetProvider);
+    showAddPlaceSheet(
+      context,
+      trip: ref.read(realtimeActiveTripProvider).valueOrNull,
+      day: ref.read(selectedDateProvider),
+      initial: AddPlaceSegment.nearby,
+      nearbyCenter: center,
+      nearbyCenterLabel: center == null ? null : 'the middle of the map',
+    );
   }
 
   Future<void> _onMapLongPress(LatLng coordinates) async {
@@ -1063,8 +1197,67 @@ class _MapScreenState extends ConsumerState<MapScreen>
         (region.southwest.longitude + region.northeast.longitude) / 2,
       );
       if (mounted) ref.read(mapCameraTargetProvider.notifier).state = centre;
+      if (mounted) unawaited(_updateDayOffScreen());
     } catch (e) {
       debugPrint('camera idle: $e');
+    }
+  }
+
+  /// "SHOW DAY 2" shows while some of what the map shows for the day (or
+  /// the trip, in All days) is outside the clear part of the map: under the
+  /// top bars or the sheet counts as out. Asks the map where each pin sits,
+  /// so a turned map (the day fit rotates it) is measured right.
+  int _offScreenCheck = 0;
+  Future<void> _updateDayOffScreen() async {
+    final controller = _mapController;
+    if (controller == null) return;
+    final check = ++_offScreenCheck;
+    final List<LocationModel> shown;
+    if (ref.read(allDaysModeProvider)) {
+      shown = [
+        for (final stops in ref.read(visibleAllDayStopsProvider).values)
+          ...stops
+      ];
+    } else if (ref.read(unvisitedPreviewActiveProvider)) {
+      shown = ref.read(mapLocationsForSelectedDateProvider);
+    } else {
+      final filter = ref.read(mapPinFilterProvider);
+      shown = [
+        for (final l in ref.read(locationsForSelectedDateProvider))
+          if (pinMatchesFilter(filter,
+              isSkipped: l.isSkipped, isDone: l.isDone))
+            l
+      ];
+    }
+    final size = MediaQuery.sizeOf(context);
+    // Android reports screen coordinates in physical pixels, iOS in points.
+    final scale = defaultTargetPlatform == TargetPlatform.android
+        ? MediaQuery.devicePixelRatioOf(context)
+        : 1.0;
+    const inset = 4.0;
+    final window = Rect.fromLTRB(
+      inset,
+      _topChromeBottom(),
+      size.width - inset,
+      size.height * (1 - _sheetFloorFraction()),
+    );
+    var off = false;
+    try {
+      // A long trip in All days: the first 40 pins tell enough.
+      for (final l in shown.take(40)) {
+        final c = await controller.getScreenCoordinate(l.coordinates);
+        if (!mounted || check != _offScreenCheck) return;
+        if (!window.contains(Offset(c.x / scale, c.y / scale))) {
+          off = true;
+          break;
+        }
+      }
+    } catch (e) {
+      debugPrint('off-screen check: $e');
+      return;
+    }
+    if (mounted && check == _offScreenCheck && off != _dayOffScreen) {
+      setState(() => _dayOffScreen = off);
     }
   }
 
@@ -1174,6 +1367,36 @@ class _MapScreenState extends ConsumerState<MapScreen>
     return _buildMapScreenContent(context);
   }
 
+  /// The area card (flow plan 4.3), then its choice on this screen's
+  /// context: Nearby inside the circle, or the area's places still to sort
+  /// onto one day.
+  Future<void> _openAreaCard(MapArea area) async {
+    if (!mounted) return;
+    final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
+    final action = await showAreaCardSheet(context, area: area, trip: trip);
+    if (!mounted || action == null) return;
+    switch (action) {
+      case AreaCardAction.findMore:
+        AppHaptics.light();
+        await showAddPlaceSheet(
+          context,
+          trip: trip,
+          day: ref.read(selectedDateProvider),
+          initial: AddPlaceSegment.nearby,
+          nearbyCenter: area.center,
+          nearbyCenterLabel: 'the middle of this area',
+          nearbyRadius: area.radius,
+        );
+      case AreaCardAction.putOnOneDay:
+        final ids = {
+          for (final l in area.places)
+            if (l.scheduledDate == null) l.id,
+        };
+        await movePlacesToDay(context, ref,
+            ids: ids, promptContext: context, followDay: true);
+    }
+  }
+
   /// Plan for the checklist's Optimize step, on a day that can be
   /// optimized: the day on screen when it holds two places or more, else
   /// the first day that does. Opening it on a day with fewer was a dead end
@@ -1277,11 +1500,43 @@ class _MapScreenState extends ConsumerState<MapScreen>
         // User deliberately switched to the map — an unambiguous
         // "I'm looking at the map now" signal.
         _openLocationGate();
+        // The trip or day changed while the map was out of sight (the
+        // cold-start move to the trip's own day): frame it now.
+        if (_framedFor != _frameKey()) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _updateCameraForCurrentDate();
+          });
+        }
       }
       // Battery: stop GPS + compass whenever the map tab is hidden and
       // restart them on return (see _syncSensorsToTabVisibility).
       _syncSensorsToTabVisibility(next == 1);
     });
+    // An area circle was tapped: its card, then what was picked on it.
+    ref.listen<MapArea?>(areaTapRequestProvider, (previous, next) {
+      if (next == null) return;
+      ref.read(areaTapRequestProvider.notifier).state = null;
+      unawaited(_openAreaCard(next));
+    });
+
+    // A route made on the map: the result card (the reward) sits under the
+    // day's stops, out of sight while the sheet is folded. Raise the sheet;
+    // the card scrolls itself into view.
+    ref.listen<OptimizeResult?>(optimizeResultProvider, (previous, next) {
+      if (next == null || identical(next, previous) || next.screen != 'map') {
+        return;
+      }
+      final ctrl = _sheetController;
+      if (ctrl == null || !ctrl.isAttached) return;
+      if (ctrl.size < 0.5) {
+        ctrl.animateTo(
+          0.85,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+
     // Location card's map button → collapse the plan sheet and fly to the
     // spot. Listen is safe: the tap happens on this (onstage) screen.
     ref.listen<MapZoomToLocationRequest?>(mapZoomToLocationRequestProvider,
@@ -1289,7 +1544,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       if (next == null) return;
       ref.read(mapZoomToLocationRequestProvider.notifier).state = null;
       _sheetController?.animateTo(
-        TripBottomSheet.collapsedSize,
+        TripBottomSheet.collapsedSizeFor(context),
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeInOut,
       );
@@ -1308,7 +1563,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final polys = ref.read(tripProvider).legPolylines;
       if (next.legIndex < 0 || next.legIndex >= polys.length) return;
       _sheetController?.animateTo(
-        TripBottomSheet.collapsedSize,
+        TripBottomSheet.collapsedSizeFor(context),
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeInOut,
       );
@@ -1367,10 +1622,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
     // Plan Card: the active trip's plan just became fully optimized — the
     // pre-trip "my plan is ready" social-currency moment. Shown once per
-    // trip; this listener owns the shown flag (celebration pattern).
+    // trip; this listener owns the shown flag (celebration pattern). It
+    // waits for the route's free slot: after a route comes one thing at a
+    // time (flow plan 4.3), and a privacy question or the paywall takes
+    // the slot (MainScreen._runAfterRoute).
     ref.listen<int>(planCardReadyTrigger, (previous, next) {
       if (next <= (previous ?? 0)) return;
-      Future.delayed(const Duration(milliseconds: 1500), () async {
+      _planCardWaiting = true;
+    });
+    ref.listen<int>(afterRouteSlotProvider, (previous, next) {
+      if (next <= (previous ?? 0) || !_planCardWaiting) return;
+      _planCardWaiting = false;
+      Future.delayed(const Duration(milliseconds: 300), () async {
         if (!mounted) return;
         final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
         if (trip == null) return;
@@ -1379,9 +1642,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
         if (prefs.getBool(shownKey) ?? false) return;
         if (!mounted || !context.mounted) return;
 
-        final places = ref
-            .read(tripProvider)
-            .pinnedLocations
+        final pinned = ref.read(tripProvider).pinnedLocations;
+        final places = pinned
             .where((l) => l.scheduledDate != null && !l.isSkipped)
             .toList();
         if (places.length < 3) return;
@@ -1394,28 +1656,45 @@ class _MapScreenState extends ConsumerState<MapScreen>
             .length;
         final saved =
             await TimeSavedLedgerService.instance.totalForTrip(trip.id);
-        final archetype =
-            RouteShareCardService.instance.planArchetype(places, days);
-        final roast = RouteShareCardService.instance.planRoastLine(trip.id);
+        final rows = ref.read(savedLocationsProvider).valueOrNull ??
+            const <SavedLocation>[];
+        final plans = ref.read(dayPlansProvider(trip.id)).valueOrNull ??
+            const <String, DayPlan>{};
+        final progress = tripProgressOf(trip, rows, plans, DateTime.now());
 
         await prefs.setBool(shownKey, true);
         if (!mounted || !context.mounted) return;
         AnalyticsService.instance.planCardShown();
-        await showPlanCardDialog(
+        // Celebrations off: the moment is one quiet line.
+        if (!await CelebrationsPrefs.isOn()) {
+          if (!mounted || !context.mounted) return;
+          AppToast.success(context, tripReadyToast(trip.name));
+          return;
+        }
+        if (!mounted || !context.mounted) return;
+        final door = await showTripReadySheet(
           context,
           tripName: trip.name,
-          archetype: archetype,
-          days: days,
-          places: places.length,
-          timeSaved: saved,
-          roastLine: roast,
-          // Share the realistic map card (real route + markers) carrying the
-          // identity headline + roast — not the abstract silhouette.
-          onShare: (roastEnabled) => _shareRouteMapImage(
-            archetype: archetype,
-            roastLine: roastEnabled ? roast : null,
-          ),
+          progress: progress,
+          saved: saved,
         );
+        if (door == null || !mounted || !context.mounted) return;
+        AnalyticsService.instance.tripReadyDoor(door.name);
+        switch (door) {
+          case TripReadyDoor.sharePlan:
+            // The realistic map card (real route + markers) with the
+            // plan's headline.
+            await _shareRouteMapImage(
+              archetype:
+                  RouteShareCardService.instance.planArchetype(places, days),
+            );
+          case TripReadyDoor.planTogether:
+            await openPlanTogether(context, ref, trip);
+          case TripReadyDoor.export:
+            await Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => TripDetailsScreen(trip: trip, openExport: true),
+            ));
+        }
       });
     });
 
@@ -1425,6 +1704,21 @@ class _MapScreenState extends ConsumerState<MapScreen>
       if (next <= (previous ?? 0)) return;
       _shareRouteMapImage();
     });
+
+    // A route card from the trip page's Export. Watched, not listened: the
+    // request is made while this screen sits offstage in the tab stack,
+    // where listeners don't fire. The check runs after the frame and keeps
+    // checking until the day's route is drawn.
+    final routeCardDay = ref.watch(routeCardRequestProvider);
+    if (routeCardDay != null && routeCardDay != _routeCardDay) {
+      _routeCardDay = routeCardDay;
+      _routeCardAskedAt = DateTime.now();
+      _routeCardTimer?.cancel();
+      _routeCardTimer = Timer.periodic(
+          const Duration(milliseconds: 400), (_) => _checkRouteCardRequest());
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _checkRouteCardRequest());
+    }
 
     // Auto-frame the map when the user changes the selected date: zoom to
     // fit the day's stops, or fall back to the device location when the
@@ -1443,6 +1737,23 @@ class _MapScreenState extends ConsumerState<MapScreen>
         _updateCameraForCurrentDate();
       });
     });
+
+    // Share asked for from the sheet (result card, the day's list).
+    ref.listen<int>(mapShareRouteRequestProvider, (previous, next) {
+      if (previous != next) unawaited(_shareRouteMapImage());
+    });
+
+    // "SHOW DAY 2" follows what the map shows, not only the camera: a new
+    // day, a pin filter or a place added or removed re-checks it (a camera
+    // move that follows re-checks again when it settles).
+    void recheckOffScreen() => WidgetsBinding.instance
+        .addPostFrameCallback((_) => unawaited(_updateDayOffScreen()));
+    ref.listen<DateTime>(selectedDateProvider, (_, __) => recheckOffScreen());
+    ref.listen<bool>(allDaysModeProvider, (_, __) => recheckOffScreen());
+    ref.listen<MapPinFilter>(
+        mapPinFilterProvider, (_, __) => recheckOffScreen());
+    ref.listen<int>(locationsForSelectedDateProvider.select((l) => l.length),
+        (_, __) => recheckOffScreen());
 
     // Entering All-days mode frames the whole trip; leaving it restores the
     // selected day's framing.
@@ -1579,11 +1890,17 @@ class _MapScreenState extends ConsumerState<MapScreen>
               viewInsets: EdgeInsets.zero,
               viewPadding: MediaQuery.of(context).padding,
             ),
-            child: MapWidget(
-              onMapCreated: _onMapCreated,
-              onMapLongPress: _onMapLongPress,
-              onMarkerTap: _onMarkerTapped,
-              onCameraIdle: _onCameraIdle,
+            // A finger on the map means the framing is the user's now:
+            // pulling the sheet up or down must not re-frame it.
+            child: Listener(
+              onPointerDown: (_) => _fitStillShown = false,
+              child: MapWidget(
+                onMapCreated: _onMapCreated,
+                onMapLongPress: _onMapLongPress,
+                onMarkerTap: _onMarkerTapped,
+                onCameraIdle: _onCameraIdle,
+                bottomPadding: _mapBottomPadding(),
+              ),
             ),
           ),
 
@@ -1623,181 +1940,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
                         return Column(
                           children: [
-                            // The trip on the map — tap to switch.
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => showSwitchTripSheet(context),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(16),
-                                child: BackdropFilter(
-                                  filter: ImageFilter.blur(
-                                      sigmaX: 15.0, sigmaY: 15.0),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 20, vertical: 14),
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        colors: [
-                                          Theme.of(context)
-                                              .colorScheme
-                                              .primary
-                                              .withValues(alpha: 0.95),
-                                          Theme.of(context)
-                                              .colorScheme
-                                              .primary
-                                              .withValues(alpha: 0.85),
-                                        ],
-                                      ),
-                                      borderRadius: BorderRadius.circular(16),
-                                      border: Border.all(
-                                        color:
-                                            Colors.white.withValues(alpha: 0.3),
-                                        width: 1.5,
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .primary
-                                              .withValues(alpha: 0.3),
-                                          blurRadius: 20,
-                                          offset: const Offset(0, 8),
-                                        ),
-                                        BoxShadow(
-                                          color: Colors.black
-                                              .withValues(alpha: 0.15),
-                                          blurRadius: 10,
-                                          offset: const Offset(0, 4),
-                                        ),
-                                      ],
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Container(
-                                          padding: const EdgeInsets.all(8),
-                                          decoration: BoxDecoration(
-                                            color: Colors.white
-                                                .withValues(alpha: 0.2),
-                                            borderRadius:
-                                                BorderRadius.circular(10),
-                                          ),
-                                          child: const Icon(
-                                            Icons.navigation_rounded,
-                                            color: Colors.white,
-                                            size: 22,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  Text(
-                                                    'On the map',
-                                                    style: TextStyle(
-                                                      color: Colors.white
-                                                          .withValues(
-                                                              alpha: 0.9),
-                                                      fontSize: 11,
-                                                      fontWeight:
-                                                          FontWeight.w500,
-                                                      letterSpacing: 0.5,
-                                                    ),
-                                                  ),
-                                                  const SizedBox(width: 4),
-                                                  Icon(
-                                                    Icons.swap_horiz_rounded,
-                                                    size: 13,
-                                                    color: Colors.white
-                                                        .withValues(alpha: 0.9),
-                                                  ),
-                                                ],
-                                              ),
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                activeTrip.name,
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 17,
-                                                  fontWeight: FontWeight.bold,
-                                                  letterSpacing: 0.3,
-                                                ),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                              // Date-range + inclusive day count.
-                                              // Rendered as a small subtitle so
-                                              // the badge stays compact; only
-                                              // shows when the trip actually has
-                                              // both endpoints set.
-                                              if (activeTrip.startDate !=
-                                                      null &&
-                                                  activeTrip.endDate != null)
-                                                Builder(builder: (context) {
-                                                  final s = DateTime(
-                                                      activeTrip
-                                                          .startDate!.year,
-                                                      activeTrip
-                                                          .startDate!.month,
-                                                      activeTrip
-                                                          .startDate!.day);
-                                                  final e = DateTime(
-                                                      activeTrip.endDate!.year,
-                                                      activeTrip.endDate!.month,
-                                                      activeTrip.endDate!.day);
-                                                  final dayCount =
-                                                      e.difference(s).inDays +
-                                                          1;
-                                                  final dateText = activeTrip
-                                                          .isUndated
-                                                      ? 'No dates yet'
-                                                      : activeTrip.startDate ==
-                                                              activeTrip.endDate
-                                                          ? DateFormat(
-                                                                  'MMM d, y')
-                                                              .format(activeTrip
-                                                                  .startDate!)
-                                                          : '${DateFormat('MMM d').format(activeTrip.startDate!)} - ${DateFormat('MMM d').format(activeTrip.endDate!)}';
-                                                  return Padding(
-                                                    padding:
-                                                        const EdgeInsets.only(
-                                                            top: 2),
-                                                    child: Text(
-                                                      '$dateText  ·  $dayCount day${dayCount == 1 ? '' : 's'}',
-                                                      style: TextStyle(
-                                                        color: Colors.white
-                                                            .withValues(
-                                                                alpha: 0.85),
-                                                        fontSize: 11,
-                                                        fontWeight:
-                                                            FontWeight.w500,
-                                                        letterSpacing: 0.2,
-                                                      ),
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                    ),
-                                                  );
-                                                }),
-                                            ],
-                                          ),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        // Day selector — replaces the old owner
-                                        // pill and shows for EVERY trip (owned or
-                                        // shared): selected date + "Day N", tap
-                                        // for the day-picker sheet.
-                                        const _DayPill(),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
+                            // Board App-19: one bar for the day on the
+                            // map (tap for the day picker) and the layers
+                            // button beside it.
+                            _MapDayBar(onLayers: () => _openMapLayers(context)),
                             const SizedBox(height: 12),
                             child!,
                           ],
@@ -1810,92 +1956,28 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      // Pin status filter (All / Active / Skipped / Done) —
-                      // hides/shows pins in place, no reload. Lives in this
-                      // shared column (not the trip badge) so it's there for
-                      // loose places on a trip-less map too; it hides itself
-                      // when the day has nothing to filter.
-                      _PinFilterBar(onSelected: _zoomToFitTrip),
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Fake search bar — opens the add-place sheet
-                          // instead of focusing an inline TextField, which
-                          // caused keyboard-driven layout shifts on this
-                          // screen (the map "pulled down" on focus). The
-                          // chrome (rounded, translucent, blurred, search
-                          // icon, hint) still reads as a search bar.
+                          // "Add a place" (flow plan 4.3): a search bar that
+                          // opens the add sheet instead of focusing an inline
+                          // TextField, which caused keyboard-driven layout
+                          // shifts on this screen (the map "pulled down" on
+                          // focus). Next to it the visible Nearby button; the
+                          // long hold on the map stays as its shortcut.
                           Expanded(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(30),
-                              child: BackdropFilter(
-                                filter: ImageFilter.blur(
-                                    sigmaX: 10.0, sigmaY: 10.0),
-                                child: Material(
-                                  color: Colors.transparent,
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(30),
-                                    onTap: () => showAddPlaceSheet(
-                                      context,
-                                      trip: ref
-                                          .read(realtimeActiveTripProvider)
-                                          .valueOrNull,
-                                      day: ref.read(selectedDateProvider),
-                                    ),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 16, vertical: 14),
-                                      decoration: BoxDecoration(
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .surface
-                                            .withValues(alpha: 0.92),
-                                        borderRadius: BorderRadius.circular(30),
-                                        border: Border.all(
-                                          color: Theme.of(context)
-                                              .dividerColor
-                                              .withValues(alpha: 0.2),
-                                          width: 1.5,
-                                        ),
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: Colors.black
-                                                .withValues(alpha: 0.15),
-                                            blurRadius: 20,
-                                            offset: const Offset(0, 5),
-                                          ),
-                                        ],
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          const Icon(
-                                            Icons.search,
-                                            color: AppTheme.primaryColor,
-                                          ),
-                                          const SizedBox(width: 12),
-                                          Expanded(
-                                            child: Text(
-                                              'Search for places...',
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .titleMedium
-                                                  ?.copyWith(
-                                                    color: Theme.of(context)
-                                                        .colorScheme
-                                                        .onSurfaceVariant,
-                                                  ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                            child: _MapAddBar(
+                              onTap: () => showAddPlaceSheet(
+                                context,
+                                trip: ref
+                                    .read(realtimeActiveTripProvider)
+                                    .valueOrNull,
+                                day: ref.read(selectedDateProvider),
                               ),
                             ),
                           ),
+                          const SizedBox(width: 8),
+                          _MapNearbyButton(onTap: _openNearbyHere),
                         ],
                       ),
                       // Under the search bar: the refresh icon (right) keeps
@@ -1907,56 +1989,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       Stack(
                         clipBehavior: Clip.none,
                         children: [
-                          Column(
+                          const Column(
                             crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
-                              // Manual refresh — realtime escape hatch. Right-aligned so
-                              // it shares the vertical axis of the FAB column below.
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: Padding(
-                                  padding: const EdgeInsets.only(top: 10),
-                                  // Bare icon (owner call): no box, tinted the color
-                                  // the box used to be, soft shadow for map legibility.
-                                  child: IconButton(
-                                    tooltip: 'Refresh data',
-                                    onPressed: _isManualRefreshing
-                                        ? null
-                                        : _manualRefresh,
-                                    icon: _isManualRefreshing
-                                        ? SizedBox(
-                                            width: 22,
-                                            height: 22,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2.4,
-                                              color: Theme.of(context)
-                                                  .colorScheme
-                                                  .primary,
-                                            ),
-                                          )
-                                        : Icon(
-                                            Icons.refresh_rounded,
-                                            size: 28,
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .primary,
-                                            shadows: const [
-                                              Shadow(
-                                                  color: Colors.black45,
-                                                  blurRadius: 8),
-                                            ],
-                                          ),
-                                  ),
-                                ),
-                              ),
+                              // The refresh moved into the layers sheet;
+                              // this keeps the legend's slot (and its tap
+                              // area) where it was.
+                              SizedBox(height: 58, width: double.infinity),
                             ],
-                          ),
-                          // Colour key for tagged pins: just below the search
-                          // bar, on the left.
-                          const Positioned(
-                            left: 0,
-                            top: 0,
-                            child: TagLegend(),
                           ),
                           // Entire-trip mode: the day colour key takes the
                           // same slot (each legend hides in the other's
@@ -1967,14 +2007,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           // In flow, the Stack — and the measured chrome —
                           // grow to contain it, so the day fit also keeps
                           // pins from hiding behind an interactive legend.
-                          const Column(
+                          Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              // Hide visited / Showing to visit (flow A):
+                              // under the add bar, inside the slot kept
+                              // for it, so it never pushes the bar down.
+                              _PinFilterBar(onChanged: _zoomToFitTrip),
                               // "Showing the places you didn't visit":
                               // the preview's one line of explanation.
-                              UnvisitedPreviewBanner(),
-                              DayLegend(),
+                              const UnvisitedPreviewBanner(),
+                              const DayLegend(),
                             ],
                           ),
                         ],
@@ -2012,13 +2056,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
             builder: (context) {
               final view = View.of(context);
               final screenH = view.physicalSize.height / view.devicePixelRatio;
-              return Positioned(
-                // Anchored on the collapsed sheet's real top edge, plus a
-                // clear gap. (It was 0.23 + 16 px, left over from when the
-                // sheet rested at 0.23: once that became 0.25 the lowest
-                // button, now Clear route, sat ~1 px above the sheet.)
-                bottom: screenH * TripBottomSheet.collapsedSize + 28,
-                right: 16,
+              // Anchored on the sheet's real top edge, plus a clear gap,
+              // riding down with it when it is pulled below its strip.
+              return AnimatedBuilder(
+                animation:
+                    _sheetController ?? const AlwaysStoppedAnimation(0.0),
+                builder: (context, column) => Positioned(
+                  bottom: screenH * _sheetFloorFraction() + 28,
+                  right: 16,
+                  child: column!,
+                ),
                 child: AnimatedBuilder(
                   // Fade the FAB column as the plan sheet expands over its
                   // zone — half-visible buttons ghosting through the glass
@@ -2043,82 +2090,46 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     alignment: Alignment.bottomRight,
                     child: Consumer(
                       builder: (context, ref, _) {
-                        // The MAP's list: during the unvisited preview the
-                        // leftovers, else the day — so the fit button stays
-                        // while the preview shows pins the day list lacks.
-                        final locationsForDate =
-                            ref.watch(mapLocationsForSelectedDateProvider);
                         final hasSelectedDayRoute = ref.watch(tripProvider
                             .select((s) => s.optimizedRoute.isNotEmpty));
-                        // In All-days mode the share/fit affordances key off the
-                        // whole-trip overlays instead of the selected-date route.
-                        final allDaysActive = ref.watch(allDaysModeProvider) &&
-                            (ref
-                                    .watch(allDayRoutesProvider)
-                                    .valueOrNull
-                                    ?.isNotEmpty ??
-                                false);
-                        final hasRoute = hasSelectedDayRoute || allDaysActive;
                         final isGenerating =
                             ref.watch(isGeneratingRouteProvider);
                         final isPreview = ref.watch(
                             tripProvider.select((s) => s.isRoutePreview));
 
+                        // Board App-19: only "my location" on the map;
+                        // fit, share, refresh and clearing the day's
+                        // route live in the layers sheet. A route from
+                        // a place's sheet (a preview) keeps its Clear
+                        // route here: it is the way back to the day.
                         final fabs = <Widget>[
-                          FloatingActionButton(
-                            heroTag: 'currentLocationFab',
-                            mini: true,
-                            onPressed: _goToCurrentLocation,
-                            child: const Icon(Icons.my_location),
-                          ),
-                          if (locationsForDate.isNotEmpty)
-                            FloatingActionButton(
-                              heroTag: 'zoomToFitFab',
-                              mini: true,
-                              onPressed: _zoomToFitTrip,
-                              child: const Icon(Icons.zoom_out_map),
-                            ),
-                          // The share FAB is the growth surface — a pulsing glow
-                          // makes it the standout affordance in the column.
-                          if (hasRoute && !isGenerating)
-                            StaticGlow(
-                              glowColor: Theme.of(context).colorScheme.primary,
-                              child: FloatingActionButton(
-                                heroTag: 'shareRouteFab',
-                                mini: true,
-                                backgroundColor:
-                                    Theme.of(context).colorScheme.primary,
-                                foregroundColor:
-                                    Theme.of(context).colorScheme.onPrimary,
-                                onPressed: _preparingShare
-                                    ? null
-                                    : _shareRouteMapImage,
-                                tooltip: 'Share route',
-                                child: _preparingShare
-                                    ? const SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: Colors.white),
-                                      )
-                                    : const Icon(Icons.ios_share_rounded),
+                          // My location, and beside it "SHOW DAY 2" while
+                          // part of the day is off screen (flow A).
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_dayOffScreen) ...[
+                                _ShowDayButton(onTap: () {
+                                  _zoomToFitTrip();
+                                }),
+                                const SizedBox(width: 8),
+                              ],
+                              LinesSquareButton(
+                                key: const ValueKey('map-my-location'),
+                                icon: Icons.my_location,
+                                tooltip: 'My location',
+                                onTap: _goToCurrentLocation,
                               ),
-                            ),
-                          // Take the drawn route off the map: the day's
-                          // optimized route, or a point-to-point one from a
-                          // place's sheet (from your location, or From /
-                          // To) — both live in the same route slots. Keyed
-                          // off the day route only: the All-days overlays
-                          // are not cleared by this.
-                          if (hasSelectedDayRoute && !isGenerating)
+                            ],
+                          ),
+                          if (isPreview && hasSelectedDayRoute && !isGenerating)
                             ClearRouteButton(
                               onPressed: () {
                                 AnalyticsService.instance
                                     .routeCleared(preview: isPreview);
                                 ref
                                     .read(tripProvider.notifier)
-                                    .clearOptimizedRoute();
+                                    .clearRouteByUser();
                               },
                             ),
                         ];
@@ -2155,9 +2166,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
           // FocusNode on this screen to unfocus.)
           TripBottomSheet(
             sheetController: _sheetController,
+            onUserSettle: _onSheetSettledByUser,
             onLocationTap: _zoomToLocation,
             // onGoToCurrentLocation is now handled by the FAB
-            onShowMapSettings: () => showMapSettingsSheet(context),
             // onZoomToFitTrip is now handled by the FAB
             highlightedLocationIndex: _highlightedLocationIndex,
           ),
@@ -2257,6 +2268,36 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// the same work the app does at start — remote locations into the Hive
   /// cache (the repository skips Supabase for guests on its own) plus a
   /// trips/shared-trips refetch (guests re-read the local store).
+  /// The layers button: "On the map" holds only what the map shows (areas
+  /// with their distance, place names) and a quiet Refresh (flow A, Sam
+  /// 2026-12-16). The day's actions moved to where they are needed: Hide
+  /// visited on the map ([_PinFilterBar]), Show day by My location, Share
+  /// on the Optimize result card and the day's list, another trip in the
+  /// day bar's picker, Clear route on the leg box and the result card.
+  Future<void> _openMapLayers(BuildContext context) async {
+    final String view;
+    if (ref.read(allDaysModeProvider)) {
+      view = 'ALL DAYS';
+    } else {
+      final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
+      final locations = ref.read(tripProvider).pinnedLocations;
+      final days = contiguousTripDates([
+        trip?.startDate,
+        trip?.endDate,
+        for (final loc in locations) ...[
+          loc.scheduledDate,
+          loc.scheduledEndDate
+        ],
+      ]);
+      final selected = dayKey(ref.read(selectedDateProvider));
+      final i = days.indexWhere((d) => d.isAtSameMomentAs(selected));
+      view = i >= 0 ? 'DAY ${i + 1}' : '';
+    }
+    final choice = await showMapLayersSheet(context,
+        eyebrow: view.isEmpty ? 'MAP' : 'MAP · $view');
+    if (choice == 'refresh' && mounted) await _manualRefresh();
+  }
+
   Future<void> _manualRefresh() async {
     if (_isManualRefreshing) return;
     setState(() => _isManualRefreshing = true);
@@ -2372,7 +2413,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
       // Collapse the bottom sheet to show more of the map
       _sheetController?.animateTo(
-        TripBottomSheet.collapsedSize, // the sheet's floor
+        TripBottomSheet.collapsedSizeFor(context), // the sheet's floor
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeInOut,
       );
@@ -2402,6 +2443,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// dialog or snackbar the way the manual "My location" FAB does.
   void _updateCameraForCurrentDate() {
     if (_mapController == null) return;
+    _framedFor = _frameKey();
     final locations = ref.read(locationsForSelectedDateProvider);
     if (locations.isNotEmpty) {
       _zoomToFitTrip();
@@ -2789,6 +2831,105 @@ class _MapScreenState extends ConsumerState<MapScreen>
         searchBarHeight;
   }
 
+  /// Where the sheet's top edge rests, as a fraction of the screen: the
+  /// lowest rest (just the day's title bar) or the day's strip. A sheet
+  /// pulled up over the map still counts as the strip, the height it
+  /// drops back to.
+  /// The map's bottom padding, in logical px: the height of the rest the
+  /// sheet sits at (the low rest or the middle one; higher rests keep the
+  /// middle one), so Google's logo shows just above the sheet (Google
+  /// requires it visible). The camera's centre is the middle of the map
+  /// above it ([_cameraCentreY]). Null until first changed: the middle rest.
+  double? _mapPadBottom;
+  Timer? _padTimer;
+
+  double _mapBottomPadding() =>
+      _mapPadBottom ??
+      _padForSheetSize(TripBottomSheet.collapsedSizeFor(context));
+
+  /// The padding for a sheet at [size] (a fraction of the screen).
+  double _padForSheetSize(double size) {
+    final h = MediaQuery.sizeOf(context).height;
+    final peek = TripBottomSheet.peekSizeFor(context);
+    final collapsed = TripBottomSheet.collapsedSizeFor(context);
+    final rest = size < (peek + collapsed) / 2 ? peek : collapsed;
+    return (h * rest).roundToDouble();
+  }
+
+  /// The sheet moved (by a finger or by code): once it has been still for a
+  /// moment, move the padding to its rest.
+  void _onSheetSizeForPadding() {
+    _padTimer?.cancel();
+    _padTimer = Timer(const Duration(milliseconds: 150), () {
+      if (mounted) _applyMapPadding(keepView: true);
+    });
+  }
+
+  /// Sets the padding for where the sheet now rests. A padding change moves
+  /// the camera's centre, so with [keepView] the camera is scrolled by the
+  /// same amount and what the map shows stays where it was.
+  void _applyMapPadding({required bool keepView}) {
+    final ctrl = _sheetController;
+    if (ctrl == null || !ctrl.isAttached) return;
+    final old = _mapBottomPadding();
+    final next = _padForSheetSize(ctrl.size);
+    if ((next - old).abs() < 1) return;
+    setState(() => _mapPadBottom = next);
+    if (keepView) {
+      _mapController?.moveCamera(CameraUpdate.scrollBy(0, -(next - old) / 2));
+    }
+  }
+
+  /// Screen y of the camera's target: the middle of the padded map.
+  double _cameraCentreY(Size size) => (size.height - _mapBottomPadding()) / 2;
+
+  double _sheetFloorFraction() {
+    final collapsed = TripBottomSheet.collapsedSizeFor(context);
+    final ctrl = _sheetController;
+    if (ctrl == null || !ctrl.isAttached) return collapsed;
+    return math.min(ctrl.size, collapsed);
+  }
+
+  /// The last fit made for the browsing window, so it can be made again
+  /// when the sheet's resting height changes the window.
+  ({
+    List<LatLng> orientStops,
+    List<LatLng> extents,
+    double zoom
+  })? _lastBrowsingFit;
+
+  /// False once a finger has touched the map after that fit.
+  bool _fitStillShown = false;
+
+  /// The sheet came to rest after a drag or a handle tap: if the map still
+  /// shows the last fit, fit the same stops into the room the map has now
+  /// (more when the sheet went down, less when it came back up).
+  Future<void> _onSheetSettledByUser(double size) async {
+    _padTimer?.cancel();
+    final fit = _lastBrowsingFit;
+    final controller = _mapController;
+    if (size >= 0.5 || fit == null || !_fitStillShown || controller == null) {
+      _applyMapPadding(keepView: true);
+      return; // pulled up over the map, or nothing of ours to re-frame
+    }
+    // A camera move made by code since (a place's map button, my location)
+    // changed the zoom: that framing is not ours to undo.
+    final zoom = await controller.getZoomLevel();
+    if (!mounted) return;
+    if ((zoom - fit.zoom).abs() > 0.05) {
+      _applyMapPadding(keepView: true);
+      return;
+    }
+    // The re-fit below places the camera for the new padding itself.
+    _applyMapPadding(keepView: false);
+    _fitPointsLeadingVector(
+      orientStops: fit.orientStops,
+      extents: fit.extents,
+      window: _browsingFitWindow(),
+      instant: false,
+    );
+  }
+
   Rect _browsingFitWindow() {
     final size = MediaQuery.of(context).size;
     const buffer = 20.0;
@@ -2801,7 +2942,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // buffer so pins never kiss the sheet's rounded corner, plus the room
     // the pin's name label needs under the point.
     final bottom = size.height -
-        (size.height * TripBottomSheet.collapsedSize + buffer + 8.0) -
+        (size.height * _sheetFloorFraction() + buffer + 8.0) -
         MarkerUtils.pinBelowAnchorPx;
     const left = 16.0 + buffer;
     final right = size.width - (40.0 + 16.0 + 40.0); // FAB + margin + buffer
@@ -2935,9 +3076,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final cnw = mn + un * midV + rn * midH;
     // …then shift the camera target so that center lands at the WINDOW
     // center rather than the screen center (T = C − r·Δx/s + u·Δy/s, with
-    // Δ = windowCenter − screenCenter in screen px, +y down).
+    // Δ = windowCenter − camera centre in screen px, +y down; the camera
+    // centre is the middle of the map above the bottom padding).
     final dxPx = window.center.dx - size.width / 2;
-    final dyPx = window.center.dy - size.height / 2;
+    final dyPx = window.center.dy - _cameraCentreY(size);
     final tx = cxw - rx * (dxPx / scale) + ux * (dyPx / scale);
     final tn = cnw - rn * (dxPx / scale) + un * (dyPx / scale);
 
@@ -2957,6 +3099,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
       _mapController!.moveCamera(CameraUpdate.newCameraPosition(camera));
     } else {
       _mapController!.animateCamera(CameraUpdate.newCameraPosition(camera));
+      final browsing = window == _browsingFitWindow();
+      _lastBrowsingFit = browsing
+          ? (orientStops: orientStops, extents: extents, zoom: zoom)
+          : null;
+      _fitStillShown = browsing;
     }
   }
 
@@ -3074,7 +3221,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // Shift the target so the window's centre, not the screen's, holds
     // the extent's centre.
     final dxPx = window.center.dx - size.width / 2;
-    final dyPx = window.center.dy - size.height / 2;
+    final dyPx = window.center.dy - _cameraCentreY(size);
     final cx = (minX + maxX) / 2 - dxPx / scale;
     final cy = (minY + maxY) / 2 - dyPx / scale;
     final target = LatLng(latOfMercY(cy), cx * 360.0 - 180.0);
@@ -3114,33 +3261,35 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 }
 
-/// Status filter for the map's pins — All / Active / Skipped / Done — sitting
-/// above the search bar (under the trip badge when a trip is active; loose
-/// places on a trip-less map get it too). A pure VIEW toggle: nothing is
-/// written and no marker bitmaps are rebuilt; [MapWidget] simply leaves the
-/// hidden pins out of the set it hands to GoogleMap, so a tap flips the map
-/// instantly. Routes, zones and the current-location dot stay put.
-///
-/// Each chip carries the count of pins it would show and a chip with nothing
-/// to show is disabled — so it's always clear WHY the map looks the way it
-/// does, and a tap can never blank the map. Counts follow the map's scope:
-/// the selected day, or every day in Entire-trip mode (which never draws
-/// skipped stops, so "Skipped" reads 0 there). If the active filter runs dry
-/// (the last skipped stop was un-skipped, the day changed) it falls back to
-/// All on its own.
+/// The words for the map's pin filters, on the filter chip.
+const kPinFilterLabels = {
+  MapPinFilter.all: 'All places',
+  MapPinFilter.active: 'To visit',
+  MapPinFilter.skipped: 'Skipped',
+  MapPinFilter.done: 'Done',
+};
+
+/// How many of [scope] each pin filter shows.
+Map<MapPinFilter, int> pinFilterCounts(List<LocationModel> scope) => {
+      for (final f in MapPinFilter.values)
+        f: scope
+            .where((l) =>
+                pinMatchesFilter(f, isSkipped: l.isSkipped, isDone: l.isDone))
+            .length,
+    };
+
+/// The map's one pin filter, shown at the moment it is needed (flow A,
+/// Sam 2026-12-16): once a stop of the day is visited (done or skipped)
+/// and some are still to visit, "HIDE VISITED · 2" under the add bar hides
+/// the visited pins; then "SHOWING TO VISIT · 3 ✕" brings them back.
+/// Nothing while there is nothing to hide. A pure VIEW toggle: MapWidget
+/// leaves hidden pins out, nothing is written. A filter that would hide
+/// every pin snaps back to all.
 class _PinFilterBar extends ConsumerWidget {
-  /// Called after a chip is tapped — the map fits itself to what the chosen
-  /// filter shows, so picking "Done" frames the done stops, and so on.
-  final VoidCallback? onSelected;
+  /// Called after a tap: the map fits what it shows now.
+  final VoidCallback? onChanged;
 
-  const _PinFilterBar({this.onSelected});
-
-  static const _labels = {
-    MapPinFilter.all: 'All',
-    MapPinFilter.active: 'Active',
-    MapPinFilter.skipped: 'Skipped',
-    MapPinFilter.done: 'Done',
-  };
+  const _PinFilterBar({this.onChanged});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -3152,147 +3301,268 @@ class _PinFilterBar extends ConsumerWidget {
             .expand((stops) => stops)
             .toList()
         : ref.watch(locationsForSelectedDateProvider);
-    if (scope.isEmpty) return const SizedBox.shrink();
-
+    // The ended trip's leftovers preview has its own banner and filter.
+    if (ref.watch(unvisitedPreviewActiveProvider)) {
+      return const SizedBox.shrink();
+    }
     final filter = ref.watch(mapPinFilterProvider);
-    final counts = <MapPinFilter, int>{
-      for (final f in MapPinFilter.values)
-        f: scope
-            .where((l) =>
-                pinMatchesFilter(f, isSkipped: l.isSkipped, isDone: l.isDone))
-            .length,
-    };
+    final counts = pinFilterCounts(scope);
+    final p = LinesPalette.of(context);
+
+    void set(MapPinFilter f) {
+      ref.read(mapPinFilterProvider.notifier).state = f;
+      onChanged?.call();
+    }
+
+    if (filter == MapPinFilter.all) {
+      final done = counts[MapPinFilter.done]!;
+      final skipped = counts[MapPinFilter.skipped]!;
+      final toVisit = counts[MapPinFilter.active]!;
+      // Nothing visited yet, or nothing left to visit: no chip.
+      if (done + skipped == 0 || toVisit == 0) return const SizedBox.shrink();
+      return _chip(
+        p,
+        key: const ValueKey('map-hide-visited'),
+        filled: false,
+        label: '${done == 0 ? 'HIDE SKIPPED' : 'HIDE VISITED'} · '
+            '${done + skipped}',
+        icon: Icons.visibility_off_outlined,
+        iconLabel: null,
+        leadingIcon: true,
+        onTap: () => set(MapPinFilter.active),
+      );
+    }
 
     // Self-heal: a filter that would hide every pin snaps back to All.
-    if (filter != MapPinFilter.all && counts[filter] == 0) {
+    if (counts[filter] == 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!context.mounted) return;
         if (ref.read(mapPinFilterProvider) == filter) {
           ref.read(mapPinFilterProvider.notifier).state = MapPinFilter.all;
         }
       });
+      return const SizedBox.shrink();
     }
 
-    final theme = Theme.of(context);
+    return _chip(
+      p,
+      key: const ValueKey('map-filter-chip'),
+      filled: true,
+      label: 'SHOWING ${kPinFilterLabels[filter]!.toUpperCase()} · '
+          '${counts[filter]}',
+      icon: Icons.close_rounded,
+      iconLabel: 'Show all',
+      leadingIcon: false,
+      onTap: () => set(MapPinFilter.all),
+    );
+  }
+
+  Widget _chip(
+    LinesPalette p, {
+    required Key key,
+    required bool filled,
+    required String label,
+    required IconData icon,
+    required String? iconLabel,
+    required bool leadingIcon,
+    required VoidCallback onTap,
+  }) {
+    final ink = filled ? p.onAction : p.ink;
+    final iconWidget =
+        Icon(icon, size: 18, color: ink, semanticLabel: iconLabel);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Container(
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: theme.cardColor.withValues(alpha: 0.94),
-          borderRadius: BorderRadius.circular(14),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.14),
-              blurRadius: 10,
-              offset: const Offset(0, 3),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            for (final f in MapPinFilter.values)
-              Expanded(
-                child: _PinFilterChip(
-                  label: _labels[f]!,
-                  count: counts[f]!,
-                  selected: f == filter,
-                  enabled: f == MapPinFilter.all || counts[f]! > 0,
-                  onTap: () {
-                    ref.read(mapPinFilterProvider.notifier).state = f;
-                    // Let the marker set rebuild for the new filter before
-                    // the camera frames it.
-                    WidgetsBinding.instance
-                        .addPostFrameCallback((_) => onSelected?.call());
-                  },
+      padding: const EdgeInsets.only(top: 10),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Material(
+          color: filled ? p.action : p.surface,
+          shape: RoundedRectangleBorder(
+            side: filled ? BorderSide.none : BorderSide(color: p.ink, width: 2),
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: InkWell(
+            key: key,
+            borderRadius: BorderRadius.circular(4),
+            onTap: onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 36),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                    leadingIcon ? 10 : 12, 6, leadingIcon ? 12 : 8, 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (leadingIcon) ...[iconWidget, const SizedBox(width: 6)],
+                    Text(label, style: LinesType.button(ink, size: 14)),
+                    if (!leadingIcon) ...[
+                      const SizedBox(width: 8),
+                      iconWidget,
+                    ],
+                  ],
                 ),
               ),
-          ],
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-/// One segment of [_PinFilterBar]: label + count. Selected = filled with
-/// the primary color; disabled (nothing to show) = faded and inert.
-class _PinFilterChip extends StatelessWidget {
-  final String label;
-  final int count;
-  final bool selected;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  const _PinFilterChip({
-    required this.label,
-    required this.count,
-    required this.selected,
-    required this.enabled,
-    required this.onTap,
+/// The day picker's trip tabs: every trip the map can show (the current
+/// one filled), and "NO TRIP" for the places saved without one. A tap puts
+/// that trip on the map; the picker stays open on its days.
+class _TripTabs extends ConsumerStatefulWidget {
+  const _TripTabs({
+    required this.choices,
+    required this.onMapId,
+    required this.noTripTab,
   });
+
+  final List<MapTripChoice> choices;
+  final String? onMapId;
+  final bool noTripTab;
+
+  @override
+  ConsumerState<_TripTabs> createState() => _TripTabsState();
+}
+
+class _TripTabsState extends ConsumerState<_TripTabs> {
+  final _current = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    // The trip on the map in view, however long the row is.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _current.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(ctx, alignment: 0.5, duration: Duration.zero);
+      }
+    });
+  }
+
+  Widget _tab(LinesPalette p,
+      {required Key key,
+      required String label,
+      required bool on,
+      required VoidCallback onTap}) {
+    return Padding(
+      key: on ? _current : null,
+      padding: const EdgeInsets.only(right: 8),
+      child: Material(
+        color: on ? p.ink : p.surface,
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: p.ink, width: 2),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: InkWell(
+          key: key,
+          borderRadius: BorderRadius.circular(4),
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 200, minHeight: 40),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: LinesType.button(on ? p.surface : p.ink, size: 15),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final primary = theme.colorScheme.primary;
-    final Color fg = selected
-        ? Colors.black
-        : theme.colorScheme.onSurface.withValues(alpha: enabled ? 0.78 : 0.32);
-    return Semantics(
-      button: true,
-      selected: selected,
-      enabled: enabled,
-      label: '$label, $count pins',
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(11),
-          onTap: enabled && !selected ? onTap : null,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOut,
-            padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
-            decoration: BoxDecoration(
-              color: selected ? primary : Colors.transparent,
-              borderRadius: BorderRadius.circular(11),
+    final p = LinesPalette.of(context);
+    return SizedBox(
+      height: 64,
+      child: ListView(
+        key: const ValueKey('day-picker-trip-tabs'),
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
+        children: [
+          for (final c in widget.choices)
+            _tab(
+              p,
+              key: ValueKey('day-picker-trip-${c.trip.id}'),
+              label: c.trip.name.toUpperCase(),
+              on: c.trip.id == widget.onMapId,
+              onTap: () {
+                if (c.trip.id == widget.onMapId) return;
+                openTripOnMap(ref, c.trip, source: 'day_picker');
+              },
             ),
+          if (widget.noTripTab)
+            _tab(
+              p,
+              key: const ValueKey('day-picker-no-trip'),
+              label: 'NO TRIP',
+              on: widget.onMapId == null,
+              onTap: () => showNoTripOnMap(ref),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "SHOW DAY 2" (or "SHOW THE TRIP" in All days): frames the day again
+/// after the person panned or zoomed away. Same frame as My location.
+class _ShowDayButton extends ConsumerWidget {
+  const _ShowDayButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = LinesPalette.of(context);
+    final String label;
+    if (ref.watch(allDaysModeProvider)) {
+      label = 'SHOW THE TRIP';
+    } else if (ref.watch(unvisitedPreviewActiveProvider)) {
+      label = 'SHOW THEM ALL';
+    } else {
+      final trip = ref.watch(realtimeActiveTripProvider).valueOrNull;
+      final locations =
+          ref.watch(tripProvider.select((s) => s.pinnedLocations));
+      final days = contiguousTripDates([
+        trip?.startDate,
+        trip?.endDate,
+        for (final loc in locations) ...[
+          loc.scheduledDate,
+          loc.scheduledEndDate,
+        ],
+      ]);
+      final selected = dayKey(ref.watch(selectedDateProvider));
+      final i = days.indexWhere((d) => d.isAtSameMomentAs(selected));
+      label = i >= 0 ? 'SHOW DAY ${i + 1}' : 'SHOW THE DAY';
+    }
+    return Material(
+      color: p.surface,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: p.ink, width: 2),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: InkWell(
+        key: const ValueKey('map-show-day'),
+        borderRadius: BorderRadius.circular(4),
+        onTap: onTap,
+        child: SizedBox(
+          height: 48,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: fg,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.2,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? Colors.black.withValues(alpha: 0.14)
-                        : theme.colorScheme.onSurface
-                            .withValues(alpha: enabled ? 0.08 : 0.04),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    '$count',
-                    style: TextStyle(
-                      color: fg,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
+                Icon(Icons.zoom_out_map_rounded, size: 20, color: p.ink),
+                const SizedBox(width: 8),
+                Text(label, style: LinesType.button(p.ink, size: 16)),
               ],
             ),
           ),
@@ -3321,18 +3591,20 @@ class _PickTripPill extends StatelessWidget {
             color: primary.withValues(alpha: 0.92),
             child: InkWell(
               onTap: () => showSwitchTripSheet(context),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(Icons.swap_horiz_rounded,
-                        color: Colors.white, size: 18),
-                    SizedBox(width: 8),
+                        color: Theme.of(context).colorScheme.onPrimary,
+                        size: 18),
+                    const SizedBox(width: 8),
                     Text(
                       'No trip on the map',
                       style: TextStyle(
-                        color: Colors.white,
+                        color: Theme.of(context).colorScheme.onPrimary,
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                       ),
@@ -3356,131 +3628,96 @@ class _PickTripPill extends StatelessWidget {
 /// Replaces the old owner pill and shows for EVERY active trip, owned or
 /// shared. The leading dot is the selected day's route color, so the pill,
 /// the day chips and the map polylines all speak the same legend.
-class _DayPill extends ConsumerWidget {
-  const _DayPill();
+/// Board App-19: "[1] SEOUL · FRI 18 DEC ⌄", the day on the map (tap for
+/// the day picker), with the layers button beside it.
+class _MapDayBar extends ConsumerWidget {
+  const _MapDayBar({required this.onLayers});
+
+  final VoidCallback onLayers;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final p = LinesPalette.of(context);
     final trip = ref.watch(realtimeActiveTripProvider).valueOrNull;
     final locations = ref.watch(tripProvider.select((s) => s.pinnedLocations));
     final days = contiguousTripDates([
       trip?.startDate,
       trip?.endDate,
       for (final loc in locations) ...[
-        // Unscheduled rows (null) don't define trip days.
         loc.scheduledDate,
         loc.scheduledEndDate,
       ],
     ]);
-
     final allDays = ref.watch(allDaysModeProvider);
     final selected = dayKey(ref.watch(selectedDateProvider));
     final dayIndex = days.indexWhere((d) => d.isAtSameMomentAs(selected));
-    final routeColor = ref.watch(tripDayColorsProvider)[selected];
+    final color = ref.watch(tripDayColorsProvider)[selected] ??
+        (dayIndex >= 0 ? p.day(dayIndex) : p.ink);
 
-    final String topLine;
-    final String? bottomLine;
+    final String day;
     if (allDays) {
-      topLine = 'Entire trip';
-      bottomLine = days.isEmpty
-          ? null
-          : '${days.length} day${days.length == 1 ? '' : 's'}';
+      day = 'ALL DAYS';
     } else if (ref.watch(activeTripDayLabelerProvider).tbd) {
-      // No dates yet: the day number IS the identity of the day.
-      topLine = dayIndex >= 0 ? 'Day ${dayIndex + 1}' : 'Off plan';
-      bottomLine = 'No dates yet';
+      day = dayIndex >= 0 ? 'DAY ${dayIndex + 1}' : 'OFF PLAN';
     } else {
-      topLine = DateFormat('MMM d').format(selected);
-      // Off-plan dates (picked outside the trip's day span) have no index —
-      // show the year instead of a wrong "Day N".
-      bottomLine = dayIndex >= 0
-          ? 'Day ${dayIndex + 1}'
-          : DateFormat('y').format(selected);
+      day = DateFormat('EEE d MMM').format(selected).toUpperCase();
     }
+    final name = (trip?.name ?? '').trim().toUpperCase();
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () => _DayPickerSheet.show(context),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.18),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.45),
-              width: 1.2,
+    return Row(
+      children: [
+        Expanded(
+          child: Material(
+            color: p.surface,
+            shape: RoundedRectangleBorder(
+              side: BorderSide(color: p.ink, width: 2),
+              borderRadius: BorderRadius.circular(4),
             ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
+            child: InkWell(
+              key: const ValueKey('map-day-bar'),
+              borderRadius: BorderRadius.circular(4),
+              onTap: () => _DayPickerSheet.show(context),
+              child: SizedBox(
+                height: 52,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
                     children: [
-                      if (allDays) ...[
-                        const Icon(Icons.layers_rounded,
-                            size: 12, color: Colors.white),
-                        const SizedBox(width: 4),
-                      ] else if (routeColor != null) ...[
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: routeColor,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.7),
-                                width: 1),
-                          ),
-                        ),
-                        const SizedBox(width: 5),
+                      if (!allDays && dayIndex >= 0) ...[
+                        DayNumberSquare(number: dayIndex + 1, color: color),
+                        const SizedBox(width: 10),
                       ],
-                      Text(
-                        topLine,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.2,
+                      Expanded(
+                        child: Text(
+                          name.isEmpty ? day : '$name · $day',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: LinesType.heading(p.ink, size: 18),
                         ),
                       ),
+                      Icon(Icons.keyboard_arrow_down_rounded,
+                          color: p.ink, semanticLabel: 'Pick a day'),
                     ],
                   ),
-                  if (bottomLine != null) ...[
-                    const SizedBox(height: 1),
-                    Text(
-                      bottomLine,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.88),
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.3,
-                      ),
-                    ),
-                  ],
-                ],
+                ),
               ),
-              const SizedBox(width: 3),
-              Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: 18,
-                color: Colors.white.withValues(alpha: 0.95),
-              ),
-            ],
+            ),
           ),
         ),
-      ),
+        const SizedBox(width: 8),
+        LinesSquareButton(
+          key: const ValueKey('map-layers'),
+          icon: Icons.layers_outlined,
+          tooltip: 'Map layers',
+          onTap: onLayers,
+          size: 52,
+        ),
+      ],
     );
   }
 }
 
-/// Frosted-glass day picker opened from [_DayPill]: one row per trip day
+/// Day picker opened from [_MapDayBar]: one row per trip day
 /// (stacked vertically), an "Entire trip" row on top mirroring the sheet's
 /// All-days chip, and — with write access — the same add/remove-day actions
 /// as the trip sheet's day strip, via the shared [TripDayService] so the
@@ -3492,9 +3729,11 @@ class _DayPickerSheet extends ConsumerStatefulWidget {
   static Future<void> show(BuildContext context) {
     return showModalBottomSheet<void>(
       context: context,
+      useSafeArea: true,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withValues(alpha: 0.35),
+      backgroundColor: LinesPalette.of(context).surface,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (_) => const _DayPickerSheet(),
     );
   }
@@ -3508,7 +3747,7 @@ class _DayPickerSheetState extends ConsumerState<_DayPickerSheet> {
 
   // Row heights used to seed the scroll offset so the SELECTED day is
   // already in view when a long trip opens the sheet.
-  static const double _rowExtent = 64;
+  static const double _rowExtent = 48;
 
   ScrollController _controllerFor(int selIndex) {
     if (_scroll != null) return _scroll!;
@@ -3553,7 +3792,7 @@ class _DayPickerSheetState extends ConsumerState<_DayPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     final trip = ref.watch(realtimeActiveTripProvider).valueOrNull;
     final locations = ref.watch(tripProvider.select((s) => s.pinnedLocations));
     final days = contiguousTripDates([
@@ -3595,195 +3834,145 @@ class _DayPickerSheetState extends ConsumerState<_DayPickerSheet> {
 
     final maxHeight = MediaQuery.of(context).size.height * 0.62;
 
-    return ClipRRect(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-        child: Container(
-          constraints: BoxConstraints(maxHeight: maxHeight),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface.withValues(alpha: 0.86),
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-            border: Border.all(
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.08),
+    final choices = mapTripChoices(ref.watch(userTripsProvider).valueOrNull,
+        ref.watch(sharedTripsProvider).valueOrNull);
+    final onMapId = ref.watch(localActiveTripIdProvider);
+    final noTripTab =
+        onMapId == null || ref.watch(ownLoosePlaceCountProvider) > 0;
+    final tripTabs = choices.length + (noTripTab ? 1 : 0) >= 2
+        ? _TripTabs(choices: choices, onMapId: onMapId, noTripTab: noTripTab)
+        : null;
+
+    ButtonStyle outlined(Color ink) => OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 48),
+          foregroundColor: ink,
+          side: BorderSide(color: ink, width: 2),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+        );
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                margin: const EdgeInsets.only(top: 10),
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                    color: p.rule, borderRadius: BorderRadius.circular(2)),
+              ),
             ),
-          ),
-          // SafeArea sits INSIDE the frosted container so the glass runs to
-          // the physical bottom edge (no see-through gap under the buttons)
-          // while the buttons keep the same clearance above the home bar.
-          child: SafeArea(
-            top: false,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(height: 10),
-                Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 14, 24, 6),
-                  child: Row(
-                    children: [
+            // With more than one trip to show, they sit on top as tabs
+            // (flow A: "Show another trip" left the layers sheet); else
+            // the trip's name.
+            if (tripTabs != null)
+              tripTabs
+            else if (trip != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 2),
+                child: Text(trip.name.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: LinesType.eyebrow(p.quiet)),
+              ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(20, trip == null ? 16 : 0, 20, 6),
+              child: Text('Pick a day', style: LinesType.heading(p.ink)),
+            ),
+            Flexible(
+              child: days.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                      child: Text(
+                        'Add places or trip dates to build your '
+                        'day-by-day list.',
+                        style: LinesType.body(p.quiet, size: 15),
+                      ),
+                    )
+                  : ListView(
+                      controller: _controllerFor(selIndex),
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.fromLTRB(0, 2, 0, 8),
+                      children: [
+                        _entireTripRow(p, days.length, allDays),
+                        for (var i = 0; i < days.length; i++)
+                          _dayRow(
+                            p,
+                            index: i,
+                            day: days[i],
+                            isSelected:
+                                !allDays && days[i].isAtSameMomentAs(selected),
+                            isToday: days[i].isAtSameMomentAs(today),
+                            routeColor: dayColors[days[i]] ?? p.day(i),
+                            stops: stopCount[days[i]] ?? 0,
+                          ),
+                        if (leftovers.isNotEmpty)
+                          _unvisitedRow(p,
+                              count: leftovers.length, active: previewOn),
+                      ],
+                    ),
+            ),
+            if (canEdit && days.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('day-picker-add-day'),
+                        onPressed: tripEnded ? null : () => _addDay(trip, days),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label:
+                            Text('ADD A DAY', style: LinesType.button(p.ink)),
+                        style: outlined(p.ink),
+                      ),
+                    ),
+                    if (days.length > 1) ...[
+                      const SizedBox(width: 10),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Jump to a day',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            if (trip != null)
-                              Text(
-                                trip.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurface
-                                      .withValues(alpha: 0.6),
-                                ),
-                              ),
-                          ],
+                        child: OutlinedButton.icon(
+                          key: const ValueKey('day-picker-remove-day'),
+                          onPressed:
+                              tripEnded ? null : () => _removeDay(trip, days),
+                          icon: const Icon(Icons.remove_rounded, size: 18),
+                          label: Text('REMOVE LAST',
+                              style: LinesType.button(p.quiet)),
+                          style: outlined(p.rule).copyWith(
+                              foregroundColor: WidgetStatePropertyAll(p.quiet)),
                         ),
                       ),
                     ],
-                  ),
+                  ],
                 ),
-                Flexible(
-                  child: days.isEmpty
-                      ? Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-                          child: Text(
-                            'Add places or trip dates to build your '
-                            'day-by-day list.',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: theme.colorScheme.onSurface
-                                  .withValues(alpha: 0.6),
-                            ),
-                          ),
-                        )
-                      : ListView(
-                          controller: _controllerFor(selIndex),
-                          shrinkWrap: true,
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                          children: [
-                            _entireTripRow(theme, days.length, allDays),
-                            const SizedBox(height: 4),
-                            for (var i = 0; i < days.length; i++) ...[
-                              _dayRow(
-                                theme,
-                                index: i,
-                                day: days[i],
-                                isSelected: !allDays &&
-                                    days[i].isAtSameMomentAs(selected),
-                                isToday: days[i].isAtSameMomentAs(today),
-                                routeColor: dayColors[days[i]],
-                                stops: stopCount[days[i]] ?? 0,
-                              ),
-                              if (i != days.length - 1)
-                                const SizedBox(height: 4),
-                            ],
-                            if (leftovers.isNotEmpty) ...[
-                              const SizedBox(height: 4),
-                              _unvisitedRow(theme,
-                                  count: leftovers.length, active: previewOn),
-                            ],
-                          ],
-                        ),
-                ),
-                if (canEdit && days.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed:
-                                tripEnded ? null : () => _addDay(trip, days),
-                            icon: const Icon(Icons.add_rounded, size: 18),
-                            label: const Text('Add day'),
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              foregroundColor: theme.colorScheme.primary,
-                              side: BorderSide(
-                                color: theme.colorScheme.primary
-                                    .withValues(alpha: 0.6),
-                                width: 1.3,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              textStyle: theme.textTheme.labelLarge?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (days.length > 1) ...[
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: tripEnded
-                                  ? null
-                                  : () => _removeDay(trip, days),
-                              icon: const Icon(Icons.remove_rounded, size: 18),
-                              label: const Text('Remove day'),
-                              style: OutlinedButton.styleFrom(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 12),
-                                foregroundColor: theme
-                                    .textTheme.bodyMedium?.color
-                                    ?.withValues(alpha: 0.7),
-                                side: BorderSide(
-                                  color:
-                                      theme.dividerColor.withValues(alpha: 0.7),
-                                  width: 1.2,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                textStyle: theme.textTheme.labelLarge?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                const SizedBox(height: 4),
-              ],
-            ),
-          ),
+              ),
+          ],
         ),
       ),
     );
   }
 
-  /// "Entire trip" — the sheet twin of the day strip's All chip: every
-  /// day's route on the map at once.
-  Widget _entireTripRow(ThemeData theme, int dayCount, bool active) {
-    final primary = theme.colorScheme.primary;
+  /// ALL DAYS: every day's places on the map at once (board App-21).
+  Widget _entireTripRow(LinesPalette p, int dayCount, bool active) {
     return _pickerRow(
-      theme,
+      p,
+      key: const ValueKey('day-picker-all-days'),
       selected: active,
-      accent: primary,
-      leading: Icon(
-        Icons.layers_rounded,
-        size: 18,
-        color: active
-            ? primary
-            : theme.colorScheme.onSurface.withValues(alpha: 0.65),
+      leading: Container(
+        width: 26,
+        height: 26,
+        decoration: BoxDecoration(
+          border: Border.all(color: p.ink, width: 2),
+          borderRadius: BorderRadius.circular(3),
+        ),
+        child: Icon(Icons.layers_outlined, size: 16, color: p.ink),
       ),
-      title: 'Entire trip',
-      subtitle: 'All $dayCount day${dayCount == 1 ? '' : 's'} on the map',
+      title: 'ALL DAYS',
+      subtitle: '$dayCount day${dayCount == 1 ? '' : 's'} on the map',
       onTap: () {
         ref.read(allDaysModeProvider.notifier).state = true;
         Navigator.of(context).pop();
@@ -3794,35 +3983,16 @@ class _DayPickerSheetState extends ConsumerState<_DayPickerSheet> {
   /// The ended trip's leftovers, as a destination of their own: tapping it
   /// previews them on the map (alone, with a banner), the way a day row
   /// shows that day.
-  Widget _unvisitedRow(ThemeData theme,
+  Widget _unvisitedRow(LinesPalette p,
       {required int count, required bool active}) {
-    const red = Color(0xFFFF5252);
     return _pickerRow(
-      theme,
+      p,
+      key: const ValueKey('day-picker-not-visited'),
       selected: active,
-      accent: red,
-      leading: Icon(
-        Icons.flag_outlined,
-        size: 18,
-        color:
-            active ? red : theme.colorScheme.onSurface.withValues(alpha: 0.65),
-      ),
-      title: 'Not visited',
-      subtitle: 'Trip ended — show these on the map',
-      trailing: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: red.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          '$count place${count == 1 ? '' : 's'}',
-          style: theme.textTheme.labelSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: red,
-          ),
-        ),
-      ),
+      leading: Icon(Icons.flag_outlined, size: 22, color: p.error),
+      title: 'NOT VISITED',
+      subtitle: 'The trip ended: show these on the map',
+      trailing: '$count place${count == 1 ? '' : 's'}',
       onTap: () {
         ref.read(allDaysModeProvider.notifier).state = false;
         ref.read(showUnvisitedOnMapProvider.notifier).state = true;
@@ -3832,50 +4002,29 @@ class _DayPickerSheetState extends ConsumerState<_DayPickerSheet> {
   }
 
   Widget _dayRow(
-    ThemeData theme, {
+    LinesPalette p, {
     required int index,
     required DateTime day,
     required bool isSelected,
     required bool isToday,
-    required Color? routeColor,
+    required Color routeColor,
     required int stops,
   }) {
-    final accent = routeColor ?? theme.colorScheme.primary;
+    final undated = ref.watch(activeTripDayLabelerProvider).tbd;
     return _pickerRow(
-      theme,
+      p,
+      key: ValueKey('day-picker-day-${index + 1}'),
       selected: isSelected,
-      accent: accent,
-      leading: Container(
-        width: 12,
-        height: 12,
-        decoration: BoxDecoration(
-          color:
-              routeColor ?? theme.colorScheme.onSurface.withValues(alpha: 0.25),
-          shape: BoxShape.circle,
-        ),
-      ),
-      title: 'Day ${index + 1}',
-      titleBadge: isToday,
-      subtitle: ref.watch(activeTripDayLabelerProvider).tbd
-          ? null
-          : DateFormat('EEE, MMM d, y').format(day),
-      trailing: stops > 0
-          ? Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.06),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                '$stops stop${stops == 1 ? '' : 's'}',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
-                ),
-              ),
-            )
-          : null,
+      leading: DayNumberSquare(number: index + 1, color: routeColor),
+      title: undated
+          ? 'DAY ${index + 1}'
+          : 'DAY ${index + 1} · '
+              '${DateFormat('EEE d MMM').format(day).toUpperCase()}',
+      badge: isToday ? 'TODAY' : null,
+      trailing:
+          stops > 0 ? '$stops ${stops == 1 ? 'stop' : 'stops'}' : 'No places',
       onTap: () {
+        AppHaptics.tick();
         ref.read(allDaysModeProvider.notifier).state = false;
         ref.read(showUnvisitedOnMapProvider.notifier).state = false;
         ref.read(selectedDateProvider.notifier).state = day;
@@ -3884,96 +4033,148 @@ class _DayPickerSheetState extends ConsumerState<_DayPickerSheet> {
     );
   }
 
-  /// Shared row chrome: route-color accent fill + border when selected,
-  /// quiet otherwise — the same treatment as the day strip's chips.
+  /// One row: the day's square, its name in capitals, what it holds on the
+  /// right; the shown day sits on a pale band with a tick.
   Widget _pickerRow(
-    ThemeData theme, {
+    LinesPalette p, {
+    Key? key,
     required bool selected,
-    required Color accent,
     required Widget leading,
     required String title,
     String? subtitle,
-    Widget? trailing,
-    bool titleBadge = false,
+    String? trailing,
+    String? badge,
     required VoidCallback onTap,
   }) {
     return Material(
-      color: selected ? accent.withValues(alpha: 0.12) : Colors.transparent,
-      borderRadius: BorderRadius.circular(16),
+      key: key,
+      color: selected ? p.pale : Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
         onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color:
-                  selected ? accent.withValues(alpha: 0.7) : Colors.transparent,
-              width: 1.4,
-            ),
-          ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 10, 16, 10),
           child: Row(
             children: [
-              SizedBox(width: 24, child: Center(child: leading)),
-              const SizedBox(width: 10),
+              SizedBox(width: 28, child: Center(child: leading)),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
-                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          title,
-                          style: theme.textTheme.bodyLarge?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 15,
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: LinesType.button(p.ink, size: 17),
                           ),
                         ),
-                        if (titleBadge) ...[
-                          const SizedBox(width: 6),
+                        if (badge != null) ...[
+                          const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 6, vertical: 2),
+                                horizontal: 5, vertical: 1),
                             decoration: BoxDecoration(
-                              color:
-                                  Colors.green.shade600.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(999),
+                              color: p.action,
+                              borderRadius: BorderRadius.circular(2),
                             ),
-                            child: Text(
-                              'Today',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: Colors.green.shade700,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 10,
-                              ),
-                            ),
+                            child: Text(badge,
+                                style: LinesType.button(p.onAction, size: 11)),
                           ),
                         ],
                       ],
                     ),
                     if (subtitle != null)
-                      Text(
-                        subtitle,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurface
-                              .withValues(alpha: 0.6),
-                        ),
-                      ),
+                      Text(subtitle, style: LinesType.body(p.quiet, size: 13)),
                   ],
                 ),
               ),
               if (trailing != null) ...[
                 const SizedBox(width: 8),
-                trailing,
+                Text(trailing, style: LinesType.body(p.quiet, size: 14)),
               ],
-              if (selected) ...[
-                const SizedBox(width: 8),
-                Icon(Icons.check_rounded, size: 20, color: accent),
-              ],
+              SizedBox(
+                width: 30,
+                child: selected
+                    ? Icon(Icons.check_rounded, size: 20, color: p.ink)
+                    : null,
+              ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The map's "Add a place" bar (Lines map mockup): white, a 2 px ink
+/// frame, the search icon and the name. Opens the add sheet.
+class _MapAddBar extends StatelessWidget {
+  const _MapAddBar({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = LinesPalette.of(context);
+    return Material(
+      color: lines.surface,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: lines.ink, width: 2),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: InkWell(
+        key: const ValueKey('map-add-place'),
+        borderRadius: BorderRadius.circular(4),
+        onTap: onTap,
+        child: SizedBox(
+          height: 44,
+          child: Row(
+            children: [
+              const SizedBox(width: 12),
+              Icon(Icons.search, size: 22, color: lines.ink),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Add a place',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: LinesType.body(lines.quiet,
+                      size: 15, weight: FontWeight.w500),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "NEARBY" next to the add bar: the ink-filled button of the mockup.
+class _MapNearbyButton extends StatelessWidget {
+  const _MapNearbyButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = LinesPalette.of(context);
+    return Material(
+      color: lines.action,
+      borderRadius: BorderRadius.circular(4),
+      child: InkWell(
+        key: const ValueKey('map-nearby'),
+        borderRadius: BorderRadius.circular(4),
+        onTap: onTap,
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          alignment: Alignment.center,
+          child:
+              Text('NEARBY', style: LinesType.button(lines.onAction, size: 18)),
         ),
       ),
     );

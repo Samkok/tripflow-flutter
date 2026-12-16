@@ -25,8 +25,25 @@ import 'package:voyza/utils/date_picker_utils.dart';
 import 'package:voyza/utils/same_day_place_guard.dart';
 import 'package:voyza/utils/trip_date_validator.dart';
 import 'package:voyza/widgets/app_toast.dart';
+import 'stamp_sheet.dart';
+import '../utils/next_stop.dart';
+import '../services/analytics_service.dart';
+import '../utils/external_app_links.dart';
+import '../providers/maps_app_provider.dart';
+import '../core/haptics.dart';
 import '../services/subscription_limit_service.dart';
+import 'package:voyza/core/lines.dart';
 import 'package:voyza/core/theme.dart';
+import 'package:voyza/widgets/stop_line.dart';
+import 'package:voyza/models/stop_hold.dart';
+import 'package:voyza/utils/trip_times.dart';
+import 'package:voyza/widgets/stop_hold_sheet.dart';
+import 'package:voyza/widgets/lines_action_sheet.dart';
+import 'package:voyza/widgets/lines_kit.dart';
+import 'package:voyza/utils/place_tags.dart';
+import 'package:voyza/services/timing_simulation.dart' show StopTiming;
+import 'package:voyza/utils/stop_times_text.dart';
+import 'package:voyza/utils/visited_label.dart';
 
 /// The place card — one widget for the map's plan sheet and the trip page.
 ///
@@ -57,7 +74,9 @@ class OptimizedLocationCard extends ConsumerStatefulWidget {
   /// Day labels; defaults to the map trip's.
   final DayLabeler? labeler;
 
-  /// Long-press and the checkbox take part in multi-select.
+  /// The checkbox and tap-to-select take part in multi-select, which the
+  /// trip page's menu starts ("Select places"). A long press no longer
+  /// does: it carries the stop (Sam, 2026-12-16).
   final bool selectable;
 
   /// Inline gallery open from the start (the trip page's habit).
@@ -66,7 +85,7 @@ class OptimizedLocationCard extends ConsumerStatefulWidget {
   /// One quiet line under the hours ("Added 5 Nov 2026, 3:12 PM").
   final String? footnote;
 
-  /// Trailing slot in the header row (the trip page's drag handle).
+  /// Trailing slot in the header row.
   final Widget? trailing;
 
   /// The other stops of the same day, for the detail sheet's From / To.
@@ -78,6 +97,31 @@ class OptimizedLocationCard extends ConsumerStatefulWidget {
   /// Awaited before any action (opening the sheet, Done, a menu item): the
   /// trip page makes its trip the map trip here.
   final Future<void> Function()? beforeAction;
+
+  /// The Lines look: the stop is a row on its day's line, the number in
+  /// the circle (Lines mockups, flow plan step 3). Null keeps the card.
+  final StopLine? line;
+
+  /// The stop is held in place for Optimize (flow plan, step 4): a small
+  /// mark under its name, and "Hold in place" in Options shows the choice.
+  final StopHold? hold;
+
+  /// Where the card is, for the hold's analytics: 'map' or 'trip_page'.
+  final String screen;
+
+  /// Today's next stop (flow plan, "Directions and legs"): the card leads
+  /// with "Go", which hands directions from where the phone is to a maps
+  /// app in one tap.
+  final bool isNextStop;
+
+  /// The travel mode of the planned leg into this stop, for "Go"; null
+  /// leaves it to the maps app.
+  final String? goMode;
+
+  /// When the day's plan reaches and leaves this stop (the map's timing
+  /// check), for the time column left of the line and the closing chip
+  /// (board App-09). Null: no times (a done stop, a day not yet a route).
+  final StopTiming? timing;
 
   const OptimizedLocationCard({
     super.key,
@@ -97,6 +141,12 @@ class OptimizedLocationCard extends ConsumerStatefulWidget {
     this.siblings,
     this.onMapPressed,
     this.beforeAction,
+    this.line,
+    this.hold,
+    this.screen = 'map',
+    this.isNextStop = false,
+    this.goMode,
+    this.timing,
   });
 
   @override
@@ -127,13 +177,27 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     // Photos on screen: renew the Google references when they're old (that
     // is how photos added on Google Maps arrive) — failed tiles report
     // through _onPhotoLoadFailed.
-    if (hasPhotos) {
+    // (A stop on its day's line shows no photo; its place sheet does.)
+    if (hasPhotos && widget.line == null) {
       ref.read(placePhotoRefreshProvider).noteShown(_photoRefreshTarget);
     }
 
     final theme = Theme.of(context);
     final primary = theme.colorScheme.primary;
     final accent = _accentColor(primary);
+
+    if (widget.line != null) {
+      return _buildLineRow(
+        context,
+        line: widget.line!,
+        photoRefs: photoRefs,
+        isHighlighted: isHighlighted,
+        isSelectionMode: isSelectionMode,
+        isSelected: isSelected,
+        hasWriteAccess: hasWriteAccess,
+        canEdit: canEdit,
+      );
+    }
 
     // A quiet solid tint: the trip-plan sheet is opaque (2026-10-12), so
     // the card needs its own contrast against the sheet's surface.
@@ -171,9 +235,6 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
             child: InkWell(
               onTap: () =>
                   _handleTap(context, ref, isSelectionMode, isSelected),
-              onLongPress: selectable
-                  ? () => _handleLongPress(ref, isSelectionMode)
-                  : null,
               // Stack instead of IntrinsicHeight: the bar is positioned to
               // fill the card vertically, so it naturally extends with the
               // photo gallery. IntrinsicHeight here would query the new
@@ -218,6 +279,379 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     );
   }
 
+  /// The stop as a row on its day's line: the line and the circle in the
+  /// left column, the name, hours, stay and actions beside them, the photo
+  /// small on the right. Highlight and selection tint the row.
+  Widget _buildLineRow(
+    BuildContext context, {
+    required StopLine line,
+    required List<String> photoRefs,
+    required bool isHighlighted,
+    required bool isSelectionMode,
+    required bool isSelected,
+    required bool hasWriteAccess,
+    required bool canEdit,
+  }) {
+    final p = LinesPalette.of(context);
+    final rowColor = isSelected
+        ? p.paleStrong
+        : (isHighlighted ? p.pale : Colors.transparent);
+    return RepaintBoundary(
+      child: Material(
+        color: rowColor,
+        borderRadius: BorderRadius.circular(4),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(4),
+          onTap: () => _handleTap(context, ref, isSelectionMode, isSelected),
+          child: Stack(
+            children: [
+              if (line.inset > 0 && widget.timing != null)
+                Positioned(
+                  left: 0,
+                  top: kStopCircleTop - 1,
+                  width: line.inset - 6,
+                  child: _buildTimeColumn(context, p, widget.timing!),
+                ),
+              Positioned(
+                left: line.inset,
+                top: 0,
+                bottom: 0,
+                width: kStopLineColumn,
+                child: CustomPaint(painter: StopLinePainter(line)),
+              ),
+              Positioned(
+                left: line.inset + (kStopLineColumn - kStopCircleSize) / 2,
+                top: kStopCircleTop,
+                child: StopCircle(
+                  line: line,
+                  number: number == 0 ? 0 : (widget.showNumber ? number : null),
+                  done: location.isDone,
+                  skipped: location.isSkipped,
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.only(
+                    left: line.inset + kStopLineColumn + 8,
+                    top: 11,
+                    bottom: 14,
+                    right: 2),
+                child: _nextStopFrame(
+                  context,
+                  line,
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: _buildLeanTitle(context, p, line)),
+                          if (widget.trailing != null) ...[
+                            const SizedBox(width: 2),
+                            widget.trailing!,
+                          ],
+                          if (isSelectionMode) ...[
+                            const SizedBox(width: 4),
+                            _buildCheckbox(ref, isSelected),
+                          ],
+                        ],
+                      ),
+                      // Only today's next stop keeps buttons on the line
+                      // (I'M HERE and GO, board App-11); every other action
+                      // is in the place sheet's ⋯ list.
+                      if (!isSelectionMode && _nextUp) ...[
+                        const SizedBox(height: 8),
+                        _buildActions(context, hasWriteAccess, canEdit,
+                            line: line),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The time column left of the line (board App-09): when the plan gets
+  /// here, bold, and "to 14:40" when it leaves. Today's next stop and a
+  /// stay (no visit to time) show the arrival only.
+  Widget _buildTimeColumn(
+      BuildContext context, LinesPalette p, StopTiming timing) {
+    String clock(DateTime t) =>
+        formatMinuteOfDay(context, t.hour * 60 + t.minute);
+    final showLeave = !_nextUp &&
+        !location.isAccommodation &&
+        timing.departure.isAfter(timing.arrival);
+    return Column(
+      key: ValueKey('stop-time-${location.id}'),
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerRight,
+          child: Text(clock(timing.arrival),
+              maxLines: 1, style: LinesType.button(p.ink, size: 15)),
+        ),
+        if (showLeave)
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text('to ${clock(timing.departure)}',
+                maxLines: 1, style: LinesType.body(p.quiet, size: 11)),
+          ),
+      ],
+    );
+  }
+
+  /// The stop on its line as on boards App-06 / App-09: the name, what it
+  /// is and how long you stay ("Temple · 1 h 30"), and chips for what needs
+  /// an eye (held, might be closed, a stay over several days). Hours,
+  /// photos and the rest are in the place sheet, a tap away.
+  Widget _buildLeanTitle(BuildContext context, LinesPalette p, StopLine line) {
+    final muted = location.isSkipped || location.isDone;
+    final tag = placeTagFromKey(location.tag);
+    final stay = _leanStay(location.stayDuration);
+    // A visited stop says when (board App-11: "Visited 09:34"); what it
+    // is and how long to stay no longer matter once it's behind you.
+    final parts = location.isDone
+        ? [
+            visitedLabel(
+                location, (minute) => formatMinuteOfDay(context, minute)),
+          ]
+        : [
+            if (location.isSkipped) 'Not visited',
+            if (tag != null) placeTagLabel(tag, location.placeTypes),
+            if (stay != null && !location.isAccommodation) stay,
+          ];
+    final mightBeClosed = !location.isDone &&
+        !location.isSkipped &&
+        _hoursSubtitle() == kMightBeClosedLabel;
+    final timing = widget.timing;
+    final timeChip = timing == null || location.isDone || location.isSkipped
+        ? null
+        : stopTimingChip(
+            stop: location,
+            timing: timing,
+            clock: (t) => formatMinuteOfDay(context, t.hour * 60 + t.minute),
+            closedAllDayShown: mightBeClosed,
+          );
+    final chips = <Widget>[
+      if (widget.hold != null) HoldMark(hold: widget.hold!, color: line.color),
+      if (timeChip != null)
+        _LeanChip(
+          key: ValueKey('stop-time-chip-${location.id}'),
+          icon: Icons.schedule_rounded,
+          label: timeChip.label,
+          fill: timeChip.tone == StopChipTone.alert ? p.error : p.closingFill,
+          ink: timeChip.tone == StopChipTone.alert
+              ? p.onDay(p.error)
+              : p.closingText,
+        ),
+      if (mightBeClosed)
+        _LeanChip(
+          key: ValueKey('might-be-closed-${location.id}'),
+          icon: Icons.schedule_rounded,
+          label: 'Might be closed',
+          fill: p.closingFill,
+          ink: p.closingText,
+        ),
+      if (location.isMultiDay) _buildStayChip(context),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          location.name.toUpperCase(),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: LinesType.heading(muted ? p.quiet : p.ink, size: 18).copyWith(
+            height: 1.15,
+            decoration: location.isSkipped ? TextDecoration.lineThrough : null,
+          ),
+        ),
+        if (parts.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            parts.join(' · '),
+            key: ValueKey('stop-line-${location.id}'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: LinesType.body(p.quiet, size: 13),
+          ),
+        ],
+        if (chips.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 4, children: chips),
+        ],
+      ],
+    );
+  }
+
+  /// "1 h 30", "45 min", "2 h"; null for no stay set.
+  static String? _leanStay(Duration d) {
+    final minutes = d.inMinutes;
+    if (minutes <= 0) return null;
+    final h = minutes ~/ 60, m = minutes % 60;
+    if (h == 0) return '$m min';
+    if (m == 0) return '$h h';
+    return '$h h ${m.toString().padLeft(2, '0')}';
+  }
+
+  /// This trip's write access, read once (outside build).
+  bool _readWriteAccess() {
+    final tripId = widget.tripId;
+    if (tripId != null) {
+      return ref.read(hasWriteAccessProvider(tripId)).valueOrNull ?? false;
+    }
+    return ref.read(hasActiveTripWriteAccessProvider).valueOrNull ?? false;
+  }
+
+  void _markDone(String source) => _run(() => _isToday()
+      ? markHere(context, ref, location,
+          source: source, dayStops: widget.siblings)
+      : ref
+          .read(tripProvider.notifier)
+          .markLocationsAsDone({location.id}, source: source));
+
+  /// Flies the map to this stop (the trip page hands in its own).
+  void _showOnMap() {
+    final own = widget.onMapPressed;
+    if (own != null) {
+      own();
+      return;
+    }
+    // The camera must land on a day where this stop's pin exists. If the
+    // selected day doesn't include it (and we're not in All-days view,
+    // which shows everything), jump the day strip to the stop's day first.
+    final sched = widget.location.scheduledDate;
+    if (sched != null &&
+        !ref.read(allDaysModeProvider) &&
+        !widget.location.isActiveOnDate(ref.read(selectedDateProvider))) {
+      ref.read(selectedDateProvider.notifier).state =
+          DateTime(sched.year, sched.month, sched.day);
+    }
+    ref.read(mapZoomToLocationRequestProvider.notifier).state =
+        MapZoomToLocationRequest(widget.location.coordinates);
+  }
+
+  /// Everything you can do with the stop, as one Lines list: the place
+  /// sheet's ⋯ (what the row's Done · Options · Map buttons held before).
+  Future<void> _openStopOptions(BuildContext context) async {
+    if (!mounted) return;
+    final hasWriteAccess = _readWriteAccess();
+    final canEdit = hasWriteAccess && !_isPastDay();
+    final tripId = widget.tripId;
+    final inTrip = tripId != null && hasWriteAccess;
+    final canHold = tripId != null &&
+        widget.day != null &&
+        !location.isDone &&
+        !location.isSkipped;
+    final hold = widget.hold;
+    final value = await showLinesActions<String>(
+      context,
+      eyebrow: 'STOP',
+      title: location.name,
+      actions: [
+        if (hasWriteAccess && !location.isSkipped)
+          location.isDone
+              ? const LinesAction('undone',
+                  icon: Icons.undo_rounded, label: 'Not done yet')
+              : const LinesAction('done',
+                  icon: Icons.check_rounded, label: 'Mark as done'),
+        if (canEdit)
+          location.isSkipped
+              ? const LinesAction('unskip',
+                  icon: Icons.add_circle_outline, label: 'Un-skip')
+              : const LinesAction('skip',
+                  icon: Icons.remove_circle_outline,
+                  label: 'Skip',
+                  subtitle: "It stays on the day as not visited"),
+        if (canEdit)
+          const LinesAction('move',
+              icon: Icons.calendar_today_outlined,
+              label: 'Move to another day'),
+        if (canEdit && canHold)
+          LinesAction('hold',
+              icon: Icons.push_pin_outlined,
+              label: hold == null
+                  ? 'Hold in place'
+                  : 'Held: ${hold.label((m) => formatMinuteOfDay(context, m))}',
+              subtitle:
+                  hold == null ? 'Optimize keeps it where you put it' : null),
+        if (inTrip)
+          const LinesAction('move_trip',
+              icon: Icons.luggage_outlined, label: 'Move to another trip'),
+        const LinesAction('copy',
+            icon: Icons.copy_rounded, label: 'Copy to another day'),
+        const LinesAction('map',
+            icon: Icons.map_outlined, label: 'Show on the map'),
+        if (inTrip)
+          const LinesAction('remove_from_trip',
+              icon: Icons.link_off, label: 'Remove from trip'),
+        if (hasWriteAccess)
+          const LinesAction('delete',
+              icon: Icons.delete_outline, label: 'Delete', destructive: true),
+      ],
+    );
+    if (value == null || !mounted || !context.mounted) return;
+    switch (value) {
+      case 'done':
+        _markDone('card');
+      case 'undone':
+        await _run(() => ref
+            .read(tripProvider.notifier)
+            .unmarkLocationsAsDone({location.id}));
+      case 'map':
+        _showOnMap();
+      default:
+        await _run(() => _handleMenuSelection(context, value, ref, tripId));
+    }
+  }
+
+  /// Today's next stop on the line (Lines "Today" mockup): framed in the
+  /// day's colour under "NEXT STOP", with how far it is from the phone.
+  /// Other rows pass through.
+  Widget _nextStopFrame(BuildContext context, StopLine line, Widget child) {
+    if (!_nextUp) return child;
+    final p = LinesPalette.of(context);
+    final device = ref.watch(tripProvider.select((s) => s.currentLocation));
+    return Container(
+      key: ValueKey('next_stop_${location.id}'),
+      decoration: BoxDecoration(
+        color: p.surface,
+        border: Border.all(color: line.color, width: 2),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      padding: const EdgeInsets.fromLTRB(10, 8, 8, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text('NEXT STOP', style: LinesType.eyebrow(line.color, size: 11)),
+              const Spacer(),
+              if (device != null)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  color: line.color,
+                  child: Text(
+                    awayLabel(device, location.coordinates).toUpperCase(),
+                    key: ValueKey('away_${location.id}'),
+                    style: LinesType.eyebrow(Colors.white, size: 11),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          child,
+        ],
+      ),
+    );
+  }
+
   /// One bool select: this trip's write access, or the map trip's for a
   /// loose place. Retained through reloads (`valueOrNull`), so a refresh
   /// never blinks the controls.
@@ -238,6 +672,16 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     if (widget.tripId != null) return null;
     return ref.watch(selectedDateProvider);
   }
+
+  /// The row's day is today.
+  bool _isToday() {
+    final day = _gateDay() ?? location.scheduledDate;
+    return day != null && _sameDay(day, DateTime.now());
+  }
+
+  /// Today's next stop, not yet done or skipped.
+  bool get _nextUp =>
+      widget.isNextStop && !location.isDone && !location.isSkipped;
 
   bool _isPastDay() {
     final day = _gateDay();
@@ -369,96 +813,198 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
 
   /// Done · Options · Map. Done is the one-tap action on the road; the
   /// menu holds the rest; the square flies the map to this stop.
-  Widget _buildActions(
-      BuildContext context, bool hasWriteAccess, bool canEdit) {
+  Widget _buildActions(BuildContext context, bool hasWriteAccess, bool canEdit,
+      {StopLine? line}) {
     final theme = Theme.of(context);
     final primary = theme.colorScheme.primary;
+    final p = line == null ? null : LinesPalette.of(context);
 
     ButtonStyle style(Color bg) => FilledButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 10),
-          backgroundColor: bg,
+          // Lines: one pale fill for all three, square corners.
+          backgroundColor: p?.pale ?? bg,
           foregroundColor: theme.colorScheme.onSurface,
-          minimumSize: const Size(0, 40),
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          minimumSize: Size(0, p == null ? 40 : 36),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(p == null ? 12 : 4)),
           textStyle:
               theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
         );
 
     final done = location.isDone;
+    final nextUp = _nextUp;
+    final onToday = _isToday();
+    void markDone(String source) => _run(() => onToday
+        ? markHere(context, ref, location,
+            source: source, dayStops: widget.siblings)
+        : ref
+            .read(tripProvider.notifier)
+            .markLocationsAsDone({location.id}, source: source));
+    final shape = RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(p == null ? 12 : 4));
+    final strong =
+        theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700);
     return Row(
       children: [
-        Expanded(
-          child: FilledButton.icon(
-            onPressed: !hasWriteAccess
-                ? null
-                : () => _run(() {
-                      final notifier = ref.read(tripProvider.notifier);
-                      return done
-                          ? notifier.unmarkLocationsAsDone({location.id})
-                          : notifier.markLocationsAsDone({location.id});
-                    }),
-            style: style(done
-                ? theme.colorScheme.onSurface.withValues(alpha: 0.10)
-                : Colors.green.withValues(alpha: 0.22)),
-            icon: Icon(done ? Icons.undo_rounded : Icons.check_rounded,
-                size: 18,
-                color: done ? theme.colorScheme.onSurface : Colors.green),
-            label: Text(done ? 'Undo' : 'Done',
-                maxLines: 1, overflow: TextOverflow.ellipsis),
+        if (nextUp) ...[
+          // Today's next stop (flow plan, "On the trip"): "I'm here" marks
+          // it and stamps it; "Go" hands directions to a maps app.
+          Expanded(
+            child: FilledButton.icon(
+              key: ValueKey('here_${location.id}'),
+              onPressed: !hasWriteAccess
+                  ? null
+                  : () {
+                      AppHaptics.medium();
+                      markDone('here');
+                    },
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                backgroundColor: line?.color ?? primary,
+                foregroundColor: Colors.white,
+                minimumSize: Size(0, p == null ? 40 : 44),
+                shape: shape,
+                textStyle: strong,
+              ),
+              icon: const Icon(Icons.check_rounded, size: 18),
+              // In capitals on the day's line (board App-11).
+              label: Text(p == null ? "I'm here" : "I'M HERE",
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: p == null
+                      ? null
+                      : LinesType.button(Colors.white, size: 16)),
+            ),
           ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _buildOptionsButton(
-            context,
-            ref,
-            style(theme.colorScheme.onSurface.withValues(alpha: 0.10)),
-            hasWriteAccess: hasWriteAccess,
-            canEdit: canEdit,
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              key: ValueKey('go_${location.id}'),
+              onPressed: () {
+                AppHaptics.light();
+                final app = ref.read(mapsAppProvider);
+                AnalyticsService.instance
+                    .directionsOpened(source: 'go', app: app.name, from: 'me');
+                openDirections(
+                  app: app,
+                  destination: location,
+                  mode: widget.goMode,
+                  navigate: true,
+                );
+              },
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                foregroundColor: p?.ink ?? primary,
+                side: BorderSide(color: p?.ink ?? primary, width: 1.5),
+                minimumSize: Size(0, p == null ? 40 : 44),
+                shape: shape,
+                textStyle: strong,
+              ),
+              icon: const Icon(Icons.navigation_outlined, size: 18),
+              label: Text(p == null ? 'Go' : 'GO',
+                  maxLines: 1,
+                  style: p == null ? null : LinesType.button(p.ink, size: 16)),
+            ),
           ),
-        ),
-        const SizedBox(width: 10),
+          const SizedBox(width: 8),
+        ] else ...[
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: !hasWriteAccess
+                  ? null
+                  : () => done
+                      ? _run(() => ref
+                          .read(tripProvider.notifier)
+                          .unmarkLocationsAsDone({location.id}))
+                      : markDone('card'),
+              style: style(done
+                  ? theme.colorScheme.onSurface.withValues(alpha: 0.10)
+                  : Colors.green.withValues(alpha: 0.22)),
+              icon: Icon(done ? Icons.undo_rounded : Icons.check_rounded,
+                  size: 18,
+                  color: done
+                      ? theme.colorScheme.onSurface
+                      : (line?.color ?? Colors.green)),
+              label: Text(done ? 'Undo' : 'Done',
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+          const SizedBox(width: 10),
+        ],
+        if (nextUp && line == null)
+          // The next stop's two buttons get the width; Options shrinks to
+          // a square (flow plan: Skip and the rest stay in Options). On
+          // the line the place sheet's ⋯ has them instead.
+          SizedBox(
+            width: 44,
+            child: _buildOptionsButton(
+              context,
+              ref,
+              style(theme.colorScheme.onSurface.withValues(alpha: 0.10))
+                  .copyWith(
+                      padding: const WidgetStatePropertyAll(EdgeInsets.zero)),
+              hasWriteAccess: hasWriteAccess,
+              canEdit: canEdit,
+              compact: true,
+            ),
+          )
+        else if (!nextUp)
+          Expanded(
+            child: _buildOptionsButton(
+              context,
+              ref,
+              style(theme.colorScheme.onSurface.withValues(alpha: 0.10)),
+              hasWriteAccess: hasWriteAccess,
+              canEdit: canEdit,
+            ),
+          ),
         // Square map button: collapses the plan sheet and flies the camera
         // to this stop (request consumed by MapScreen); the trip page
-        // hands in its own.
-        SizedBox(
-          width: 44,
-          child: FilledButton(
-            onPressed: widget.onMapPressed ??
-                () {
-                  // The camera must land on a day where this stop's pin exists.
-                  // If the selected day doesn't include it (and we're not in
-                  // All-days view, which shows everything), jump the day strip
-                  // to the stop's scheduled day first.
-                  final sched = widget.location.scheduledDate;
-                  if (sched != null &&
-                      !ref.read(allDaysModeProvider) &&
-                      !widget.location
-                          .isActiveOnDate(ref.read(selectedDateProvider))) {
-                    ref.read(selectedDateProvider.notifier).state =
-                        DateTime(sched.year, sched.month, sched.day);
-                  }
-                  ref.read(mapZoomToLocationRequestProvider.notifier).state =
-                      MapZoomToLocationRequest(widget.location.coordinates);
-                },
-            style: style(primary.withValues(alpha: 0.18)).copyWith(
-              padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+        // hands in its own. The next stop's card keeps to its two buttons.
+        if (!nextUp) ...[
+          const SizedBox(width: 10),
+          SizedBox(
+            width: 44,
+            child: FilledButton(
+              onPressed: widget.onMapPressed ??
+                  () {
+                    // The camera must land on a day where this stop's pin exists.
+                    // If the selected day doesn't include it (and we're not in
+                    // All-days view, which shows everything), jump the day strip
+                    // to the stop's scheduled day first.
+                    final sched = widget.location.scheduledDate;
+                    if (sched != null &&
+                        !ref.read(allDaysModeProvider) &&
+                        !widget.location
+                            .isActiveOnDate(ref.read(selectedDateProvider))) {
+                      ref.read(selectedDateProvider.notifier).state =
+                          DateTime(sched.year, sched.month, sched.day);
+                    }
+                    ref.read(mapZoomToLocationRequestProvider.notifier).state =
+                        MapZoomToLocationRequest(widget.location.coordinates);
+                  },
+              style: style(primary.withValues(alpha: 0.18)).copyWith(
+                padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+              ),
+              child: Icon(Icons.map_rounded,
+                  size: 20, color: p == null ? primary : p.ink),
             ),
-            child: Icon(Icons.map_rounded, size: 20, color: primary),
           ),
-        ),
+        ],
       ],
     );
   }
 
   Widget _buildTitleBlock(BuildContext context, Color accent,
-      {required bool hasPhotos}) {
+      {required bool hasPhotos, StopLine? line}) {
     final theme = Theme.of(context);
+    final p = line == null ? null : LinesPalette.of(context);
     final mutedColor =
-        theme.textTheme.bodyMedium?.color?.withValues(alpha: 0.7);
-    final titleStyle = theme.textTheme.titleMedium?.copyWith(
-      fontWeight: FontWeight.w700,
+        p?.quiet ?? theme.textTheme.bodyMedium?.color?.withValues(alpha: 0.7);
+    final titleStyle = (p == null
+            ? theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)
+            : LinesType.heading(p.ink, size: 18).copyWith(height: 1.15))
+        ?.copyWith(
       decoration: location.isSkipped ? TextDecoration.lineThrough : null,
       color: location.isSkipped ? mutedColor : null,
     );
@@ -477,7 +1023,9 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
               child: Text.rich(
                 TextSpan(
                   children: [
-                    if (location.isDone)
+                    if (line != null)
+                      const TextSpan()
+                    else if (location.isDone)
                       WidgetSpan(
                         alignment: PlaceholderAlignment.middle,
                         child: Padding(
@@ -512,7 +1060,10 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
                         text: '$number. ',
                         style: titleStyle?.copyWith(color: accent),
                       ),
-                    TextSpan(text: location.name),
+                    TextSpan(
+                        text: line == null
+                            ? location.name
+                            : location.name.toUpperCase()),
                   ],
                 ),
                 style: titleStyle,
@@ -545,13 +1096,21 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
           ],
         ),
         const SizedBox(height: 4),
+        if (widget.hold != null) ...[
+          HoldMark(
+            hold: widget.hold!,
+            color: line?.color ?? theme.colorScheme.primary,
+          ),
+          const SizedBox(height: 3),
+        ],
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Builder(builder: (context) {
               final hoursText = _hoursSubtitle();
               final caution = hoursText == kMightBeClosedLabel;
-              const amber = Color(0xFFFFB300);
+              // Lines: the closing badge's dark amber reads on white.
+              final amber = p?.closingText ?? const Color(0xFFFFB300);
               return Expanded(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -706,18 +1265,10 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
           onLocationTap: widget.onLocationTap,
           locationsForDate: widget.siblings,
           tripId: widget.tripId,
+          onOptions: () => _openStopOptions(this.context),
         ),
       );
     });
-  }
-
-  void _handleLongPress(WidgetRef ref, bool isSelectionMode) {
-    if (!isSelectionMode) {
-      ref.read(isSelectionModeProvider.notifier).state = true;
-      ref
-          .read(selectedLocationsProvider.notifier)
-          .update((state) => state.union({location.id}));
-    }
   }
 
   Widget _buildCheckbox(WidgetRef ref, bool isSelected) {
@@ -743,6 +1294,7 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     ButtonStyle style, {
     required bool hasWriteAccess,
     required bool canEdit,
+    bool compact = false,
   }) {
     return _buildPopupMenu(
       context,
@@ -760,7 +1312,10 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
               style.foregroundColor?.resolve({}) ??
               Theme.of(context).colorScheme.onSurface),
         ),
-        child: const Text('Options', maxLines: 1),
+        child: compact
+            ? const Icon(Icons.more_horiz_rounded,
+                size: 22, semanticLabel: 'Options')
+            : const Text('Options', maxLines: 1),
       ),
     );
   }
@@ -777,6 +1332,11 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     // sheet's "Add to trip" instead.
     final tripId = widget.tripId;
     final canRemoveFromTrip = tripId != null && hasWriteAccess;
+    // Holding is about the day's route: a stop still to visit, on a day.
+    final canHold = tripId != null &&
+        widget.day != null &&
+        !location.isDone &&
+        !location.isSkipped;
 
     return PopupMenuButton<String>(
       padding: EdgeInsets.zero,
@@ -828,6 +1388,19 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
                 title: Text('Move to another day',
                     style: TextStyle(color: canEdit ? null : Colors.grey))),
           ),
+          if (canHold)
+            PopupMenuItem<String>(
+              value: 'hold',
+              enabled: canEdit,
+              child: ListTile(
+                  leading: Icon(Icons.push_pin_outlined,
+                      color: canEdit ? null : Colors.grey),
+                  title: Text(
+                      widget.hold == null
+                          ? 'Hold in place'
+                          : 'Held: ${widget.hold!.label((m) => formatMinuteOfDay(context, m))}',
+                      style: TextStyle(color: canEdit ? null : Colors.grey))),
+            ),
           // Only a place that is IN a trip can move to another one; loose
           // places use "Add to trip" from the detail sheet instead.
           if (tripId != null)
@@ -888,57 +1461,56 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
       _showMoveCopyDialog(context, ref, isCopy: true);
     } else if (value == 'remove_from_trip') {
       _showRemoveFromTripDialog(context, ref, activeTripId);
+    } else if (value == 'hold') {
+      final tripId = widget.tripId;
+      final day = widget.day;
+      if (tripId == null || day == null) return;
+      showStopHoldSheet(
+        context,
+        ref,
+        tripId: tripId,
+        day: day,
+        locationId: location.id,
+        placeName: location.name,
+        current: widget.hold,
+        routed: widget.line?.routed ?? false,
+        screen: widget.screen,
+      );
     }
   }
 
   /// Confirms and detaches this location from its current trip — the
   /// location itself is preserved, only its `trip_id` is cleared, after
-  /// which it shows up in the "Add Locations to Trip" picker as
-  /// unassigned. The Undo snackbar action re-attaches it to the trip it
-  /// just left.
-  void _showRemoveFromTripDialog(
-      BuildContext context, WidgetRef ref, String? activeTripId) {
+  /// which it waits under "No trip" on the map (switch the map's trip),
+  /// where its sheet can add it to a trip again. The Undo snackbar action
+  /// re-attaches it to the trip it just left.
+  Future<void> _showRemoveFromTripDialog(
+      BuildContext context, WidgetRef ref, String? activeTripId) async {
     if (activeTripId == null) return;
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: Theme.of(context).cardColor,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Remove from trip'),
-          content: Text(
-              'Remove "${location.name}" from this trip? The location will '
-              'still be saved — you can add it back from "Add Locations to Trip" later.'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: Text('Cancel',
-                  style: TextStyle(
-                      color: Theme.of(context).textTheme.bodyMedium?.color)),
-            ),
-            FilledButton(
-              onPressed: () async {
-                Navigator.of(dialogContext).pop();
-                await ref
-                    .read(tripProvider.notifier)
-                    .removeLocationsFromTrip([location.id]);
-                if (!context.mounted) return;
-                AppToast.success(context, 'Removed ${location.name} from trip');
-              },
-              child: const Text('Remove'),
-            ),
-          ],
-        );
-      },
+    final ok = await showLinesConfirm(
+      context,
+      eyebrow: location.name,
+      title: 'Remove from the trip?',
+      message: 'It leaves this trip but stays in your saved places, under '
+          'No trip on the map. You can add it to a trip again later.',
+      confirmLabel: 'Remove from trip',
+      destructive: true,
     );
+    if (!ok || !context.mounted) return;
+    await ref
+        .read(tripProvider.notifier)
+        .removeLocationsFromTrip([location.id]);
+    if (!context.mounted) return;
+    AppToast.success(context, 'Removed ${location.name} from trip');
   }
 
   void _showMoveCopyDialog(BuildContext context, WidgetRef ref,
       {required bool isCopy}) async {
     // A copy creates a new place row: an add like any other, so it counts
     // against the free places.
-    if (isCopy && !await SubscriptionLimitService(ref).canAddPlace(context)) {
+    if (isCopy &&
+        !await SubscriptionLimitService(ref)
+            .canAddPlace(context, tripId: location.tripId)) {
       return;
     }
     if (!context.mounted) return;
@@ -956,6 +1528,7 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
         labeler: labeler,
         selected: widget.day ?? ref.read(selectedDateProvider),
         marked: highlightedDates,
+        title: isCopy ? 'Copy to which day?' : 'Move to which day?',
       );
     } else {
       newDate = await DatePickerUtils.showCustomDatePicker(
@@ -965,6 +1538,9 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
         lastDate: DateTime.now().add(const Duration(days: 365 * 5)),
         highlightedDates: highlightedDates,
         highlightRange: activeTripDateRange(ref),
+        eyebrow: location.name,
+        title: isCopy ? 'Copy to which day?' : 'Move to which day?',
+        confirmLabel: isCopy ? 'Copy to' : 'Move to',
       );
     }
 
@@ -1041,7 +1617,8 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     }
   }
 
-  void _showDeleteConfirmationDialog(BuildContext context, WidgetRef ref) {
+  Future<void> _showDeleteConfirmationDialog(
+      BuildContext context, WidgetRef ref) async {
     // A multi-day row (e.g. an accommodation spanning the trip) viewed on
     // one of its days: deleting must NOT wipe the whole span. Offer
     // "remove from this day" (shrinks/splits the range) as the primary
@@ -1063,65 +1640,49 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
         !day.isBefore(start) &&
         !day.isAfter(end);
 
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: Theme.of(context).cardColor,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Text(spansHere ? 'Remove Location' : 'Delete Location'),
-          content: Text(spansHere
-              ? '"${location.name}" spans '
-                  '${_labeler.range(start, end)}. '
-                  'Remove it from this day only, or delete it from every day?'
-              : 'Are you sure you want to delete "${location.name}"? This action cannot be undone.'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: Text('Cancel',
-                  style: TextStyle(
-                      color: Theme.of(context).textTheme.bodyMedium?.color)),
-            ),
-            if (spansHere) ...[
-              TextButton(
-                onPressed: () {
-                  Navigator.of(dialogContext).pop();
-                  ref.read(tripProvider.notifier).removeLocation(location.id);
-                  AppToast.error(context, 'Deleted ${location.name}');
-                },
-                child: Text('Delete everywhere',
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
-              ),
-              FilledButton(
-                onPressed: () {
-                  Navigator.of(dialogContext).pop();
-                  ref
-                      .read(tripProvider.notifier)
-                      .removeLocationFromDay(location.id, day);
-                  AppToast.success(context,
-                      '${location.name} removed from ${_labeler(day)}');
-                },
-                child: const Text('Remove from this day'),
-              ),
-            ] else
-              ElevatedButton(
-                onPressed: () {
-                  Navigator.of(dialogContext).pop();
-                  ref.read(tripProvider.notifier).removeLocation(location.id);
-                  AppToast.error(context, 'Deleted ${location.name}');
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                  foregroundColor: Theme.of(context).colorScheme.onError,
-                ),
-                child: const Text('Delete'),
-              ),
-          ],
-        );
-      },
+    void deleteEverywhere() {
+      ref.read(tripProvider.notifier).removeLocation(location.id);
+      AppToast.error(context, 'Deleted ${location.name}');
+    }
+
+    if (spansHere) {
+      final choice = await showLinesActions<String>(
+        context,
+        eyebrow: location.name,
+        title: 'Remove it from…',
+        actions: [
+          LinesAction('day',
+              icon: Icons.today_outlined,
+              label: 'Just ${_labeler(day)}',
+              subtitle: 'It stays on its other days'),
+          LinesAction('all',
+              icon: Icons.delete_outline,
+              label: 'Every day',
+              subtitle: 'Deletes it from ${_labeler.range(start, end)}',
+              destructive: true),
+        ],
+      );
+      if (choice == null || !context.mounted) return;
+      if (choice == 'all') {
+        deleteEverywhere();
+        return;
+      }
+      ref.read(tripProvider.notifier).removeLocationFromDay(location.id, day);
+      AppToast.success(
+          context, '${location.name} removed from ${_labeler(day)}');
+      return;
+    }
+
+    final ok = await showLinesConfirm(
+      context,
+      eyebrow: location.name,
+      title: 'Delete this place?',
+      message: 'It goes from your trip and your saved places. This can\'t '
+          'be undone.',
+      confirmLabel: 'Delete',
+      destructive: true,
     );
+    if (ok && context.mounted) deleteEverywhere();
   }
 
   String _formatDuration(Duration duration) {
@@ -1129,5 +1690,67 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     final minutes = duration.inMinutes % 60;
     if (hours > 0) return '${hours}h ${minutes}m';
     return '${minutes}m';
+  }
+}
+
+/// The mark of a stop held in place (flow plan, step 4): a pin in the
+/// day's colour and "FIRST STOP", "LAST STOP" or "AT 7:30 PM".
+class HoldMark extends StatelessWidget {
+  const HoldMark({super.key, required this.hold, required this.color});
+
+  final StopHold hold;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return Row(
+      key: const Key('hold-mark'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.push_pin_rounded, size: 13, color: color),
+        const SizedBox(width: 4),
+        Text(
+          hold.label((m) => formatMinuteOfDay(context, m)).toUpperCase(),
+          style: LinesType.eyebrow(p.ink, size: 12),
+        ),
+      ],
+    );
+  }
+}
+
+/// A small status chip under a stop's name (boards App-09 / App-11:
+/// "Closes 16:00", "Might be closed").
+class _LeanChip extends StatelessWidget {
+  const _LeanChip({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.fill,
+    required this.ink,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color fill;
+  final Color ink;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: ink),
+          const SizedBox(width: 4),
+          Text(label, style: LinesType.button(ink, size: 12)),
+        ],
+      ),
+    );
   }
 }

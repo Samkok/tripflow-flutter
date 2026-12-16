@@ -613,6 +613,71 @@ class PlacesService {
     }
   }
 
+  /// "Where to?" on the new-trip form: cities, regions and countries
+  /// matching [query] (Place Autocomplete limited to `(regions)`), in
+  /// Google's order. No location bias: a trip is usually somewhere else.
+  /// Empty on any failure; the form then names the trip from the text.
+  static Future<List<PlacePrediction>> searchDestinations(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    try {
+      final url = 'https://maps.googleapis.com/maps/api/place/autocomplete/json'
+          '?input=${Uri.encodeComponent(q)}'
+          '&types=(regions)'
+          '&key=${ApiService.googlePlacesApiKey}';
+      final data = (await ApiService.dio.get(url)).data;
+      if (data is! Map || data['status'] != 'OK') return const [];
+      final predictions = data['predictions'];
+      if (predictions is! List) return const [];
+      return [
+        for (final p in predictions)
+          if (p is Map) PlacePrediction.fromJson(Map<String, dynamic>.from(p)),
+      ];
+    } catch (e) {
+      debugPrint('searchDestinations failed: $e');
+      return const [];
+    }
+  }
+
+  /// Suggested places for a new trip: Google's famous sights in
+  /// [destination] (Text Search "top sights in …", biased to [center]),
+  /// in Google's own order, at most [limit]. One request. Empty on any
+  /// failure: the add sheet then simply shows no suggestions.
+  static Future<List<NearbyPlace>> searchTopSights(
+    String destination,
+    LatLng center, {
+    int limit = 8,
+  }) async {
+    final name = destination.trim();
+    if (name.isEmpty) return const [];
+    try {
+      final url = 'https://maps.googleapis.com/maps/api/place/textsearch/json'
+          '?query=${Uri.encodeComponent('top sights in $name')}'
+          '&location=${center.latitude},${center.longitude}'
+          '&radius=30000'
+          '&key=${ApiService.googlePlacesApiKey}';
+      final raw = (await ApiService.dio.get(url)).data;
+      if (raw is! Map || raw['status'] != 'OK') return const [];
+      final results = raw['results'];
+      if (results is! List) return const [];
+      final out = <NearbyPlace>[];
+      for (final r in results) {
+        if (r is! Map) continue;
+        final json = Map<String, dynamic>.from(r);
+        if (json['vicinity'] == null && json['formatted_address'] != null) {
+          json['vicinity'] = json['formatted_address'];
+        }
+        final place = NearbyPlace.fromJson(json, origin: center);
+        if (place != null) out.add(place);
+        if (out.length >= limit) break;
+      }
+      return out;
+    } catch (e) {
+      debugPrint('searchTopSights failed: $e');
+      return const [];
+    }
+  }
+
   /// Search places with pagination support
   /// Uses Text Search API for better pagination control
   static Future<List<PlacePrediction>> searchPlacesPaginated(

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../core/haptics.dart';
 import '../models/location_model.dart';
 import '../providers/day_distribution_provider.dart';
 import '../providers/subscription_provider.dart';
@@ -18,6 +19,7 @@ import '../screens/paywall_screen.dart';
 import 'app_toast.dart';
 import 'trip_times_sheet.dart';
 import '../utils/trip_dates.dart';
+import 'lines_calendar.dart';
 import '../utils/trip_times.dart';
 
 /// Opens the Auto-plan sheet: cluster the active trip's places into cities,
@@ -114,6 +116,9 @@ class _AutoPlanPanelState extends ConsumerState<AutoPlanPanel> {
   bool _applying = false;
   bool _previewLogged = false;
 
+  /// Days optimized so far after Apply, out of all the sort changed.
+  (int, int)? _dayProgress;
+
   @override
   void initState() {
     super.initState();
@@ -199,10 +204,11 @@ class _AutoPlanPanelState extends ConsumerState<AutoPlanPanel> {
     final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
     if (trip == null) return;
     final now = DateTime.now();
-    final picked = await showDateRangePicker(
-      context: context,
+    final picked = await showLinesDateRangePicker(
+      context,
       firstDate: DateTime(now.year, now.month, now.day),
       lastDate: DateTime(now.year + 5),
+      eyebrow: 'Trip dates',
     );
     if (picked == null || !mounted) return;
     try {
@@ -421,10 +427,13 @@ class _AutoPlanPanelState extends ConsumerState<AutoPlanPanel> {
                               : isPro
                                   ? Icons.check_rounded
                                   : Icons.lock_rounded),
-                      label: Text(noOp
-                          ? 'Already applied'
-                          : 'Apply plan — ${plan.changes.length} '
-                              '${plan.changes.length == 1 ? 'move' : 'moves'}'),
+                      label: Text(_dayProgress != null
+                          ? 'Optimizing days… '
+                              '${_dayProgress!.$1} of ${_dayProgress!.$2}'
+                          : noOp
+                              ? 'Already applied'
+                              : 'Apply plan — ${plan.changes.length} '
+                                  '${plan.changes.length == 1 ? 'move' : 'moves'}'),
                     );
                   }),
                 ),
@@ -437,6 +446,7 @@ class _AutoPlanPanelState extends ConsumerState<AutoPlanPanel> {
   }
 
   Future<void> _apply(DistributionPlan plan) async {
+    AppHaptics.medium();
     setState(() => _applying = true);
     widget.onBusyChanged?.call(true);
     try {
@@ -459,23 +469,44 @@ class _AutoPlanPanelState extends ConsumerState<AutoPlanPanel> {
           AppToast.info(context, 'Trip changed — updated the preview.');
           ref.invalidate(autoPlanProvider);
         case ApplyDistributionStatus.applied:
-          AnalyticsService.instance
-              .autoPlanApplied(moved: result.moved, toBucket: result.toBucket);
           final notifier = ref.read(tripProvider.notifier);
           final buckets = result.toBucket;
           // Outlives this sheet: the root navigator's context stays valid
           // for the follow-up toasts fired from the Undo callback.
           final rootCtx = Navigator.of(context, rootNavigator: true).context;
+          // Then each changed day is optimized (flow plan, step 3), so
+          // the sort ends in a finished plan: one summary, one Undo.
+          var sorted = const SortedDaysResult();
+          if (result.changedDays.isNotEmpty) {
+            setState(() => _dayProgress = (0, result.changedDays.length));
+            sorted = await notifier.optimizeSortedDays(
+              result.changedDays,
+              onProgress: (done, total) {
+                if (mounted) setState(() => _dayProgress = (done, total));
+              },
+            );
+          }
+          AnalyticsService.instance.autoPlanApplied(
+              moved: result.moved,
+              toBucket: result.toBucket,
+              optimizedDays: sorted.optimized);
+          if (!rootCtx.mounted) return;
+          AppHaptics.success();
+          final days = sorted.optimized;
+          final missed = sorted.failed;
           // App-style toast with an inline Undo + the close X. It lives in
           // the ROOT overlay, so it's shown first and survives the pop.
           AppToast.success(
-            context,
+            rootCtx,
             'Days planned — ${result.moved} moved'
-            '${buckets > 0 ? ', $buckets to Unscheduled' : ''}.',
+            '${buckets > 0 ? ', $buckets left in To sort' : ''}'
+            '${days > 0 ? ', $days ${days == 1 ? 'day' : 'days'} optimized' : ''}'
+            '${missed > 0 ? '; $missed could not be optimized' : ''}.',
             duration: const Duration(seconds: 8),
             actionLabel: 'Undo',
             onAction: () async {
-              final reverted = await notifier.revertDistribution();
+              AppHaptics.light();
+              final reverted = await notifier.revertSortIntoDays();
               if (!rootCtx.mounted) return;
               if (reverted) {
                 AnalyticsService.instance.autoPlanUndone();
@@ -486,11 +517,14 @@ class _AutoPlanPanelState extends ConsumerState<AutoPlanPanel> {
               }
             },
           );
-          Navigator.of(context).pop();
+          if (mounted) Navigator.of(context).pop();
       }
     } finally {
       if (mounted) {
-        setState(() => _applying = false);
+        setState(() {
+          _applying = false;
+          _dayProgress = null;
+        });
         widget.onBusyChanged?.call(false);
       }
     }
@@ -732,7 +766,7 @@ class _DayCard extends StatelessWidget {
                         ),
                         child: Text(
                           oldDayById[id] == null
-                              ? 'was Unscheduled'
+                              ? 'was in To sort'
                               : isOnTbdAnchor(oldDayById[id]!) &&
                                       tripStart != null
                                   ? 'was ${tripDayLabel(tripStart!, oldDayById[id]!)}'
@@ -796,7 +830,7 @@ class _OverflowSection extends StatelessWidget {
               Expanded(
                 child: Text(
                   "${ids.length} ${ids.length == 1 ? "place doesn't" : "places don't"} "
-                  'fit — they\'ll wait in Unscheduled',
+                  'fit — they\'ll wait in To sort',
                   style: theme.textTheme.titleSmall
                       ?.copyWith(color: amber, fontWeight: FontWeight.w700),
                 ),

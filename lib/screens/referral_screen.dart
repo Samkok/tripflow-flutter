@@ -8,7 +8,6 @@ import '../providers/referral_provider.dart';
 import '../services/referral_service.dart';
 import '../services/supabase_service.dart';
 import '../widgets/app_toast.dart';
-import 'package:voyza/widgets/rotating_globe_background.dart';
 
 /// "Invite friends" — the referral home. Share your code (give a month,
 /// get a month), track earned months against the 12/yr cap, and — for
@@ -91,7 +90,6 @@ class _ReferralScreenState extends ConsumerState<ReferralScreen> {
         Positioned.fill(
           child: ColoredBox(
             color: Theme.of(context).scaffoldBackgroundColor,
-            child: const RotatingGlobeBackground(),
           ),
         ),
         Scaffold(

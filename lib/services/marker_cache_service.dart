@@ -142,13 +142,15 @@ class MarkerCacheService {
     Color? nameColor,
     String? statusLine,
     Color? statusColor,
+    String? holdLine,
   }) async {
     // Trigger background prewarming on first marker access
     prewarmCacheInBackground();
 
     final key =
         'numbered_${showNumber ? number : 'dot'}_${name}_${backgroundColor.value}_${textColor.value}_${isDarkMode}_${isSkipped}_${isDone}_${isStart}_${statusColors}_${warningLine ?? ''}'
-        '_${nameColor?.toARGB32() ?? ''}_${statusLine ?? ''}_${statusColor?.toARGB32() ?? ''}';
+        '_${nameColor?.toARGB32() ?? ''}_${statusLine ?? ''}_${statusColor?.toARGB32() ?? ''}'
+        '_${holdLine ?? ''}';
 
     if (_cache.containsKey(key)) {
       _moveToEnd(key);
@@ -170,6 +172,7 @@ class MarkerCacheService {
       nameColor: nameColor,
       statusLine: statusLine,
       statusColor: statusColor,
+      holdLine: holdLine,
     );
 
     _addToCache(key, result);
@@ -247,6 +250,24 @@ class MarkerCacheService {
     return result;
   }
 
+  /// The All days map's small day dots (and hollow to-sort rings).
+  Future<MarkerBitmapResult> getDayDot({
+    required Color color,
+    required bool isDarkMode,
+    bool done = false,
+    bool hollow = false,
+  }) async {
+    final key = 'day_dot_${color.toARGB32()}_${isDarkMode}_${done}_$hollow';
+    if (_cache.containsKey(key)) {
+      _moveToEnd(key);
+      return _cache[key]!;
+    }
+    final result = await MarkerUtils.getDayDotMarker(
+        color: color, isDarkMode: isDarkMode, done: done, hollow: hollow);
+    _addToCache(key, result);
+    return result;
+  }
+
   /// Transit stop name labels, one bitmap per distinct name and theme.
   Future<MarkerBitmapResult> getStopLabel(String text,
       {required bool isDarkMode}) async {
@@ -268,8 +289,12 @@ class MarkerCacheService {
     List<ChipBadge> badges = const [],
     String? fromName,
     String? toName,
+    Color? accent,
+    bool isDarkMode = false,
   }) async {
-    final key = 'leg_chip_${mode}_${vehicleType ?? ''}_'
+    final key =
+        'leg_chip_${isDarkMode ? 'd' : 'l'}_${accent?.toARGB32() ?? ''}_'
+        '${mode}_${vehicleType ?? ''}_'
         '${badges.map((b) => b.key).join('|')}_'
         '${distanceLabel}_${durationLabel ?? ''}_'
         '${fromName ?? ''}>${toName ?? ''}';
@@ -285,6 +310,8 @@ class MarkerCacheService {
       badges: badges,
       fromName: fromName,
       toName: toName,
+      accent: accent,
+      isDarkMode: isDarkMode,
     );
     _addToCache(key, result);
     return result;

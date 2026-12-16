@@ -10,6 +10,8 @@ import 'package:voyza/screens/trip_details_screen.dart';
 import 'package:voyza/repositories/trip_repository.dart';
 import 'package:voyza/screens/copy_trip_wizard.dart';
 import 'package:voyza/widgets/sign_up_required_sheet.dart';
+import 'package:voyza/widgets/join_trip_sheet.dart';
+import 'package:voyza/widgets/app_toast.dart';
 import 'screens/main_screen.dart';
 
 import 'core/theme.dart';
@@ -17,6 +19,7 @@ import 'providers/theme_provider.dart';
 import 'providers/onboarding_checklist_provider.dart';
 import 'providers/trip_collaborator_provider.dart';
 import 'providers/local_active_trip_provider.dart';
+import 'providers/user_trip_provider.dart';
 import 'providers/subscription_provider.dart';
 import 'providers/auth_provider.dart';
 
@@ -39,6 +42,7 @@ import 'services/tracking_permission.dart';
 import 'repositories/location_repository.dart';
 import 'providers/location_provider.dart';
 import 'services/trip_rollover_service.dart';
+import 'services/traveller_milestones.dart';
 import 'services/test_traffic_service.dart';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -319,11 +323,14 @@ class MyApp extends ConsumerStatefulWidget {
 class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
   StreamSubscription<AuthState>? _authSubscription;
 
+  /// When the app last went to the background; null until it has.
+  DateTime? _pausedAt;
+
   /// Notification tap → the trip's details page. For location_added taps
   /// [locationId] is set and the details screen auto-opens that location's
   /// detail sheet once its data is in.
   Future<void> _openTripFromNotification(
-      String tripId, String? locationId) async {
+      String tripId, String? locationId, DateTime? day) async {
     try {
       final trip = await TripRepository().getTripById(tripId);
       if (trip == null) {
@@ -335,6 +342,7 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
           builder: (_) => TripDetailsScreen(
             trip: trip,
             initialLocationId: locationId,
+            initialDay: day,
           ),
         ),
       );
@@ -379,6 +387,58 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
     return true;
   }
 
+  /// The invite whose sheet was already shown to someone signed out: it
+  /// opens again (with Join) after a sign-in, not on every retry before.
+  String? _joinPromptedForToken;
+
+  /// Invite link → the join sheet. Taken at once when signed in. Signed out,
+  /// the sheet still shows (with the one-tap sign-in that joins right
+  /// after) but the token is kept, so an email sign-up later brings the
+  /// sheet back with Join.
+  bool _openJoinTripFromLink(String token) {
+    final navigator = navigatorKey.currentState;
+    final overlayContext = navigator?.overlay?.context;
+    if (navigator == null || overlayContext == null) return false;
+    final signedIn =
+        SupabaseService.instance.client.auth.currentSession != null;
+    if (!signedIn && _joinPromptedForToken == token) return false;
+    _joinPromptedForToken = signedIn ? null : token;
+    unawaited(_runJoinSheet(overlayContext, token));
+    return signedIn;
+  }
+
+  Future<void> _runJoinSheet(BuildContext context, String token) async {
+    final result = await showJoinTripSheet(context, token);
+    if (result == null || !mounted) return;
+    final navigator = navigatorKey.currentState;
+    if (result.useEmail) {
+      final ctx = navigator?.overlay?.context;
+      if (ctx != null && ctx.mounted) unawaited(openSignUpForInvite(ctx));
+      return;
+    }
+    final tripId = result.tripId;
+    if (tripId == null) return;
+    TripLinkService.instance.clearPendingJoin(token);
+    _joinPromptedForToken = null;
+    ref.invalidate(sharedTripsProvider);
+    // Joining is this person's start: the trip they were asked into, not
+    // one built from scratch.
+    if (result.joined) ref.read(checklistProvider.notifier).skip();
+    try {
+      final trip = await TripRepository().getTripById(tripId);
+      if (trip == null || !mounted) return;
+      final ctx = navigatorKey.currentState?.overlay?.context;
+      if (result.joined && ctx != null && ctx.mounted) {
+        AppToast.success(ctx, "You're on ${trip.name.trim()}. Plan away!");
+      }
+      navigatorKey.currentState?.push(
+        MaterialPageRoute(builder: (_) => TripDetailsScreen(trip: trip)),
+      );
+    } catch (e) {
+      debugPrint('Main: failed to open the joined trip: $e');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -401,6 +461,8 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
+
+    if (state == AppLifecycleState.paused) _pausedAt = DateTime.now();
 
     // Refresh subscription when app comes to foreground
     if (state == AppLifecycleState.resumed) {
@@ -434,8 +496,25 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
       if (!mounted) return;
       await ref.read(locationRepositoryProvider).reconcileAfterResume();
       if (!mounted) return;
+      // The map's Refresh, done quietly (flow A): after a minute or more
+      // away, a buddy's trip changes (a new shared trip, a rename, dates)
+      // come in too. The trip lists are one-time fetches, not live.
+      final away = _pausedAt == null
+          ? Duration.zero
+          : DateTime.now().difference(_pausedAt!);
+      if (away >= const Duration(minutes: 1)) {
+        ref.invalidate(userTripsProvider);
+        ref.invalidate(sharedTripsProvider);
+      }
       // A new day may have started while the app was away.
       await TripRolloverService.runIfDue(ref);
+      if (!mounted) return;
+      // Opened again on one of a trip's own days (on-trip traveller). Only
+      // here, after init: reading the trips any earlier builds their
+      // repository before Supabase exists, and the provider keeps that
+      // error (red screen at launch, found on the simulator 2026-12-15).
+      final trips = ref.read(userTripsProvider).valueOrNull;
+      if (trips != null) unawaited(TravellerMilestones.appOpened(trips));
     } catch (e) {
       debugPrint('Location reconcile on resume failed: $e');
     }
@@ -482,7 +561,10 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
 
       // Trip links (voyza.xtremon.com/c/<code>, voyza://copy/<code>): the
       // service holds a code until the home screen is up, then asks here.
-      TripLinkService.instance.start(onCopyTrip: _openCopyTripFromLink);
+      TripLinkService.instance.start(
+        onCopyTrip: _openCopyTripFromLink,
+        onJoinTrip: _openJoinTripFromLink,
+      );
 
       // Listen for auth state changes (password recovery deep links + forced sign-outs)
       _authSubscription =

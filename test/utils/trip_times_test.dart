@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voyza/models/trip.dart';
+import 'package:voyza/services/day_distribution/distribution_constants.dart';
 import 'package:voyza/utils/trip_times.dart';
 
 Trip _trip({
@@ -86,6 +87,23 @@ void main() {
       expect(oneDayTripHasNoTime(10 * 60, 19 * 60), isFalse);
       expect(oneDayTripHasNoTime(14 * 60, 17 * 60), isTrue);
       expect(oneDayTripHasNoTime(null, null), isFalse);
+    });
+  });
+
+  group('where the arrival day starts', () {
+    test('the arrival day starts an hour after landing', () {
+      final trip = _trip(arrival: 14 * 60);
+      expect(arrivalDayStart(trip, DateTime(2026, 10, 12)),
+          14 * 60 + kArrivalBufferMinutes);
+    });
+    test('other days, early arrivals and trips without one: no change', () {
+      expect(arrivalDayStart(_trip(arrival: 14 * 60), DateTime(2026, 10, 13)),
+          isNull);
+      expect(arrivalDayStart(_trip(arrival: 6 * 60), DateTime(2026, 10, 12)),
+          isNull,
+          reason: 'early enough for the whole day');
+      expect(arrivalDayStart(_trip(), DateTime(2026, 10, 12)), isNull);
+      expect(arrivalDayStart(null, DateTime(2026, 10, 12)), isNull);
     });
   });
 }

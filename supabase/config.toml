@@ -63,6 +63,12 @@ verify_jwt = false
 [functions.public-trip]
 verify_jwt = false
 
+# The page behind a Plan together invite link (voyza.xtremon.com/j/<token>,
+# a Vercel rewrite). Opened by people who may have no account yet; the
+# unguessable token is the key, and it only ever shows a short preview.
+[functions.trip-invite]
+verify_jwt = false
+
 # The unsubscribe endpoint is called by mail apps' one-click button and by a
 # signed-out browser; the random per-email token is the credential and it
 # can only unsubscribe. Must stay off or every unsubscribe fails.

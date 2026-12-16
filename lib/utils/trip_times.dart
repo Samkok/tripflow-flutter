@@ -49,6 +49,22 @@ String _span(int minutes) {
   return hours == 1 ? '1 hour' : '$hours hours';
 }
 
+/// Where Auto-plan starts [trip]'s arrival day, in minutes after midnight,
+/// when the arrival cuts that morning short; null on any other day.
+int? arrivalDayStart(Trip? trip, DateTime day) {
+  final start = trip?.startDate;
+  final arrival = trip?.arrivalMinute;
+  if (start == null || arrival == null || !DateUtils.isSameDay(start, day)) {
+    return null;
+  }
+  final window = dayWindowFor(
+    isFirstDay: true,
+    isLastDay: false,
+    arrivalMinute: arrival,
+  );
+  return window != null && window.startsLate ? window.start : null;
+}
+
 /// What an arrival at [arrivalMinute] means for the first day.
 String arrivalEffect(int arrivalMinute, String Function(int minute) time) {
   final window = dayWindowFor(

@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:purchases_flutter/purchases_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/lines.dart';
 import '../services/revenuecat_service.dart';
 import '../providers/subscription_provider.dart';
 
@@ -66,20 +67,18 @@ class _PromoDaysCardState extends ConsumerState<PromoDaysCard> {
     if (_dismissedKey == key) return const SizedBox.shrink();
 
     final daysLeft = expires.difference(DateTime.now()).inDays + 1;
-    final theme = Theme.of(context);
-    const green = Color(0xFF23A55A);
-
+    final p = LinesPalette.of(context);
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-      padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.fromLTRB(14, 12, 4, 12),
       decoration: BoxDecoration(
-        color: green.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: green.withValues(alpha: 0.5)),
+        color: p.pale,
+        borderRadius: BorderRadius.circular(4),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.card_giftcard_rounded, color: green, size: 24),
+          Icon(Icons.card_giftcard_rounded, color: p.ink, size: 22),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -89,23 +88,22 @@ class _PromoDaysCardState extends ConsumerState<PromoDaysCard> {
                   daysLeft == 1
                       ? 'Last free day of VoyZa Pro'
                       : '$daysLeft days of VoyZa Pro, free',
-                  style: theme.textTheme.titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w700),
+                  style:
+                      LinesType.body(p.ink, size: 15, weight: FontWeight.w600),
                 ),
                 Text(
-                  'Your referral reward — everything unlocked until '
+                  'Your referral reward: everything unlocked until '
                   '${DateFormat('MMM d').format(expires)}. No payment, '
                   'nothing starts automatically.',
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  style: LinesType.body(p.quiet, size: 13),
                 ),
               ],
             ),
           ),
           IconButton(
-            icon: const Icon(Icons.close, size: 18),
+            icon: Icon(Icons.close_rounded, size: 18, color: p.quiet),
             tooltip: 'Dismiss',
-            color: theme.colorScheme.onSurfaceVariant,
+            visualDensity: VisualDensity.compact,
             onPressed: () => _dismiss(key),
           ),
         ],

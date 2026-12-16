@@ -8,7 +8,7 @@ import 'package:voyza/widgets/save_trips_account_card.dart';
 import '../helpers/fakes.dart';
 import '../helpers/pump.dart';
 
-const _title = 'Save your trips with an account';
+const _title = 'KEEP YOUR TRIPS SAFE';
 
 Future<void> _pump(
   WidgetTester tester, {
@@ -33,8 +33,8 @@ void main() {
   testWidgets('a guest with a trip sees it, with both ways in', (tester) async {
     await _pump(tester);
     expect(find.text(_title), findsOneWidget);
-    expect(find.text('Create account'), findsOneWidget);
-    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.text('CREATE ACCOUNT'), findsOneWidget);
+    expect(find.text('SIGN IN'), findsOneWidget);
   });
 
   testWidgets('dismissing hides it for good', (tester) async {

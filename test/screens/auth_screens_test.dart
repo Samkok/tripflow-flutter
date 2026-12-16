@@ -49,12 +49,12 @@ void main() {
   testWidgets('Create account opened from elsewhere switches to Sign in',
       (tester) async {
     await _open(tester, const SignupScreen());
-    expect(find.text('Create your account'), findsOneWidget);
+    expect(find.text('CREATE YOUR ACCOUNT'), findsOneWidget);
 
     await _switchTo(tester, AuthMode.signIn);
     expect(find.byType(LoginScreen), findsOneWidget);
     expect(find.byType(SignupScreen), findsNothing);
-    expect(find.text('Welcome back'), findsOneWidget);
+    expect(find.text('WELCOME BACK'), findsOneWidget);
 
     // What opened it is still underneath: closing goes back there.
     await tester.tap(find.byTooltip('Close'));

@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
-import '../core/theme.dart';
-
 import '../models/trip.dart';
 import '../providers/local_active_trip_provider.dart';
 import '../providers/location_provider.dart';
@@ -28,7 +26,41 @@ Future<void> showSwitchTripSheet(BuildContext context) {
   );
 }
 
-typedef _Row = ({Trip trip, String? permission});
+/// A trip the map can show: own (no permission) or shared ('read' /
+/// 'write').
+typedef MapTripChoice = ({Trip trip, String? permission});
+typedef _Row = MapTripChoice;
+
+/// Every trip the map can show, own trips first, then shared ones, each
+/// group by start date (undated trips sit on the far-future anchor, so they
+/// fall last on their own). Also the day picker's trip tabs.
+List<MapTripChoice> mapTripChoices(
+    List<Trip>? own, List<Map<String, dynamic>>? shared) {
+  int byStart(_Row a, _Row b) {
+    final x = a.trip.startDate, y = b.trip.startDate;
+    if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+    return x.compareTo(y);
+  }
+
+  final mine = [
+    for (final t in own ?? const <Trip>[]) (trip: t, permission: null)
+  ]..sort(byStart);
+  final theirs = <_Row>[];
+  for (final row in shared ?? const <Map<String, dynamic>>[]) {
+    final raw = row['trips'];
+    if (raw is! Map) continue;
+    try {
+      theirs.add((
+        trip: Trip.fromJson(Map<String, dynamic>.from(raw)),
+        permission: row['permission']?.toString(),
+      ));
+    } catch (_) {
+      // An incomplete embed row is left out rather than crashing the list.
+    }
+  }
+  theirs.sort(byStart);
+  return [...mine, ...theirs];
+}
 
 class SwitchTripSheet extends ConsumerWidget {
   const SwitchTripSheet({super.key});
@@ -81,7 +113,7 @@ class SwitchTripSheet extends ConsumerWidget {
                         context,
                         ref,
                         scrollController,
-                        _rows(own.valueOrNull, shared.valueOrNull),
+                        mapTripChoices(own.valueOrNull, shared.valueOrNull),
                         onMapId,
                         looseCount),
               ),
@@ -103,35 +135,6 @@ class SwitchTripSheet extends ConsumerWidget {
         );
       },
     );
-  }
-
-  /// Own trips first, then shared ones, each group by start date (undated
-  /// trips sit on the far-future anchor, so they fall last on their own).
-  List<_Row> _rows(List<Trip>? own, List<Map<String, dynamic>>? shared) {
-    int byStart(_Row a, _Row b) {
-      final x = a.trip.startDate, y = b.trip.startDate;
-      if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
-      return x.compareTo(y);
-    }
-
-    final mine = [
-      for (final t in own ?? const <Trip>[]) (trip: t, permission: null)
-    ]..sort(byStart);
-    final theirs = <_Row>[];
-    for (final row in shared ?? const <Map<String, dynamic>>[]) {
-      final raw = row['trips'];
-      if (raw is! Map) continue;
-      try {
-        theirs.add((
-          trip: Trip.fromJson(Map<String, dynamic>.from(raw)),
-          permission: row['permission']?.toString(),
-        ));
-      } catch (_) {
-        // An incomplete embed row is left out rather than crashing the list.
-      }
-    }
-    theirs.sort(byStart);
-    return [...mine, ...theirs];
   }
 
   /// The places saved without a trip, shown on the map like a trip is.
@@ -219,7 +222,7 @@ class SwitchTripSheet extends ConsumerWidget {
           onTap: onMap
               ? () => Navigator.of(context).pop()
               : () async {
-                  await openTripOnMap(ref, trip);
+                  await openTripOnMap(ref, trip, source: 'switch_sheet');
                   if (context.mounted) Navigator.of(context).pop();
                 },
         );
@@ -261,22 +264,23 @@ class _CreateTripButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final textStyle = Theme.of(context).textTheme.titleSmall?.copyWith(
-          color: Colors.black,
+          color: scheme.onPrimary,
           fontWeight: FontWeight.w800,
           letterSpacing: 0.3,
         );
     return StaticGlow(
       shape: BoxShape.rectangle,
       borderRadius: BorderRadius.circular(_radius),
-      glowColor: AppTheme.primaryColor,
+      glowColor: scheme.primary,
       minBlur: 6,
       maxBlur: 16,
       maxSpread: 1,
       minAlpha: 0.12,
       maxAlpha: 0.35,
       child: Material(
-        color: AppTheme.primaryColor,
+        color: scheme.primary,
         borderRadius: BorderRadius.circular(_radius),
         child: InkWell(
           borderRadius: BorderRadius.circular(_radius),
@@ -300,12 +304,12 @@ class _CreateTripButton extends StatelessWidget {
                 Container(
                   width: 26,
                   height: 26,
-                  decoration: const BoxDecoration(
+                  decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: Colors.black,
+                    color: scheme.onPrimary,
                   ),
-                  child: const Icon(Icons.add_rounded,
-                      size: 20, color: AppTheme.primaryColor),
+                  child:
+                      Icon(Icons.add_rounded, size: 20, color: scheme.primary),
                 ),
                 const SizedBox(width: 10),
                 Text('Create a trip', style: textStyle),

@@ -97,6 +97,14 @@ class AnalyticsService {
   void placeAdded(int totalPlaces) =>
       _fire('place_added', {'total_places': totalPlaces});
 
+  /// One of Google's own places (a shop, a temple) was tapped on the map
+  /// and its sheet opened.
+  void mapPlaceTapped() => _fire('map_place_tapped');
+
+  /// A place tapped on the map was added from its sheet (place_added fires
+  /// too; this one tells the door).
+  void mapPlaceAdded() => _fire('map_place_added');
+
   /// THE ACTIVATION AHA: a multi-stop route was optimized. [stops] = stop
   /// count; [minutesSaved] = travel time saved vs the user's original order
   /// (0 = no saving or baseline unavailable). Ad platforms are told only
@@ -119,8 +127,13 @@ class AnalyticsService {
       });
 
   /// Auto-plan applied (Pro): [moved] date writes, [toBucket] parked.
-  void autoPlanApplied({required int moved, required int toBucket}) =>
-      _fire('auto_plan_applied', {'moved': moved, 'to_bucket': toBucket});
+  void autoPlanApplied(
+          {required int moved, required int toBucket, int optimizedDays = 0}) =>
+      _fire('auto_plan_applied', {
+        'moved': moved,
+        'to_bucket': toBucket,
+        'optimized_days': optimizedDays,
+      });
 
   void autoPlanUndone() => _fire('auto_plan_undone', {});
 
@@ -149,12 +162,26 @@ class AnalyticsService {
   /// with places has an optimized route).
   void planCardShown() => _fire('plan_card_shown');
 
+  /// A door on the trip-ready sheet (build step 8): share_plan,
+  /// plan_together or export.
+  void tripReadyDoor(String door) => _fire('trip_ready_door', {
+        'door': switch (door) {
+          'sharePlan' => 'share_plan',
+          'planTogether' => 'plan_together',
+          _ => door,
+        }
+      });
+
   /// The Plan Card was shared (the pre-trip social-currency artifact).
   /// Organic — never imported into Google Ads.
   void planCardShared() => _fire('plan_card_shared');
 
   /// The post-trip recap dialog was shown (T+1..T+3 after a trip ended).
   void tripRecapShown() => _fire('trip_recap_shown');
+
+  /// Share recap on the recap page (build step 8). [source]: trip_card or
+  /// auto.
+  void recapShared(String source) => _fire('recap_shared', {'source': source});
 
   /// The post-trip recap card was shared (behavioral residue at the
   /// photo-posting moment). Organic — never imported into Google Ads.
@@ -293,12 +320,163 @@ class AnalyticsService {
   void routeCleared({required bool preview}) =>
       _fire('route_cleared', {'kind': preview ? 'point_to_point' : 'day'});
 
+  // ── On the trip (flow plan, section 5) ───────────────────────────────
+
+  /// [count] stops were marked done at once. [onTripDay]: it happened on
+  /// one of the trip's own days. [source] = card, sheet, select, arrival.
+  void stopDone(
+          {required int count,
+          required bool onTripDay,
+          required String source}) =>
+      _fire('stop_done', {
+        'count': count,
+        'on_trip_day': onTripDay ? 1 : 0,
+        'source': source,
+      });
+
+  /// [count] stops lost their done tick (Undo or Unmark).
+  void stopUndone(int count) => _fire('stop_undone', {'count': count});
+
+  /// The travel sheet between two stops opened. [source] = map, list.
+  void legOpened(String source) => _fire('leg_opened', {'source': source});
+
+  /// Directions were handed to a maps app. [source] = place_sheet, go or
+  /// leg_sheet; [app] = google or apple; [from] = me or stop.
+  void directionsOpened(
+          {required String source,
+          required String app,
+          required String from}) =>
+      _fire('directions_opened', {'source': source, 'app': app, 'from': from});
+
+  /// A stop was stamped on its day (flow plan, "On the trip"): [done] of
+  /// [total] stops of the day; [source] = here, card, sheet, arrival.
+  void stampShown(
+          {required int done, required int total, required String source}) =>
+      _fire('stamp_shown', {'done': done, 'total': total, 'source': source});
+
+  /// The morning reminders were offered after a route (flow plan 4.3,
+  /// "Account, prompts and paywall", point 4).
+  void remindersOffered() => _fire('reminders_offered');
+
+  /// An answer about a trip's morning reminders. [answer] = on, not_now,
+  /// blocked (the phone has VoyZa's notifications off) or off; [source] =
+  /// offer (after a route) or menu (the trip card's Options).
+  void remindersAnswered({required String answer, required String source}) =>
+      _fire('reminders_answered', {'answer': answer, 'source': source});
+
+  /// "Keep this trip" was shown to someone signed out whose trip reached
+  /// [places] places (once per phone).
+  void keepTripOffered(int places) =>
+      _fire('keep_trip_offered', {'places': places});
+
+  /// An answer on "Keep this trip": email (went to Create account) or
+  /// not_now. Apple and Google taps are social_sign_in_tapped with source
+  /// keep_trip.
+  void keepTripAnswered(String answer) =>
+      _fire('keep_trip_answered', {'answer': answer});
+
+  /// A notification was tapped and opened what it talks about. [type] =
+  /// trip_reminder (the morning reminders) or the server push's type
+  /// (trip_nudge, collaborator_added, location_added, trip_rollover).
+  void notificationOpened(String type) =>
+      _fire('notification_opened', {'type': type});
+
+  /// The travel mode of one leg was changed. [mode] = walk, transit, drive,
+  /// bike or moto.
+  void legModeChanged(String mode) => _fire('leg_mode_changed', {'mode': mode});
+
+  /// Another route option was picked for one leg.
+  void legRouteChanged() => _fire('leg_route_changed');
+
+  /// A buddy was asked to plan a trip together. [permission] = write or
+  /// read; [result] = added (already had an account) or invited (email).
+  void buddyInvited({required String permission, required String result}) =>
+      _fire('buddy_invited', {'permission': permission, 'result': result});
+
+  /// One of the Share control's three doors was opened (build step 7).
+  /// [door] = plan_together, send_copy or export.
+  void shareDoorOpened(String door) =>
+      _fire('share_door_opened', {'door': door});
+
+  /// The owner sent a Plan together invite link. [permission] = write or
+  /// read (the role whoever joins gets).
+  void inviteLinkSent(String permission) =>
+      _fire('invite_link_sent', {'permission': permission});
+
+  /// An invite link was opened in the app. [signedIn] = 0 when the person
+  /// still has to sign in first.
+  void inviteLinkOpened({required bool signedIn}) =>
+      _fire('invite_link_opened', {'signed_in': signedIn ? 1 : 0});
+
+  /// Someone joined a trip through an invite link. [result] = joined or
+  /// already (the owner, or already on the trip).
+  void inviteLinkJoined(String result) =>
+      _fire('invite_link_joined', {'result': result});
+
+  /// The map started showing another trip. [source] = where the switch
+  /// came from (open_on_map, switch_sheet, ...).
+  void mapTripSwitched(String source) =>
+      _fire('map_trip_switched', {'source': source});
+
+  /// A stop was dragged to a new place inside its day. [screen] = trip_page
+  /// or map; [routed] = the day was a route.
+  void dayReordered({required String screen, required bool routed}) =>
+      _fire('day_reordered', {'screen': screen, 'routed': routed ? 1 : 0});
+
+  /// A day's order change was undone.
+  void dayOrderUndone(String source) =>
+      _fire('day_order_undone', {'source': source});
+
+  /// A stop was held in place for Optimize (flow plan, step 4), or let go.
+  /// [kind] = first, last, time or none; [screen] = trip_page or map.
+  void stopHeld({required String kind, required String screen}) =>
+      _fire('stop_held', {'kind': kind, 'screen': screen});
+
+  /// The card after Optimize was answered. [choice] = route (kept the new
+  /// route), your_order (went back to the traveller's order) or closed.
+  void optimizeChoice(
+          {required String choice,
+          required String screen,
+          required int minutesSaved}) =>
+      _fire('optimize_choice', {
+        'choice': choice,
+        'screen': screen,
+        'minutes_saved': minutesSaved,
+      });
+
+  /// The trip was exported. [format] = pdf or csv (route cards have their
+  /// own events).
+  void tripExported(String format) =>
+      _fire('trip_exported', {'format': format});
+
+  /// The app was opened on one of a trip's own days. Fired once per trip
+  /// per calendar day; [dayNumber] is 1-based.
+  void tripDayOpened(int dayNumber) =>
+      _fire('trip_day_opened', {'day_number': dayNumber});
+
+  /// THE ACTIVATED TRAVELLER: the first route came in the first session.
+  /// Fired once per install (TravellerMilestones).
+  void travellerActivated() => _fire('traveller_activated');
+
+  /// THE ON-TRIP TRAVELLER: opened the app on two or more of one trip's
+  /// days and marked a stop done there. Fired once per trip.
+  void onTripTraveller() => _fire('on_trip_traveller');
+
   // ── Friction ─────────────────────────────────────────────────────────
 
   /// A getting-started checklist step was tapped. [step] = createTrip,
   /// addLocations, activateTrip or optimizeRoute.
   void checklistStepTapped(String step) =>
       _fire('checklist_step_tapped', {'step': step});
+
+  /// The trip card's one button (flow plan step 8): [action] is add_place,
+  /// sort_into_days, optimize_day, open_map or recap.
+  void tripCardAction(String action) =>
+      _fire('trip_card_action', {'action': action});
+
+  /// The Celebrations switch on the You tab.
+  void celebrationsSwitched(bool on) =>
+      _fire('celebrations_switched', {'on': on ? 1 : 0});
 
   /// A place search came back empty. [surface] says which search; the
   /// query itself is never sent.

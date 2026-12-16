@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
+import '../core/lines.dart';
+import 'pin_closing_status.dart';
 import 'transit_line_style.dart';
 
 import 'line_badge_colors.dart';
@@ -188,373 +190,340 @@ class MarkerUtils {
   /// same amber the Unscheduled bucket and the planner warnings use.
   static const Color warningAmber = Color(0xFFFFB300);
 
-  /// Stop-pin geometry (logical px). Class-level so the map's fit window can
-  /// reserve room for the BITMAP around a fitted coordinate: the pin is
-  /// anchored on its tip, so its head rises [pinAboveAnchorPx] above the
-  /// point and its name hangs [pinBelowAnchorPx] under it.
-  /// Head diameter: 15.4 = 30% below the 22 px the teardrop launched at.
-  static const double defaultPinHeadDiameter = 15.4;
-  static const double pinBorderWidth = 2.0;
-  static const double pinShadowPad = 6.0; // room for the blurred shadow
-  static const double pinLabelGap = 6.0; // tip → first label line
+  /// Stop-pin geometry (logical px), board App-19: a ring centred on the
+  /// place. Class-level so the map's fit window can reserve room for the
+  /// BITMAP around a fitted coordinate: the ring reaches [pinAboveAnchorPx]
+  /// above the point and its name hangs [pinBelowAnchorPx] under it.
+  static const double defaultPinHeadDiameter = 26;
+  static const double pinBorderWidth = 3;
+  static const double pinShadowPad = 3; // the white halo around the ring
+  static const double pinLabelGap = 3; // ring → first label line
 
-  /// Bitmap top → anchor: shadow pad + outline + head + neck (2.2 r).
+  /// Bitmap top → anchor (the ring's centre).
   static double get pinAboveAnchorPx =>
-      pinShadowPad + pinBorderWidth + 3.2 * defaultPinHeadDiameter / 2;
+      pinShadowPad + defaultPinHeadDiameter / 2;
 
   /// Anchor → bitmap bottom for a two-line name (12 px font ≈ 15 px lines),
-  /// without the optional caution line.
-  static double get pinBelowAnchorPx => pinLabelGap + 30 + pinShadowPad;
+  /// without the optional hold line.
+  static double get pinBelowAnchorPx =>
+      defaultPinHeadDiameter / 2 + pinLabelGap + 30 + pinShadowPad;
 
+  /// A stop on the map as drawn on board App-19: a ring in [backgroundColor]
+  /// (the day's colour) centred on the place, the stop number inside, the
+  /// name under it and the hours status as a small chip on its right
+  /// ("CLOSES IN 25 MIN"). The anchor is the ring's centre.
   static Future<MarkerBitmapResult> getCustomMarkerBitmap({
     required int number,
     required String name,
     Color backgroundColor = Colors.red,
+    // Kept for callers; the ring's number takes the ring colour.
     Color textColor = Colors.white,
     required bool isDarkMode,
     bool isStart = false,
     double size = defaultPinHeadDiameter,
     bool isSkipped = false,
     bool isDone = false,
-    // Optional amber caution line drawn under the name (e.g. "might be
-    // closed on this date"). Wraps to two lines like the name.
+    // Optional caution in the chip (e.g. "Might be closed this day").
     String? warningLine,
-    // Opening-hours status (see pin_closing_status.dart): the name takes
-    // [nameColor] and [statusLine] replaces the caution line, in
-    // [statusColor]. Null = the ordinary white/black name.
+    // Opening-hours status (see pin_closing_status.dart): [statusLine] goes
+    // in the chip, which takes [statusColor] (red = closed, yellow =
+    // closing); the ring fills yellow for closing, red for closed. Null =
+    // no status. [nameColor] is no longer used: the chip carries it.
     Color? nameColor,
     String? statusLine,
     Color? statusColor,
-    // false = no visit order yet (day not optimized): a small white dot
-    // sits in the pin instead of a number.
+    // A stop held in place (flow plan, step 4): "First stop", "Last stop"
+    // or "At 7:30 PM", with a pin, on its own line under the name.
+    String? holdLine,
+    // false = no visit order yet (day not optimized): a small dot sits in
+    // the ring instead of a number.
     bool showNumber = true,
-    // false = the body keeps [backgroundColor] whatever the stop's status —
-    // Entire-trip pins are coloured by DAY, and a done stop must stay its
-    // day's colour. The check / skip glyphs still show; only the green fill
-    // and the skipped greyscale are status colouring.
+    // false = the ring keeps [backgroundColor] whatever the stop's status
+    // (All days: a done stop stays its day's colour).
     bool statusColors = true,
   }) async {
     final ui.PictureRecorder pictureRecorder = ui.PictureRecorder();
-
-    // Render at the DEVICE pixel ratio: these bitmaps were drawn 1:1 in
-    // logical pixels (20px circle, 12px label) and Google Maps upscaled
-    // them ~3x on modern phones — the "blurry name" effect. The canvas is
-    // scaled so every measurement below stays in logical units; the PNG is
-    // physically dpr× larger and imagePixelRatio tells the map its true
-    // density.
+    // Drawn at the device pixel ratio so the text stays crisp; the canvas
+    // is scaled, so the measurements below are logical pixels.
     final double dpr = (WidgetsBinding
                 .instance.platformDispatcher.implicitView?.devicePixelRatio ??
             3.0)
         .clamp(1.0, 4.0);
 
-    // --- 1. Configure Text Painters ---
-    // Painter for the number inside the circle or the skipped icon
-    TextPainter contentPainter = TextPainter(textDirection: TextDirection.ltr);
+    final palette = isDarkMode ? LinesPalette.dark : LinesPalette.light;
+    final Color ink = palette.ink;
+    final Color surface = palette.surface;
+    final Color dayColor = backgroundColor;
+    final bool skipped = isSkipped && statusColors;
 
-    if (isStart) {
-      contentPainter.text = TextSpan(
-        text: String.fromCharCode(Icons.flag_rounded.codePoint),
-        style: TextStyle(
-          fontSize: size * 0.55,
-          fontFamily: Icons.flag_rounded.fontFamily,
-          color: textColor,
-        ),
-      );
+    // The chip: the hours status first, else the caution.
+    final bool hasStatus = statusLine != null && statusLine.trim().isNotEmpty;
+    final String? chipText = hasStatus
+        ? statusLine
+        : (warningLine != null && warningLine.trim().isNotEmpty
+            ? warningLine
+            : null);
+    final bool closed = hasStatus &&
+        statusColor?.toARGB32() == PinClosingStatus.closedRed.toARGB32();
+    final Color chipFill = closed ? palette.error : ink;
+    final Color chipInk = closed ? Colors.white : palette.closingFill;
+
+    // Ring fill and what sits in it.
+    Color ringFill = surface;
+    Color ringColor = skipped ? palette.quiet : dayColor;
+    Color glyphColor = ringColor;
+    if (hasStatus && !isDone && !skipped) {
+      ringFill = closed ? palette.error : palette.closingFill;
+      glyphColor = closed ? Colors.white : palette.closingText;
     } else if (isDone) {
-      contentPainter.text = TextSpan(
-        text: String.fromCharCode(Icons.check.codePoint),
+      ringFill = dayColor;
+      glyphColor = palette.onDay(dayColor);
+    }
+
+    final TextPainter content = TextPainter(textDirection: TextDirection.ltr);
+    IconData? glyph;
+    if (isStart) {
+      glyph = Icons.flag_rounded;
+    } else if (isDone) {
+      glyph = Icons.check_rounded;
+    } else if (skipped || isSkipped) {
+      glyph = Icons.remove_rounded;
+    }
+    if (glyph != null) {
+      content.text = TextSpan(
+        text: String.fromCharCode(glyph.codePoint),
         style: TextStyle(
-          fontSize: size * 0.6,
-          fontFamily: Icons.check.fontFamily,
-          color: textColor,
-        ),
-      );
-    } else if (isSkipped) {
-      contentPainter.text = TextSpan(
-        text: String.fromCharCode(Icons.remove_circle_outline.codePoint),
-        style: TextStyle(
-          fontSize: size * 0.5,
-          fontFamily: Icons.remove_circle_outline.fontFamily,
-          color: textColor,
+          fontSize: size * 0.58,
+          fontFamily: glyph.fontFamily,
+          package: glyph.fontPackage,
+          color: glyphColor,
         ),
       );
     } else if (showNumber) {
-      contentPainter.text = TextSpan(
+      content.text = TextSpan(
         text: number.toString(),
         style: TextStyle(
-          fontSize: size * 0.58,
-          fontWeight: FontWeight.w900, // Extra bold for better readability
-          color: textColor,
+          fontFamily: LinesType.display,
+          fontSize: size * 0.6,
+          height: 1.0,
+          fontWeight: FontWeight.w700,
+          color: glyphColor,
         ),
       );
     } else {
-      // Unordered stop: the dot drawn below stands in for the number.
-      contentPainter.text = const TextSpan(text: '');
+      content.text = const TextSpan(text: '');
     }
-    contentPainter.layout();
+    content.layout();
 
-    // Painter for the location name below the circle. Full name up to 50
-    // characters (the old 60px wrap width truncated almost everything to
-    // "Hong Kong In..."), centered across up to two lines.
+    final List<Shadow> halo = [
+      Shadow(color: surface.withValues(alpha: 0.95), blurRadius: 3),
+      Shadow(color: surface.withValues(alpha: 0.8), blurRadius: 6),
+    ];
     final displayName =
         name.length > 50 ? '${name.substring(0, 50).trimRight()}…' : name;
-    TextPainter namePainter = TextPainter(
+    final TextPainter namePainter = TextPainter(
         textDirection: TextDirection.ltr,
         textAlign: TextAlign.center,
         maxLines: 2,
-        ellipsis: '...');
-    namePainter.text = TextSpan(
-      text: displayName,
-      style: TextStyle(
-        fontSize: 12, // Increased from 14 for better readability
-        fontWeight: FontWeight.w700, // Bolder for better visibility
-        color: nameColor ?? (isDarkMode ? Colors.white : Colors.black87),
-        shadows: [
-          // Multiple shadows for crisp text outline
-          Shadow(
-              color: isDarkMode
-                  ? Colors.black.withValues(alpha: 0.9)
-                  : Colors.white.withValues(alpha: 0.95),
-              blurRadius: 3,
-              offset: const Offset(0, 0)),
-          Shadow(
-              color: isDarkMode
-                  ? Colors.black.withValues(alpha: 0.7)
-                  : Colors.white.withValues(alpha: 0.8),
-              blurRadius: 6,
-              offset: const Offset(0, 1)),
-        ],
-      ),
-    );
-    // Wide enough that ~25 characters fit per line — 50-char names wrap
-    // onto two lines instead of vanishing into an ellipsis.
-    namePainter.layout(maxWidth: 170);
+        ellipsis: '…')
+      ..text = TextSpan(
+        text: displayName,
+        style: TextStyle(
+          fontFamily: LinesType.text,
+          fontSize: 12,
+          height: 1.2,
+          fontWeight: FontWeight.w600,
+          color: skipped ? palette.quiet : ink,
+          shadows: halo,
+        ),
+      )
+      ..layout(maxWidth: 150);
 
-    // Optional line under the name — the hours status when there is one
-    // (in its red/yellow), else the amber caution — with the same halo so
-    // it stays legible over any map tile.
-    final bool hasStatus = statusLine != null && statusLine.trim().isNotEmpty;
-    final String? cautionLine = hasStatus ? statusLine : warningLine;
-    final Color cautionColor =
-        hasStatus ? (statusColor ?? warningAmber) : warningAmber;
-    TextPainter? warningPainter;
-    if (cautionLine != null && cautionLine.trim().isNotEmpty) {
-      warningPainter = TextPainter(
+    TextPainter? holdPainter;
+    if (holdLine != null && holdLine.trim().isNotEmpty) {
+      holdPainter = TextPainter(
           textDirection: TextDirection.ltr,
           textAlign: TextAlign.center,
-          maxLines: 2,
-          ellipsis: '...');
-      warningPainter.text = TextSpan(
-        text: cautionLine,
-        style: TextStyle(
-          fontSize: 10.5,
-          fontWeight: FontWeight.w700,
-          color: cautionColor,
-          shadows: [
-            Shadow(
-                color: isDarkMode
-                    ? Colors.black.withValues(alpha: 0.9)
-                    : Colors.white.withValues(alpha: 0.95),
-                blurRadius: 3,
-                offset: const Offset(0, 0)),
-            Shadow(
-                color: isDarkMode
-                    ? Colors.black.withValues(alpha: 0.7)
-                    : Colors.white.withValues(alpha: 0.8),
-                blurRadius: 6,
-                offset: const Offset(0, 1)),
-          ],
-        ),
-      );
-      warningPainter.layout(maxWidth: 170);
+          maxLines: 1)
+        ..text = TextSpan(children: [
+          TextSpan(
+            text: String.fromCharCode(Icons.push_pin_rounded.codePoint),
+            style: TextStyle(
+              fontSize: 11,
+              fontFamily: Icons.push_pin_rounded.fontFamily,
+              color: ink,
+              shadows: halo,
+            ),
+          ),
+          TextSpan(
+            text: ' $holdLine',
+            style: TextStyle(
+              fontFamily: LinesType.text,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: ink,
+              shadows: halo,
+            ),
+          ),
+        ])
+        ..layout(maxWidth: 150);
     }
-    const double warningGap = 2.0;
-    final double warningHeight =
-        warningPainter == null ? 0 : warningPainter.height + warningGap;
 
-    // --- 2. Geometry: a classic teardrop pin whose TIP is the coordinate ---
-    //
-    //   head — circle of radius r centred at (cx, cy), carrying the number,
-    //          icon, or (no visit order yet) a hollow white ring;
-    //   tip  — (cx, tipY), 2.2 r below the head's centre; the sides are the
-    //          two tangents from the tip to the head, so the outline is one
-    //          smooth path used for the shadow, the white border and the
-    //          fill alike;
-    //   name — and the caution line hang under the tip.
-    // The marker's anchor is the tip, so what the pin points at IS the place.
+    TextPainter? chipPainter;
+    const double chipPadX = 5, chipPadY = 2.5, chipGap = 4;
+    if (chipText != null) {
+      chipPainter = TextPainter(
+          textDirection: TextDirection.ltr, maxLines: 2, ellipsis: '…')
+        ..text = TextSpan(
+          text: chipText.toUpperCase(),
+          style: TextStyle(
+            fontFamily: LinesType.display,
+            fontSize: 11.5,
+            height: 1.15,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.3,
+            color: chipInk,
+          ),
+        )
+        ..layout(maxWidth: 140);
+    }
+
+    // --- Geometry: the ring's centre is the anchor ---
     final double r = size / 2;
-    const double borderWidth = pinBorderWidth;
-    const double shadowPad = pinShadowPad;
+    const double pad = pinShadowPad;
     const double labelGap = pinLabelGap;
-    final double pinWidth = size + borderWidth + shadowPad * 2;
-    final double textWidth = warningPainter == null
-        ? namePainter.width
-        : math.max(warningPainter.width, namePainter.width);
-    final double totalWidth = math.max(textWidth, pinWidth);
-    final double cx = totalWidth / 2;
-    final double cy = shadowPad + borderWidth / 2 + r;
-    final double tipY = cy + r * 2.2;
-    // The white outline's rounded join reaches half its width past the
-    // fill's tip — that outer point is what the eye reads as "the point".
-    final double anchorTipY = tipY + borderWidth / 2;
-    final double labelTop = anchorTipY + labelGap;
-    final double totalHeight =
-        labelTop + namePainter.height + warningHeight + shadowPad;
+    const double holdGap = 1;
+    final double chipW =
+        chipPainter == null ? 0 : chipPainter.width + chipPadX * 2;
+    final double chipH =
+        chipPainter == null ? 0 : chipPainter.height + chipPadY * 2;
+    final double labelHalf =
+        math.max(namePainter.width / 2, (holdPainter?.width ?? 0) / 2);
+    final double leftExtent = math.max(r + pad, labelHalf);
+    final double rightExtent = math.max(math.max(r + pad, labelHalf),
+        chipPainter == null ? 0 : r + chipGap + chipW + 1);
+    final double totalWidth = leftExtent + rightExtent;
+    final double cx = leftExtent;
+    final double cy = pad + r;
+    final double labelTop = cy + r + labelGap;
+    final double holdHeight =
+        holdPainter == null ? 0 : holdPainter.height + holdGap;
+    final double totalHeight = math.max(
+        labelTop + namePainter.height + holdHeight + pad, cy + chipH / 2 + 1);
 
     final Canvas canvas = Canvas(pictureRecorder);
     canvas.scale(dpr);
+    final Offset c = Offset(cx, cy);
 
-    final Path pin = _teardropPath(cx: cx, cy: cy, r: r, tipY: tipY);
-
-    // --- 3. Draw the Elements ---
-
-    // Apply grayscale filter if skipped (status colouring only)
-    if (isSkipped && statusColors) {
-      const ColorFilter greyscaleFilter = ColorFilter.matrix(<double>[
-        0.2126,
-        0.7152,
-        0.0722,
-        0,
-        0,
-        0.2126,
-        0.7152,
-        0.0722,
-        0,
-        0,
-        0.2126,
-        0.7152,
-        0.0722,
-        0,
-        0,
-        0,
-        0,
-        0,
-        1,
-        0,
-      ]);
-      canvas.saveLayer(null, Paint()..colorFilter = greyscaleFilter);
-    }
-
-    // Shadow: two soft layers, offset down so the pin reads as standing on
-    // the map rather than painted on it.
-    canvas.drawPath(
-      pin.shift(const Offset(0, 2.5)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: 0.10)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
-    );
-    canvas.drawPath(
-      pin.shift(const Offset(0, 1.5)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: 0.18)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
-    );
-
-    // White outline for contrast on any tile, then the coloured body.
-    canvas.drawPath(
-      pin,
-      Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = borderWidth
-        ..strokeJoin = StrokeJoin.round,
-    );
-    canvas.drawPath(
-      pin,
-      Paint()
-        ..color = !statusColors
-            ? backgroundColor
-            : isStart
-                ? Colors.green.shade600
-                : (isDone ? Colors.green.shade500 : backgroundColor)
-        ..style = PaintingStyle.fill,
-    );
-
-    // Inner highlight for a little depth on the head.
+    // A white halo so the ring reads on any tile, then the fill and ring.
+    canvas.drawCircle(c, r + 1.5, Paint()..color = surface);
+    canvas.drawCircle(c, r - pinBorderWidth / 2, Paint()..color = ringFill);
     canvas.drawCircle(
-      Offset(cx, cy - r * 0.3),
-      r * 0.4,
+      c,
+      r - pinBorderWidth / 2,
       Paint()
-        ..color = Colors.white.withValues(alpha: 0.3)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2),
+        ..color = ringColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = pinBorderWidth,
     );
+    // No visit order yet: a small dot in the ring instead of a number.
+    if (!showNumber && glyph == null) {
+      canvas.drawCircle(c, r * 0.24, Paint()..color = glyphColor);
+    }
+    content.paint(
+        canvas, Offset(cx - content.width / 2, cy - content.height / 2));
 
-    // No visit order yet (day not optimized): the classic hollow ring in the
-    // head instead of a number.
-    if (!showNumber && !isStart && !isDone && !isSkipped) {
-      canvas.drawCircle(
-        Offset(cx, cy),
-        r * 0.42,
-        Paint()
-          ..color = textColor
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = r * 0.22,
-      );
+    if (chipPainter != null) {
+      final rect =
+          Rect.fromLTWH(cx + r + chipGap, cy - chipH / 2, chipW, chipH);
+      canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(2)),
+          Paint()..color = chipFill);
+      chipPainter.paint(
+          canvas, Offset(rect.left + chipPadX, rect.top + chipPadY));
     }
 
-    // Number / icon centred in the head.
-    contentPainter.paint(
-      canvas,
-      Offset(cx - contentPainter.width / 2, cy - contentPainter.height / 2),
-    );
-
-    // Name under the tip, then the caution line under the name.
     namePainter.paint(canvas, Offset(cx - namePainter.width / 2, labelTop));
-    if (warningPainter != null) {
-      warningPainter.paint(
+    if (holdPainter != null) {
+      holdPainter.paint(
         canvas,
-        Offset(cx - warningPainter.width / 2,
-            labelTop + namePainter.height + warningGap),
+        Offset(cx - holdPainter.width / 2,
+            labelTop + namePainter.height + holdGap),
       );
     }
 
-    // --- 4. Convert to Bitmap ---
     final ui.Image img = await pictureRecorder
         .endRecording()
         .toImage((totalWidth * dpr).round(), (totalHeight * dpr).round());
     final ByteData? data = await img.toByteData(format: ui.ImageByteFormat.png);
-
     if (data == null) {
       return MarkerBitmapResult(
           BitmapDescriptor.defaultMarker, const Offset(0.5, 1.0));
     }
-
-    // Anchor = the tip: the point the pin draws on the map is the place.
     return MarkerBitmapResult(
-      BitmapDescriptor.bytes(
-        data.buffer.asUint8List(),
-        imagePixelRatio: dpr,
-      ),
-      Offset(cx / totalWidth, anchorTipY / totalHeight),
+      BitmapDescriptor.bytes(data.buffer.asUint8List(), imagePixelRatio: dpr),
+      Offset(cx / totalWidth, cy / totalHeight),
     );
   }
 
-  /// Outline of a map pin: a circle (the head) joined to a point below it by
-  /// the two tangents from that point to the circle — one closed path, so
-  /// shadow, border and fill all share the same silhouette.
-  static Path _teardropPath({
-    required double cx,
-    required double cy,
-    required double r,
-    required double tipY,
-  }) {
-    final double d = tipY - cy; // the tip sits d below the centre, d > r
-    final double beta = math.acos(r / d); // centre angle to a tangent point
-    final double px = r * math.sin(beta);
-    final double py = cy + r * math.cos(beta);
-    // Flutter measures arc angles from +x, clockwise (y grows downward):
-    // the right tangent point sits at π/2 − β; sweeping negatively by
-    // 2π − 2β walks over the top of the head to the left tangent point.
-    return Path()
-      ..moveTo(cx, tipY)
-      ..lineTo(cx + px, py)
-      ..arcTo(
-        Rect.fromCircle(center: Offset(cx, cy), radius: r),
-        math.pi / 2 - beta,
-        -(2 * math.pi - 2 * beta),
-        false,
-      )
-      ..close();
+  /// A place on the All days map (board App-21): a small dot in its day's
+  /// [color] with a white rim, a tick when done. [hollow] = a place still
+  /// to sort (no day): a white ring with an ink rim. Anchored on its centre.
+  static Future<MarkerBitmapResult> getDayDotMarker({
+    required Color color,
+    required bool isDarkMode,
+    bool done = false,
+    bool hollow = false,
+  }) async {
+    final double dpr = (WidgetsBinding
+                .instance.platformDispatcher.implicitView?.devicePixelRatio ??
+            3.0)
+        .clamp(1.0, 4.0);
+    final palette = isDarkMode ? LinesPalette.dark : LinesPalette.light;
+    final double d = hollow ? 18 : 16;
+    const double rim = 2.5, pad = 1;
+    final double size = d + pad * 2;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)..scale(dpr);
+    final c = Offset(size / 2, size / 2);
+    if (hollow) {
+      canvas.drawCircle(c, d / 2, Paint()..color = palette.surface);
+      canvas.drawCircle(
+          c,
+          d / 2 - rim / 2,
+          Paint()
+            ..color = palette.ink
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = rim + 0.5);
+    } else {
+      canvas.drawCircle(c, d / 2, Paint()..color = Colors.white);
+      canvas.drawCircle(c, d / 2 - rim, Paint()..color = color);
+      if (done) {
+        final tp = TextPainter(textDirection: TextDirection.ltr)
+          ..text = TextSpan(
+            text: String.fromCharCode(Icons.check_rounded.codePoint),
+            style: TextStyle(
+              fontSize: 10,
+              fontFamily: Icons.check_rounded.fontFamily,
+              package: Icons.check_rounded.fontPackage,
+              color: palette.onDay(color),
+            ),
+          )
+          ..layout();
+        tp.paint(canvas, c - Offset(tp.width / 2, tp.height / 2));
+      }
+    }
+    final img = await recorder
+        .endRecording()
+        .toImage((size * dpr).round(), (size * dpr).round());
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    if (data == null) {
+      return MarkerBitmapResult(
+          BitmapDescriptor.defaultMarker, const Offset(0.5, 1.0));
+    }
+    return MarkerBitmapResult(
+      BitmapDescriptor.bytes(data.buffer.asUint8List(), imagePixelRatio: dpr),
+      const Offset(0.5, 0.5),
+    );
   }
 
   /// Creates a combined distance label + Open Maps button as one bitmap.
@@ -836,6 +805,11 @@ class MarkerUtils {
     );
   }
 
+  /// The box on a tapped leg (Lines board "B · the route box on the map"):
+  /// a white card edged in the day's colour, the mode glyph in that colour,
+  /// "12 MIN" in capitals with the distance beside it, "From → To" under
+  /// them, and a small point at the bottom touching the line. Navy in dark
+  /// mode.
   static Future<MarkerBitmapResult> getRouteLegChipMarker({
     required String distanceLabel,
     String? durationLabel,
@@ -850,25 +824,38 @@ class MarkerUtils {
     // far. Long names are trimmed per side so both ends always survive.
     String? fromName,
     String? toName,
+    // The day's colour: the edge, the point and the glyph.
+    Color? accent,
+    bool isDarkMode = false,
   }) async {
     double dpr = (WidgetsBinding
                 .instance.platformDispatcher.implicitView?.devicePixelRatio ??
             3.0)
         .clamp(1.0, 4.0);
 
-    const double hPad = 11.0;
-    const double vPad = 8.0;
+    const double hPad = 10.0;
+    const double vPad = 7.0;
     const double gap = 6.0;
-    const double chevronDiameter = 22.0;
-    const double shadowExtra = 5.0;
-    const Color cyan = Color(0xFF00D4FF);
+    const double chevronWidth = 16.0;
+    const double pointHeight = 8.0;
+    const double pointHalf = 7.0;
+    const double border = 2.0;
+    const double shadowExtra = 3.0;
+    final Color fill =
+        isDarkMode ? const Color(0xFF0D1622) : const Color(0xFFFFFFFF);
+    final Color ink =
+        isDarkMode ? const Color(0xFFE6EDF6) : const Color(0xFF0F1F33);
+    final Color quiet =
+        isDarkMode ? const Color(0xFF9AA9BD) : const Color(0xFF526075);
+    final Color edge = accent ??
+        (isDarkMode ? const Color(0xFF4C9BFF) : const Color(0xFF1A6FDC));
 
     final IconData modeIcon = legModeIcon(mode, vehicleType: vehicleType);
     final iconPainter = TextPainter(
       text: TextSpan(
         text: String.fromCharCode(modeIcon.codePoint),
         style: TextStyle(
-            fontSize: 15, fontFamily: modeIcon.fontFamily, color: Colors.white),
+            fontSize: 17, fontFamily: modeIcon.fontFamily, color: edge),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
@@ -917,16 +904,34 @@ class MarkerUtils {
         : badgePainters.fold<double>(0, (w, b) => w + badgeWidthOf(b.painter)) +
             badgeGap * (badgePainters.length - 1);
 
-    // "4.4 km · 12 min" — the middle dot is dropped when the route service
-    // gave us no duration for this leg.
-    final label = (durationLabel == null || durationLabel.isEmpty)
-        ? distanceLabel
-        : '$distanceLabel · $durationLabel';
+    // "12 MIN  4.4 km": the time in capitals first, the distance quieter
+    // beside it. The distance alone (in capitals) when the route service
+    // gave no time for this leg.
+    final hasDuration = durationLabel != null && durationLabel.isNotEmpty;
     final textPainter = TextPainter(
       text: TextSpan(
-        text: label,
-        style: const TextStyle(
-            color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+        children: [
+          TextSpan(
+            text: (hasDuration ? durationLabel : distanceLabel).toUpperCase(),
+            style: TextStyle(
+              color: ink,
+              fontFamily: LinesType.display,
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.3,
+            ),
+          ),
+          if (hasDuration)
+            TextSpan(
+              text: '  $distanceLabel',
+              style: TextStyle(
+                color: quiet,
+                fontFamily: LinesType.text,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+        ],
       ),
       textDirection: TextDirection.ltr,
     )..layout();
@@ -936,15 +941,13 @@ class MarkerUtils {
       text: TextSpan(
         text: String.fromCharCode(chevronIcon.codePoint),
         style: TextStyle(
-            fontSize: 17,
-            fontFamily: chevronIcon.fontFamily,
-            color: const Color(0xFF17263C)),
+            fontSize: 18, fontFamily: chevronIcon.fontFamily, color: quiet),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
 
     // "From → To" endpoint line — quieter than the stats row (smaller, and
-    // dimmed) so it reads as context, not competition. Each name is trimmed
+    // grey) so it reads as context, not competition. Each name is trimmed
     // on its own so a long "from" can never push the "to" out of the chip.
     String trimName(String s) => s.length > 18 ? '${s.substring(0, 17)}…' : s;
     final bool hasRouteLine = (fromName != null && fromName.isNotEmpty) ||
@@ -955,22 +958,21 @@ class MarkerUtils {
             text: TextSpan(
               text: '${trimName(fromName ?? '')} → ${trimName(toName ?? '')}',
               style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.78),
-                fontSize: 10.5,
+                color: quiet,
+                fontFamily: LinesType.text,
+                fontSize: 11,
                 fontWeight: FontWeight.w500,
-                letterSpacing: 0.1,
               ),
             ),
             maxLines: 1,
             ellipsis: '…',
             textDirection: TextDirection.ltr,
           )..layout(maxWidth: 230));
-    const double routeLineGap = 3.0;
+    const double routeLineGap = 2.0;
 
     final double contentHeight = [
       iconPainter.height,
       textPainter.height,
-      chevronDiameter,
     ].reduce((a, b) => a > b ? a : b);
     final double chipHeight = vPad +
         contentHeight +
@@ -982,14 +984,15 @@ class MarkerUtils {
         (badgePainters.isEmpty ? 0 : badgesWidth + gap) +
         textPainter.width +
         gap +
-        chevronDiameter +
-        hPad;
+        chevronWidth +
+        hPad -
+        4;
     final double chipWidth = routePainter == null
         ? mainRowWidth
         : (routePainter.width + hPad * 2 > mainRowWidth
             ? routePainter.width + hPad * 2
             : mainRowWidth);
-    final double totalHeight = chipHeight + shadowExtra;
+    final double totalHeight = chipHeight + pointHeight + shadowExtra;
     // A chip wider than the atlas allows (long endpoint names at 4×) is
     // rendered at a lower pixel ratio instead of vanishing: the SDK scales
     // the bitmap by [imagePixelRatio], so it keeps its logical size and
@@ -1002,29 +1005,31 @@ class MarkerUtils {
     final Canvas canvas = Canvas(pictureRecorder);
     canvas.scale(dpr);
 
-    final chipRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0, 0, chipWidth, chipHeight),
-      Radius.circular(chipHeight / 2),
-    );
+    // The card and its point as one outline, so the edge runs round both.
+    const inset = border / 2;
+    final double midX = chipWidth / 2;
+    final outline = Path()
+      ..addRRect(RRect.fromRectAndRadius(
+        Rect.fromLTWH(inset, inset, chipWidth - border, chipHeight - border),
+        const Radius.circular(4),
+      ));
+    final point = Path()
+      ..moveTo(midX - pointHalf, chipHeight - border)
+      ..lineTo(midX, chipHeight + pointHeight - inset)
+      ..lineTo(midX + pointHalf, chipHeight - border)
+      ..close();
+    final shape = Path.combine(PathOperation.union, outline, point);
 
-    canvas.drawShadow(
-      Path()
-        ..addRRect(RRect.fromRectAndRadius(
-          Rect.fromLTWH(0, 2, chipWidth, chipHeight),
-          Radius.circular(chipHeight / 2),
-        )),
-      Colors.black.withValues(alpha: 0.45),
-      4.0,
-      true,
-    );
-    // Near-opaque navy so the label stays readable over any map tile.
-    canvas.drawRRect(chipRect, Paint()..color = const Color(0xF01B2A3F));
-    canvas.drawRRect(
-      chipRect,
+    canvas.drawShadow(shape.shift(const Offset(0, 1)),
+        Colors.black.withValues(alpha: 0.35), 3.0, true);
+    canvas.drawPath(shape, Paint()..color = fill);
+    canvas.drawPath(
+      shape,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..color = cyan.withValues(alpha: 0.45),
+        ..strokeWidth = border
+        ..strokeJoin = StrokeJoin.round
+        ..color = edge,
     );
 
     // Main row is vertically centred in its own band (the top row) so the
@@ -1040,7 +1045,7 @@ class MarkerUtils {
       final badgeHeight = b.painter.height + 4;
       final badgeRect = RRect.fromRectAndRadius(
         Rect.fromLTWH(x, rowMid - badgeHeight / 2, w, badgeHeight),
-        const Radius.circular(5),
+        const Radius.circular(3),
       );
       canvas.drawRRect(badgeRect, Paint()..color = b.fill);
       b.painter
@@ -1048,20 +1053,12 @@ class MarkerUtils {
       x += w + (i == badgePainters.length - 1 ? gap : badgeGap);
     }
     textPainter.paint(canvas, Offset(x, rowMid - textPainter.height / 2));
-    x += textPainter.width + gap;
+    x += textPainter.width + gap - 4;
 
-    // Cyan affordance dot — signals "there is more behind this".
-    canvas.drawCircle(
-      Offset(x + chevronDiameter / 2, rowMid),
-      chevronDiameter / 2,
-      Paint()..color = cyan,
-    );
+    // A chevron: the box opens the leg sheet.
     chevronPainter.paint(
       canvas,
-      Offset(
-        x + (chevronDiameter - chevronPainter.width) / 2,
-        rowMid - chevronPainter.height / 2,
-      ),
+      Offset(x, rowMid - chevronPainter.height / 2),
     );
 
     // Endpoint line, centred under the stats row.
@@ -1082,10 +1079,11 @@ class MarkerUtils {
           BitmapDescriptor.defaultMarker, const Offset(0.5, 0.5));
     }
 
-    // Centred on the leg midpoint so the chip straddles the polyline.
+    // Anchored at the tip of the point, so the box stands just above the
+    // tapped line and points at it.
     return MarkerBitmapResult(
       BitmapDescriptor.bytes(data.buffer.asUint8List(), imagePixelRatio: dpr),
-      const Offset(0.5, 0.5),
+      Offset(0.5, (chipHeight + pointHeight - inset) / totalHeight),
     );
   }
 

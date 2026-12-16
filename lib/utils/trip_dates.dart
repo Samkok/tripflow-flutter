@@ -118,3 +118,22 @@ DateTime shiftTripDay(DateTime day, int days) {
   final k = dayKey(day);
   return DateTime(k.year, k.month, k.day + days);
 }
+
+/// A trip is under way from its first day to its last, both included (flow
+/// plan, "On the trip"): on the first day the page already opens on today.
+bool tripUnderWay(List<DateTime> days, DateTime now) {
+  if (days.isEmpty) return false;
+  final today = DateTime(now.year, now.month, now.day);
+  DateTime d(DateTime t) => DateTime(t.year, t.month, t.day);
+  return !d(days.first).isAfter(today) && !d(days.last).isBefore(today);
+}
+
+/// Where [shown] lands when a trip running [oldStart]..[oldEnd] moves to
+/// start on [newStart]: the same day number. Null when [shown] is not one
+/// of the trip's days (nothing to follow).
+DateTime? dayAfterTripShift(
+    DateTime shown, DateTime oldStart, DateTime oldEnd, DateTime newStart) {
+  final d = dayKey(shown);
+  if (d.isBefore(dayKey(oldStart)) || d.isAfter(dayKey(oldEnd))) return null;
+  return shiftTripDay(newStart, daySpanDays(oldStart, d));
+}

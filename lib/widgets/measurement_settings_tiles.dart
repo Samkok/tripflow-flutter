@@ -4,6 +4,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/measurement_consent_service.dart';
 import '../utils/measurement_decision.dart';
+import '../core/lines.dart';
+import 'lines_settings.dart';
 
 /// The two measurement switches in Settings: "Usage analytics" and "Ads
 /// measurement". Each shows what is in force right now and, when flipped,
@@ -47,7 +49,6 @@ class _MeasurementSettingsTilesState extends State<MeasurementSettingsTiles> {
             value: decision?.analytics,
             onChanged: _measurement.setAnalytics,
           ),
-          const SizedBox(height: 12),
           _tile(
             context,
             key: const ValueKey('settings-ads-measurement'),
@@ -77,35 +78,17 @@ class _MeasurementSettingsTilesState extends State<MeasurementSettingsTiles> {
     required bool? value,
     required Future<Object?> Function(bool) onChanged,
   }) {
-    final theme = Theme.of(context);
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: SwitchListTile(
+    final p = LinesPalette.of(context);
+    return LinesSettingsRow(
+      icon: icon,
+      tile: p.day(1),
+      label: title,
+      sub: subtitle,
+      trailing: Switch(
         key: key,
         value: value ?? false,
         // Disabled until the decision has loaded.
         onChanged: value == null ? null : (v) => onChanged(v),
-        secondary: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.primary.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(icon, color: theme.colorScheme.primary),
-        ),
-        title: Text(title),
-        subtitle: Text(subtitle),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
     );
   }

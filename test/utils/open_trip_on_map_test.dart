@@ -63,4 +63,68 @@ void main() {
   test('without a start date the map keeps its day', () {
     expect(mapLandingDayFor(trip(), now: DateTime(2026, 10, 8)), isNull);
   });
+
+  test('a trip not underway opens on its first day with places', () {
+    expect(
+      mapLandingDayFor(trip(start: start, end: end),
+          now: DateTime(2026, 9, 1),
+          placeDays: {DateTime(2026, 10, 8), DateTime(2026, 10, 7)}),
+      DateTime(2026, 10, 7),
+      reason: 'never an empty day when another has places',
+    );
+  });
+
+  test('places outside the trip days do not count', () {
+    expect(
+      mapLandingDayFor(trip(start: start, end: end),
+          now: DateTime(2026, 9, 1), placeDays: {DateTime(2026, 9, 1)}),
+      DateTime(2026, 10, 5),
+    );
+  });
+
+  test('a trip underway opens on today even when today is empty', () {
+    expect(
+      mapLandingDayFor(trip(start: start, end: end),
+          now: DateTime(2026, 10, 6, 15), placeDays: {DateTime(2026, 10, 8)}),
+      DateTime(2026, 10, 6),
+    );
+  });
+
+  group('cold start', () {
+    final now = DateTime(2026, 9, 28, 9);
+    final today = DateTime(2026, 9, 28);
+
+    test('a trip not underway moves the map off today to its own day', () {
+      expect(
+        mapStartDayFor(trip(start: start, end: end),
+            selected: today, now: now, placeDays: {DateTime(2026, 10, 7)}),
+        DateTime(2026, 10, 7),
+      );
+    });
+
+    test('a day already picked is kept', () {
+      expect(
+        mapStartDayFor(trip(start: start, end: end),
+            selected: DateTime(2026, 10, 6), now: now),
+        isNull,
+      );
+    });
+
+    test('a trip underway stays on today', () {
+      expect(
+        mapStartDayFor(trip(start: start, end: end),
+            selected: DateTime(2026, 10, 8), now: DateTime(2026, 10, 8, 7)),
+        isNull,
+      );
+    });
+
+    test('an undated trip (day anchor) opens on its first day', () {
+      final anchor = DateTime(2100, 1, 1);
+      expect(
+        mapStartDayFor(trip(start: anchor, end: DateTime(2100, 1, 3)),
+            selected: today, now: now),
+        anchor,
+      );
+    });
+  });
 }

@@ -8,14 +8,11 @@ import 'package:uuid/uuid.dart';
 import '../models/location_model.dart';
 import '../models/saved_location.dart';
 import '../models/trip.dart';
-import '../providers/auth_provider.dart';
 import '../providers/local_active_trip_provider.dart';
 import '../providers/location_provider.dart';
 import '../providers/trip_collaborator_provider.dart';
 import '../providers/trip_provider.dart';
 import '../providers/user_trip_provider.dart';
-import '../services/anonymous_user_service.dart';
-import '../services/onboarding_service.dart';
 import '../services/places_service.dart';
 import '../services/subscription_limit_service.dart';
 import '../utils/place_tags.dart';
@@ -24,7 +21,6 @@ import '../utils/trip_date_validator.dart';
 import '../utils/trip_dates.dart';
 import '../widgets/accommodation_prompts.dart';
 import '../widgets/app_toast.dart';
-import '../widgets/place_tag_sheet.dart';
 import '../utils/trip_day_labels.dart';
 import '../utils/move_to_trip_rules.dart';
 import 'analytics_service.dart';
@@ -42,54 +38,15 @@ import 'analytics_service.dart';
 /// rows that already exist, so they are not gated — a free user can still
 /// organize the places they already have into trips.
 ///
-/// The country guard is hard-blocking: when the active trip has a tagged
-/// country and the candidate location's country is known to differ, the
-/// add is refused outright with a single-button dialog. Locations whose
-/// country we cannot determine (manual coord, no place_id) are allowed
-/// through to avoid making those entry points unreachable.
+/// Countries: [addPlace] asks "Add anyway?" for a place in a country the
+/// trip does not go to yet, and adds that country to the trip. The bulk
+/// attach path stays strict: a known mismatch is refused with a
+/// one-button dialog. Places whose country is unknown (manual coord, no
+/// place_id) always pass, so those entry points stay reachable.
 class LocationAddService {
   final WidgetRef _ref;
 
   LocationAddService(this._ref);
-
-  /// Feedback after a NEW place is persisted (create paths only): the very
-  /// first place on the board gets a nudge toward the 3-place Optimize
-  /// threshold. (The "N of 10 free places used" meter toast went with the
-  /// free allowance on 2026-11-10.)
-  ///
-  /// Applies to ANONYMOUS users too (one-time flag keyed to the persistent
-  /// device UUID).
-  ///
-  /// [usedAfter] is captured by the caller BEFORE the repository write
-  /// (+1), so it can't race the location stream.
-  ///
-  /// Callers show their own "Added {name}" toast right after we return, and
-  /// [AppToast] replaces rather than stacks — so this one fires on a delay
-  /// and lands as the caller's toast wraps up. Best-effort: never throws.
-  void _afterSuccessfulNewPlace(BuildContext context, int usedAfter) {
-    try {
-      final authUserId = _ref.read(currentUserIdProvider);
-      unawaited(() async {
-        final userId = authUserId ?? await AnonymousUserService.id;
-        final service = OnboardingService.instance;
-        if (await service.hasCelebrated(
-            userId, OnboardingMilestone.firstPlace)) {
-          return;
-        }
-        await service.markCelebrated(userId, OnboardingMilestone.firstPlace);
-        // Only when this is genuinely the first place on the board — a
-        // sample-trip user already has several.
-        if (usedAfter != 1) return;
-        await Future.delayed(const Duration(milliseconds: 1900));
-        if (context.mounted) {
-          AppToast.info(
-              context, 'First place saved! ✨ Add 2 more to unlock Optimize');
-        }
-      }());
-    } catch (_) {
-      // Feedback is cosmetic; never break the add flow over it.
-    }
-  }
 
   Future<void> _persistTripDateExtension(
     Trip trip,
@@ -288,21 +245,47 @@ class LocationAddService {
   }
 
   /// THE add path: one place, from any door (search, nearby picker, pasted
-  /// link), into [trip] on [day]. Null [trip] = a loose place on a trip-less
-  /// map; null [day] = the trip's Unscheduled bucket (no day to collide on,
-  /// no day to confirm).
+  /// link, suggested places, a tap on the map), into [trip] on [day]. Null
+  /// [trip] = a loose place on a trip-less map; null [day] = the trip's
+  /// "To sort" (no day to collide on, no day to confirm).
   ///
   /// Runs, once each and in this order: the write-access check for that
   /// trip, the same-day duplicate guard, the free-place paywall (unless the
-  /// caller's batch gate ran, [skipLimitCheck]), the strict country guard,
-  /// the outside-trip-dates confirmation, the tag step (unless the caller's
-  /// UI already confirmed one, [tagConfirmed]), the write, and the
-  /// follow-ups (hours backfill, trip-date extension, goal toast,
-  /// accommodation prompt). The map's route is cleared at once only when
-  /// the place landed on the trip the map shows.
+  /// caller's batch gate ran, [skipLimitCheck]), the country question ("Add
+  /// anyway?" adds the country to the trip), the outside-trip-dates
+  /// confirmation, the write, and the follow-ups (hours backfill, trip-date
+  /// extension, accommodation prompt). There is no tag step (flow plan
+  /// 4.3): the tag is the one the caller confirmed ([tagConfirmed]), else
+  /// the one suggested by the place's Google types, else none. The map's
+  /// route is cleared at once only when the place landed on the trip the
+  /// map shows.
   ///
   /// Returns true when a row was written.
   Future<bool> addPlace(
+    BuildContext context,
+    PlaceDetails details, {
+    required Trip? trip,
+    required DateTime? day,
+    String? tag,
+    bool tagConfirmed = false,
+    bool skipLimitCheck = false,
+    int stayDurationSeconds = 1800,
+  }) async =>
+      await addPlaceRow(
+        context,
+        details,
+        trip: trip,
+        day: day,
+        tag: tag,
+        tagConfirmed: tagConfirmed,
+        skipLimitCheck: skipLimitCheck,
+        stayDurationSeconds: stayDurationSeconds,
+      ) !=
+      null;
+
+  /// [addPlace], returning the row written (null when nothing was), for
+  /// the add sheet's "Change" and "Undo".
+  Future<SavedLocation?> addPlaceRow(
     BuildContext context,
     PlaceDetails details, {
     required Trip? trip,
@@ -324,7 +307,7 @@ class LocationAddService {
           AppToast.warning(context,
               'You don\'t have permission to add locations to this trip.');
         }
-        return false;
+        return null;
       }
     }
 
@@ -333,7 +316,7 @@ class LocationAddService {
       id: const Uuid().v4(),
       tripId: trip?.id,
       day: day,
-      tag: tagConfirmed ? tag : null,
+      tag: tagConfirmed ? tag : suggestPlaceTag(details.types)?.key,
       stayDurationSeconds: stayDurationSeconds,
     );
 
@@ -341,23 +324,28 @@ class LocationAddService {
     // prompt.
     if (_isSavedDuplicateOnDay(row)) {
       final label = DayLabeler.forTrip(trip)(dayKey(day!));
-      if (!context.mounted) return false;
+      if (!context.mounted) return null;
       AppToast.warning(context, '"${row.name}" is already planned for $label');
-      return false;
+      return null;
     }
 
-    if (!context.mounted) return false;
+    if (!context.mounted) return null;
     if (!skipLimitCheck) {
-      final canAdd = await SubscriptionLimitService(_ref).canAddPlace(context);
-      if (!canAdd) return false;
+      final canAdd = await SubscriptionLimitService(_ref)
+          .canAddPlace(context, tripId: trip?.id);
+      if (!canAdd) return null;
     }
 
-    if (!context.mounted) return false;
-    final countryOk =
-        await assertLocationInTripCountry(context, trip, details.countryCode);
-    if (!countryOk) return false;
+    if (!context.mounted) return null;
+    final countryOk = await confirmPlaceCountry(
+      context,
+      trip,
+      details.countryCode,
+      onAddCountry: (code) => _addCountryToTrip(trip!, code),
+    );
+    if (!countryOk) return null;
 
-    if (!context.mounted) return false;
+    if (!context.mounted) return null;
     final result = await confirmScheduledDate(
       context,
       trip,
@@ -365,7 +353,7 @@ class LocationAddService {
       // An ended trip keeps its dates — no stretching it for a new place.
       allowExtension: !tripHasEnded(trip?.endDate ?? trip?.startDate),
     );
-    if (!result.proceed) return false;
+    if (!result.proceed) return null;
 
     // Captured before the write so the toast count can't race the stream.
     final usedAfter = SubscriptionLimitService.ownPlaceCount(_ref) + 1;
@@ -375,12 +363,8 @@ class LocationAddService {
         ? const <DateTime>[]
         : _daysWithoutLocationsIn(trip?.id, day, day);
 
-    if (!context.mounted) return false;
-    final toAdd =
-        tagConfirmed ? row : await _withConfirmedSavedTag(context, row);
-    if (!context.mounted) return false;
-
-    await _ref.read(locationRepositoryProvider).addLocation(toAdd);
+    if (!context.mounted) return null;
+    await _ref.read(locationRepositoryProvider).addLocation(row);
     // The map shows this trip (or these loose places): its route is stale
     // now, not when the stream catches up.
     if (trip?.id == _ref.read(localActiveTripIdProvider)) {
@@ -388,35 +372,35 @@ class LocationAddService {
     }
     AnalyticsService.instance.placeAdded(usedAfter);
     _scheduleHoursBackfill(
-      toAdd.id,
-      toAdd.placeId,
-      hasHours: toAdd.googleOpeningHours != null,
+      row.id,
+      row.placeId,
+      hasHours: row.googleOpeningHours != null,
     );
 
     if (trip != null && result.didExtend) {
       await _persistTripDateExtension(trip, result);
     }
-    if (context.mounted) _afterSuccessfulNewPlace(context, usedAfter);
     if (context.mounted) {
       await _promptAccommodationIfDaysMaterialized(context, trip, newDays);
     }
-    return true;
+    return row;
   }
 
-  /// The tag step: the sheet opens with the tag suggested from the place's
-  /// Google types; the user confirms it, picks another, or adds without
-  /// one. Dismissing the sheet adds without a tag.
-  Future<SavedLocation> _withConfirmedSavedTag(
-      BuildContext context, SavedLocation location) async {
-    if (!context.mounted) return location.copyWith(tag: null);
-    final pick = await showPlaceTagSheet(
-      context,
-      placeName: location.name,
-      suggested: suggestPlaceTag(location.placeTypes ?? const []),
-      current: placeTagFromKey(location.tag),
-      placeTypes: location.placeTypes,
-    );
-    return location.copyWith(tag: pick?.tag?.key);
+  /// "Add anyway": the trip goes to [code] too, so the next place there is
+  /// not asked about. Best effort: a buddy cannot change the trip (the
+  /// owner can), and an older server lacks the column; the place is added
+  /// either way.
+  Future<void> _addCountryToTrip(Trip trip, String code) async {
+    if (trip.countryCodes.contains(code)) return;
+    try {
+      await _ref.read(tripRepositoryProvider).updateTrip(
+        trip.id,
+        extraCountryCodes: [...trip.extraCountryCodes, code],
+      );
+      _ref.invalidate(userTripsProvider);
+    } catch (e) {
+      debugPrint('LocationAddService: adding $code to the trip failed: $e');
+    }
   }
 
   /// Bulk path used by AddToTripSheet. Resolves each pick's country on the

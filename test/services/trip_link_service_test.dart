@@ -138,4 +138,75 @@ void main() {
     expect(h.svc.pendingCode, isNull);
     await h.close();
   });
+
+  group('Plan together invite links', () {
+    const token = '0123456789abcdef0123';
+
+    test('wait for the home screen, then go to the join handler', () async {
+      final links = StreamController<Uri>();
+      final svc = TripLinkService(links: links.stream);
+      final joins = <String>[];
+      final copies = <String>[];
+      svc.start(
+        onCopyTrip: (c) {
+          copies.add(c);
+          return true;
+        },
+        onJoinTrip: (t) {
+          joins.add(t);
+          return true;
+        },
+      );
+      links.add(Uri.parse('https://voyza.xtremon.com/j/$token'));
+      await Future<void>.delayed(Duration.zero);
+      expect(joins, isEmpty);
+      expect(svc.pendingJoinToken, token);
+      expect(svc.hasPending, isTrue);
+
+      svc.homeScreenMounted();
+      expect(joins, [token]);
+      expect(copies, isEmpty, reason: 'an invite is not a copy link');
+      expect(svc.hasPending, isFalse);
+
+      links.add(Uri.parse('voyza://join/$token'));
+      await Future<void>.delayed(Duration.zero);
+      expect(joins, [token, token]);
+      await svc.dispose();
+      await links.close();
+    });
+
+    test('signed out: kept for after the sign-in, cleared once joined',
+        () async {
+      final links = StreamController<Uri>();
+      final svc = TripLinkService(links: links.stream);
+      var signedIn = false;
+      final joins = <String>[];
+      svc.start(
+        onCopyTrip: (_) => true,
+        onJoinTrip: (t) {
+          joins.add(t);
+          return signedIn;
+        },
+      );
+      svc.homeScreenMounted();
+      links.add(Uri.parse('voyza://join/$token'));
+      await Future<void>.delayed(Duration.zero);
+      expect(joins, [token]);
+      expect(svc.pendingJoinToken, token, reason: 'nobody signed in yet');
+
+      signedIn = true;
+      svc.retryPending();
+      expect(joins, [token, token]);
+      expect(svc.pendingJoinToken, isNull);
+
+      // Joined from the sheet itself: the waiting token is let go.
+      signedIn = false;
+      links.add(Uri.parse('voyza://join/$token'));
+      await Future<void>.delayed(Duration.zero);
+      svc.clearPendingJoin(token);
+      expect(svc.hasPending, isFalse);
+      await svc.dispose();
+      await links.close();
+    });
+  });
 }

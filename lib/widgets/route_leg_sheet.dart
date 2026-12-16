@@ -1,12 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'directions_sheet.dart' show MapsHandOffButtons;
 
+import '../core/lines.dart';
 import '../core/theme.dart';
 import '../models/location_model.dart';
+import '../providers/all_days_route_provider.dart'
+    show activeTripDayAxisProvider;
 import '../providers/map_ui_state_provider.dart';
+import '../providers/trip_collaborator_provider.dart'
+    show hasActiveTripWriteAccessProvider;
 import '../providers/optimized_map_overlay_provider.dart'
     show RouteLegSheetRequest, formatLegDuration, routeLegSheetRequestFor;
 import '../providers/trip_provider.dart';
+import '../services/analytics_service.dart';
 import '../services/multi_modal_router.dart';
 import '../utils/external_app_links.dart';
 import '../utils/line_badge_colors.dart';
@@ -15,7 +22,10 @@ import '../models/transit_fare.dart';
 import '../utils/routing_place_id.dart';
 import '../utils/transit_line_style.dart';
 import '../utils/station_gates.dart';
+import '../utils/leg_card_text.dart';
+import '../utils/trip_dates.dart' show dayKey;
 import 'app_toast.dart';
+import 'trip_page_parts.dart' show LinesSquareButton;
 
 /// Bottom sheet for one leg of an optimized route — now multi-modal.
 ///
@@ -158,6 +168,9 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
   /// null = probe still running (chips stay optimistically enabled).
   Map<String, bool>? _available;
 
+  /// What the probe found per mode (null = no route): the cards' times.
+  Map<String, LegRoute?>? _probed;
+
   static const _switchableModes = [
     ('walk', Icons.directions_walk_rounded, 'Walk'),
     ('transit', Icons.directions_transit_rounded, 'Transit'),
@@ -194,6 +207,7 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
       _legIndex = index;
       _alternatives = null;
       _available = null;
+      _probed = null;
       _appliedAltIndex = null;
       _applyingAltIndex = null;
       _switching = null;
@@ -203,35 +217,6 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
         MapZoomToLegRequest(index);
     _probeAvailability();
     _loadAlternatives();
-  }
-
-  /// Previous / next leg, with the leg's place in the day.
-  Widget _legStepper(int legCount) {
-    final theme = Theme.of(context);
-    final canPrev = _legIndex > 0;
-    final canNext = _legIndex < legCount - 1;
-    return Row(children: [
-      IconButton(
-        tooltip: 'Previous leg',
-        onPressed: canPrev ? () => _goToLeg(_legIndex - 1) : null,
-        icon: const Icon(Icons.chevron_left_rounded),
-      ),
-      Expanded(
-        child: Text(
-          'Leg ${_legIndex + 1} of $legCount',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.labelLarge?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ),
-      IconButton(
-        tooltip: 'Next leg',
-        onPressed: canNext ? () => _goToLeg(_legIndex + 1) : null,
-        icon: const Icon(Icons.chevron_right_rounded),
-      ),
-    ]);
   }
 
   Future<void> _loadAlternatives() async {
@@ -353,6 +338,7 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
       if (ok) _appliedAltIndex = index;
     });
     if (ok) {
+      AnalyticsService.instance.legRouteChanged();
       // Sheet stays open on purpose: picking a route is a comparison flow,
       // and the map updates live behind the sheet.
       AppToast.success(context, 'Route updated');
@@ -364,10 +350,11 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
   Future<void> _probeAvailability() async {
     if (_legIndex < 0) return;
     final forLeg = _legIndex;
+    final current = _mode;
     final entries = await Future.wait([
       for (final (m, _, _) in _switchableModes)
-        m == _mode
-            ? Future.value(MapEntry(m, true))
+        m == current
+            ? Future.value(MapEntry<String, LegRoute?>(m, null))
             : MultiModalRouter.routeSingleLeg(
                 from: _origin.coordinates,
                 to: _destination.coordinates,
@@ -376,11 +363,16 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
                 mode: m,
                 departureTime: DateTime.now().add(const Duration(minutes: 10)),
               )
-                .then((r) => MapEntry(m, r != null))
-                .catchError((Object _) => MapEntry(m, false)),
+                .then((r) => MapEntry<String, LegRoute?>(m, r))
+                .catchError((Object _) => MapEntry<String, LegRoute?>(m, null)),
     ]);
     if (!mounted || forLeg != _legIndex) return; // stepped on meanwhile
-    setState(() => _available = {for (final e in entries) e.key: e.value});
+    setState(() {
+      _available = {
+        for (final e in entries) e.key: e.key == current || e.value != null
+      };
+      _probed = {for (final e in entries) e.key: e.value};
+    });
   }
 
   Future<void> _switchMode(String mode, String currentMode) async {
@@ -391,6 +383,7 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
     if (!mounted) return;
     setState(() => _switching = null);
     if (ok) {
+      AnalyticsService.instance.legModeChanged(mode);
       if (ModalRoute.of(context)?.isCurrent ?? true) {
         Navigator.of(context).pop();
       }
@@ -413,7 +406,6 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     // LIVE leg facts. Route options and mode switches re-route this leg
     // while the sheet stays open (comparison flow), so the header, the
     // itinerary and every gate below read the provider's CURRENT leg —
@@ -451,31 +443,113 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
             : '$distanceLabel · $durationLabel ${_modeLabel(mode)}') +
         (fare == null ? '' : ' · ${fare.label}');
 
+    final p = LinesPalette.of(context);
+    final real = _legIndex >= 0;
+    final s = ref.read(tripProvider);
+    final axis = ref.watch(activeTripDayAxisProvider);
+    final shownDay = dayKey(ref.watch(selectedDateProvider));
+    final dayIdx = axis.indexWhere((d) => d.isAtSameMomentAs(shownDay));
+    final eyebrow = legStopsEyebrow(
+      ordered: s.optimizedLocationsForSelectedDate,
+      startLocationId: s.startLocationId,
+      fromId: _origin.id,
+      toId: _destination.id,
+      dayNumber: real && dayIdx >= 0 ? dayIdx + 1 : null,
+    );
+    final canEdit =
+        ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false;
+
+    // The applied route's "via …", once the options have loaded.
+    final alts = _alternatives;
+    final applied = _appliedAltIndex;
+    final appliedVia = alts != null && applied != null && applied < alts.length
+        ? alts[applied].description
+        : null;
+
+    // One card per way to travel (board App-10): the leg's own way first
+    // with a tick, then the others the probe found a route for (walk,
+    // transit and drive wait as "Checking…" while it runs).
+    Widget? card(String m) {
+      final isCurrent = m == mode;
+      if (!isCurrent) {
+        final avail = _available;
+        if (avail == null
+            ? !const {'walk', 'transit', 'drive'}.contains(m)
+            : avail[m] != true) {
+          return null;
+        }
+      }
+      final r = isCurrent ? null : _probed?[m];
+      final rides = isCurrent ? transit : r?.transit;
+      final dur = isCurrent ? liveDuration : r?.duration;
+      final durText = dur != null
+          ? capsDuration(dur)
+          : isCurrent
+              ? widget.durationLabel?.toUpperCase()
+              : null;
+      var title = legModeTitle(m, rides);
+      if (durText != null && durText.isNotEmpty) {
+        title = '$title · ${m == 'direct' ? 'ABOUT ' : ''}$durText';
+      }
+      String line;
+      if (m == 'direct') {
+        line = 'No route found: a straight-line estimate';
+      } else if (isCurrent) {
+        line = rides != null && rides.isNotEmpty
+            ? legTransitLine(rides,
+                leaves: _localTime(rides.first['departureTime'] as String?))
+            : legDistanceLine(liveMeters ?? 0, appliedVia);
+        if (liveMeters == null && (rides == null || rides.isEmpty)) {
+          line = widget.distanceLabel;
+        }
+        if (fare != null) line = '$line · ${fare.label}';
+      } else if (r == null) {
+        line = 'Checking…';
+      } else if (rides != null && rides.isNotEmpty) {
+        // The probe asked for now, not for the plan's time: no "leaves".
+        line = legTransitLine(rides);
+      } else {
+        line = legDistanceLine(r.distance, r.description);
+      }
+      return _modeCard(
+        p,
+        key: ValueKey('leg-mode-$m'),
+        icon: m == 'direct'
+            ? Icons.straighten_rounded
+            : MarkerUtils.legModeIcon(m,
+                vehicleType: rides?.isNotEmpty == true
+                    ? rides!.first['vehicleType'] as String?
+                    : null),
+        title: title,
+        line: line,
+        selected: isCurrent,
+        loading: _switching == m,
+        onTap:
+            isCurrent || _switching != null ? null : () => _switchMode(m, mode),
+      );
+    }
+
+    final order = [
+      mode,
+      for (final (m, _, _) in _switchableModes)
+        if (m != mode) m,
+    ];
+
     return ClipRRect(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      child: Container(
-        // Solid, NOT glass (owner call, twice now): this sheet sits over a
-        // busy map and a see-through pane made the leg details hard to
-        // read. Glass was tried Aug 2026 alongside the resizable shell and
-        // reverted the same day.
-        decoration: BoxDecoration(
-          color: theme.scaffoldBackgroundColor,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          border: Border.all(
-            color: AppTheme.sheetBorderColor(context),
-            width: 0.8,
-          ),
-        ),
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+      // Solid, NOT glass (owner call, twice now): this sheet sits over a
+      // busy map and a see-through pane made the leg details hard to read.
+      child: ColoredBox(
+        color: p.surface,
         child: SafeArea(
           top: false,
           // ONE scroll view, wired to the DraggableScrollableSheet's
           // controller: at scroll-top a drag anywhere on the sheet resizes
-          // or dismisses it. (The old header-outside-scroll split existed
-          // only because the sheet wasn't draggable-resizable yet.)
+          // or dismisses it.
           child: SingleChildScrollView(
             controller: widget.scrollController,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -485,190 +559,161 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
                       width: 40,
                       height: 4,
                       decoration: BoxDecoration(
-                        color: Colors.grey[400],
+                        color: p.rule,
                         borderRadius: BorderRadius.circular(2),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 16),
+                  // "STOP 1 TO STOP 2 · DAY 1", the day's other legs and a
+                  // fresh look at this one.
                   Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
-                        MarkerUtils.legModeIcon(mode,
-                            vehicleType: transit?.isNotEmpty == true
-                                ? transit!.first['vehicleType'] as String?
-                                : null),
-                        size: 26,
-                        color: theme.colorScheme.primary,
-                      ),
-                      const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          '${_nameOf(_origin)} → ${_nameOf(_destination)}',
-                          style: theme.textTheme.titleLarge
-                              ?.copyWith(fontWeight: FontWeight.bold),
-                          maxLines: 3,
+                          eyebrow,
+                          key: const ValueKey('leg-eyebrow'),
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
+                          style: LinesType.eyebrow(p.quiet),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      if (real && legCount > 1) ...[
+                        LinesSquareButton(
+                          key: const ValueKey('leg-prev'),
+                          icon: Icons.chevron_left_rounded,
+                          tooltip: 'Previous leg',
+                          size: 36,
+                          onTap: _legIndex > 0
+                              ? () => _goToLeg(_legIndex - 1)
+                              : null,
+                        ),
+                        const SizedBox(width: 6),
+                        LinesSquareButton(
+                          key: const ValueKey('leg-next'),
+                          icon: Icons.chevron_right_rounded,
+                          tooltip: 'Next leg',
+                          size: 36,
+                          onTap: _legIndex < legCount - 1
+                              ? () => _goToLeg(_legIndex + 1)
+                              : null,
+                        ),
+                      ],
                       // Ask again as of now: the suggestion was fetched
-                      // when the day was planned, and transit changes
-                      // with the clock. Real legs only — a preview has
-                      // no leg on the map to update.
-                      if (_legIndex >= 0 && mode != 'direct')
-                        IconButton(
+                      // when the day was planned, and transit changes with
+                      // the clock. Real legs only.
+                      if (real && mode != 'direct') ...[
+                        const SizedBox(width: 6),
+                        LinesSquareButton(
+                          key: const ValueKey('leg-refresh'),
+                          icon: Icons.refresh_rounded,
                           tooltip: 'Refresh route',
-                          onPressed: _refreshing ? null : _refreshRoute,
-                          icon: _refreshing
-                              ? const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child:
-                                      CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.refresh_rounded),
+                          size: 36,
+                          onTap: _refreshing ? null : _refreshRoute,
                         ),
-                      IconButton(
-                        icon: const Icon(Icons.close),
-                        tooltip: 'Close',
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
+                      ],
                     ],
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 10),
                   Text(
-                    subtitle,
-                    style: theme.textTheme.bodyMedium
-                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    '${_nameOf(_origin)} to ${_nameOf(_destination)}'
+                        .toUpperCase(),
+                    key: const ValueKey('leg-title'),
+                    style: LinesType.heading(p.ink, size: 24),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  if (_legIndex >= 0 && legCount > 1) ...[
-                    const SizedBox(height: 6),
-                    _legStepper(legCount),
+                  // A preview has no cards: its facts go under the title.
+                  if (!real) ...[
+                    const SizedBox(height: 4),
+                    Text(subtitle, style: LinesType.body(p.quiet)),
                   ],
-                  // ── Transit itinerary — every segment, walks included ──
+
+                  // ── The ways to travel (real legs of a route) ─────────
+                  if (real) ...[
+                    const SizedBox(height: 16),
+                    for (final m in order)
+                      if (card(m) case final w?) w,
+                    const SizedBox(height: 2),
+                    Text(
+                      canEdit
+                          ? 'Your choice is saved for everyone on this trip, '
+                              "and the day's times follow it."
+                          : 'You can view this trip but not change it, so '
+                              "this choice isn't saved.",
+                      key: const ValueKey('leg-choice-note'),
+                      style: LinesType.body(p.quiet, size: 13),
+                    ),
+                  ],
+
+                  // ── The way there, every segment, walks included ──────
                   if (transit != null && transit.isNotEmpty) ...[
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 20),
+                    Text('STEP BY STEP', style: LinesType.eyebrow(p.quiet)),
+                    const SizedBox(height: 4),
                     ..._buildJourneySegments(transit),
                   ],
 
-                  // ── Mode switcher (only for real legs of a route) ─────
-                  if (_legIndex >= 0) ...[
-                    const SizedBox(height: 18),
-                    Text(
-                      'TRAVEL THIS LEG',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        letterSpacing: 1.1,
-                        fontWeight: FontWeight.w800,
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
+                  // ── Other routes the same way: the departure board ────
+                  // Google's ranking IS the structure: the default route
+                  // leads with a RECOMMENDED chip; alternates follow.
+                  // Tapping applies live — the sheet stays open so
+                  // options can be compared on the map.
+                  if (real && mode != 'direct' && (alts?.length ?? 0) > 1) ...[
+                    const SizedBox(height: 20),
+                    Text('OTHER ROUTES', style: LinesType.eyebrow(p.quiet)),
                     const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final (m, icon, label) in _switchableModes)
-                          _modeChip(m, icon, label, mode),
-                      ],
-                    ),
-
-                    // ── Route options: the departure board ────────
-                    // Google's ranking IS the structure: the default
-                    // route leads with a RECOMMENDED chip; alternates
-                    // follow. Tapping applies live — the sheet stays
-                    // open so options can be compared on the map.
-                    if (mode != 'direct') ...[
-                      const SizedBox(height: 18),
-                      Text(
-                        'ROUTE OPTIONS',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          letterSpacing: 1.1,
-                          fontWeight: FontWeight.w800,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      if (_alternatives == null)
-                        Row(children: [
-                          const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                          const SizedBox(width: 8),
-                          Text('Finding routes…',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant)),
-                        ])
-                      else if (_alternatives!.length <= 1)
-                        Text(
-                          _alternatives!.isEmpty
-                              ? 'No route options here.'
-                              : 'Only one route here.',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant),
-                        )
-                      else
-                        for (var i = 0; i < _alternatives!.length; i++)
-                          _optionRow(i, _alternatives![i]),
-                    ],
+                    for (var i = 0; i < alts!.length; i++)
+                      _optionRow(i, alts[i]),
                   ],
 
                   const SizedBox(height: 20),
                   // Frame this leg on the map (real legs only — previews
                   // have no leg identity to zoom to).
-                  if (_legIndex >= 0) ...[
+                  if (real) ...[
                     SizedBox(
                       width: double.infinity,
+                      height: 48,
                       child: OutlinedButton.icon(
+                        key: const ValueKey('leg-show-on-map'),
                         onPressed: () {
                           Navigator.of(context).pop();
                           ref.read(mapZoomToLegRequestProvider.notifier).state =
                               MapZoomToLegRequest(_legIndex);
                         },
                         icon: const Icon(Icons.center_focus_strong_rounded,
-                            size: 20),
-                        label: const Text('Show on map'),
+                            size: 18),
+                        label: Text('SHOW ON THE MAP',
+                            style: LinesType.button(p.ink)),
                         style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          foregroundColor: p.ink,
+                          side: BorderSide(color: p.ink, width: 2),
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(28),
-                          ),
-                          textStyle: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                          ),
+                              borderRadius: BorderRadius.circular(4)),
                         ),
                       ),
                     ),
                     const SizedBox(height: 10),
                   ],
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: () {
-                        Navigator.of(context).pop();
-                        openDirectionsInGoogleMaps(
-                          origin: _origin,
-                          destination: _destination,
-                          mode: mode,
-                        );
-                      },
-                      icon: const Icon(Icons.map_rounded, size: 20),
-                      label: const Text('Open in Google Maps'),
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(28),
-                        ),
-                        textStyle: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
+                  // Hand the leg to a maps app (flow plan, "Directions and
+                  // legs"): Google Maps, and Apple Maps on iOS; the pick is
+                  // remembered for "Go". A leg from where the phone is
+                  // leaves the start to the maps app, which knows it live.
+                  MapsHandOffButtons(
+                    onPick: (app) {
+                      Navigator.of(context).pop();
+                      final fromMe = _origin.id == 'current_location';
+                      AnalyticsService.instance.directionsOpened(
+                          source: 'leg_sheet',
+                          app: app.name,
+                          from: fromMe ? 'me' : 'stop');
+                      openDirections(
+                        app: app,
+                        origin: fromMe ? null : _origin,
+                        destination: _destination,
+                        mode: mode,
+                      );
+                    },
                   ),
 
                   // ── Compliance footnotes ──────────────────────────────
@@ -684,17 +729,24 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
                               'missing clear sidewalks or pedestrian paths.'
                           : 'Two-wheeled routes are in beta and might sometimes '
                               'be missing suitable paths.',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant
-                              .withValues(alpha: 0.8)),
+                      style: LinesType.body(p.quiet, size: 12),
                     ),
                   ],
-                  const SizedBox(height: 8),
-                  Text(
-                    'Route data: Google Maps',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant
-                            .withValues(alpha: 0.6)),
+                  const SizedBox(height: 10),
+                  Center(
+                    child: Text.rich(
+                      TextSpan(
+                        style: LinesType.body(p.quiet, size: 12),
+                        children: [
+                          const TextSpan(text: 'Travel times from '),
+                          TextSpan(
+                            text: 'Google Maps',
+                            style: LinesType.body(p.ink,
+                                size: 12, weight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -704,6 +756,82 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
       ),
     );
   }
+
+  /// One way to travel (board App-10): its icon, "BUS 206 · 15 MIN" and
+  /// the line under it; the leg's own way framed in ink with a tick.
+  Widget _modeCard(
+    LinesPalette p, {
+    required Key key,
+    required IconData icon,
+    required String title,
+    required String line,
+    required bool selected,
+    required bool loading,
+    required VoidCallback? onTap,
+  }) {
+    return Padding(
+      key: key,
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Semantics(
+        selected: selected,
+        child: Material(
+          color: p.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(4),
+            side: BorderSide(
+                color: selected ? p.actionLine : p.rule,
+                width: selected ? 2 : 1.5),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(4),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: Row(
+                children: [
+                  Icon(icon, size: 24, color: p.ink),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: LinesType.button(p.ink, size: 18)),
+                        const SizedBox(height: 2),
+                        Text(line,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: LinesType.body(p.quiet, size: 13)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  if (loading)
+                    const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  else if (selected)
+                    _tick(p),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The chosen one: a tick in an ink circle.
+  Widget _tick(LinesPalette p) => Container(
+        width: 24,
+        height: 24,
+        decoration: BoxDecoration(color: p.action, shape: BoxShape.circle),
+        child: Icon(Icons.check_rounded, size: 16, color: p.onAction),
+      );
 
   /// The transit journey as a vertical stack — EVERY segment in travel
   /// order, arrows between: walk to the station, each ride (full card),
@@ -722,11 +850,7 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
     Widget arrow() => Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Icon(Icons.arrow_downward_rounded,
-              size: 16,
-              color: Theme.of(context)
-                  .colorScheme
-                  .onSurfaceVariant
-                  .withValues(alpha: 0.55)),
+              size: 16, color: LinesPalette.of(context).quiet),
         );
 
     final rideCount = runs?.where((r) => r['mode'] == 'TRANSIT').length ?? -1;
@@ -781,7 +905,7 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
   Widget _tappableRun(int runIndex, Widget child) {
     if (_legIndex < 0) return child;
     return InkWell(
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(4),
       onTap: () {
         Navigator.of(context).pop();
         ref
@@ -796,21 +920,18 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
   /// and the street walk, so the journey reads the way the signs do.
   Widget _gateSegment(int seconds,
       {required String title, required bool isEntrance}) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     final mins = (seconds / 60).round().clamp(1, 999);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(children: [
         Icon(isEntrance ? Icons.login_rounded : Icons.logout_rounded,
-            size: 18, color: theme.colorScheme.onSurfaceVariant),
+            size: 18, color: p.quiet),
         const SizedBox(width: 8),
         Expanded(
           child: Text(
             '$title · $mins min',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
+            style: LinesType.body(p.ink, weight: FontWeight.w500),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -820,30 +941,24 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
   }
 
   Widget _walkSegment(int seconds, {String? to}) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     final mins = (seconds / 60).round().clamp(1, 999);
     final hasTo = to != null && to.trim().isNotEmpty;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(children: [
-        Icon(Icons.directions_walk_rounded,
-            size: 18, color: theme.colorScheme.onSurfaceVariant),
+        Icon(Icons.directions_walk_rounded, size: 18, color: p.quiet),
         const SizedBox(width: 8),
         Expanded(
           child: Text(
             hasTo ? 'Walk to $to · $mins min' : 'Walk · $mins min',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
+            style: LinesType.body(p.ink, weight: FontWeight.w500),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
         ),
         if (_legIndex >= 0)
-          Icon(Icons.chevron_right_rounded,
-              size: 18,
-              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5)),
+          Icon(Icons.chevron_right_rounded, size: 18, color: p.quiet),
       ]),
     );
   }
@@ -866,7 +981,7 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
       decoration: BoxDecoration(
         color: fill,
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: BorderRadius.circular(3),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 168),
@@ -889,16 +1004,9 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
   /// roads), radio-style selection at the right. Index 0 = Google's
   /// default route, chipped RECOMMENDED.
   Widget _optionRow(int index, LegRoute option) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     final selected = index == _appliedAltIndex;
     final applying = index == _applyingAltIndex;
-    final minutes = option.duration.inMinutes;
-    final durationLabel = option.duration.inHours > 0
-        ? '${option.duration.inHours}h ${minutes % 60}m'
-        : '$minutes min';
-    final distanceLabel = option.distance >= 1000
-        ? '${(option.distance / 1000).toStringAsFixed(1)} km'
-        : '${option.distance.round()} m';
 
     Widget identity;
     if (option.transit != null && option.transit!.isNotEmpty) {
@@ -917,10 +1025,7 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
             if (s > 0)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Text('›',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant
-                            .withValues(alpha: 0.5))),
+                child: Text('›', style: LinesType.body(p.quiet, size: 13)),
               ),
             _optionLineBadge(option.transit![s]),
           ],
@@ -929,8 +1034,7 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
               padding: const EdgeInsets.only(left: 8),
               child: Text(
                 '$dep – $arr',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                style: LinesType.body(p.quiet, size: 13),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -938,127 +1042,92 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
         ],
       );
     } else {
-      final via = option.description;
       identity = Text(
-        via == null || via.trim().isEmpty
-            ? distanceLabel
-            : '$distanceLabel · $via',
-        style: theme.textTheme.bodySmall
-            ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        legDistanceLine(option.distance, option.description),
+        style: LinesType.body(p.quiet, size: 13),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       );
     }
 
+    Widget chip(String text, {required bool filled}) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          decoration: BoxDecoration(
+            color: filled ? p.action : null,
+            border: Border.all(color: filled ? p.action : p.ink, width: 1.5),
+            borderRadius: BorderRadius.circular(2),
+          ),
+          child: Text(text,
+              style: LinesType.button(filled ? p.onAction : p.ink, size: 11)),
+        );
+
     return Padding(
+      key: ValueKey('leg-option-$index'),
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: selected
-            ? theme.colorScheme.primary.withValues(alpha: 0.08)
-            : theme.cardColor.withValues(alpha: 0.6),
+        color: p.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(4),
           side: BorderSide(
-            color: selected
-                ? theme.colorScheme.primary
-                : theme.dividerColor.withValues(alpha: 0.4),
-            width: selected ? 1.4 : 1,
-          ),
+              color: selected ? p.actionLine : p.rule,
+              width: selected ? 2 : 1.5),
         ),
         child: InkWell(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(4),
           onTap:
               _applyingAltIndex != null ? null : () => _applyAlternative(index),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: Row(
               children: [
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(children: [
-                        Text(
-                          durationLabel,
-                          style: theme.textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w800),
-                        ),
-                        // The price beside the time — the two facts a
-                        // choice between routes is made on.
-                        if (option.fare != null) ...[
-                          const SizedBox(width: 8),
-                          Text(
-                            option.fare!.label,
-                            style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: theme.colorScheme.onSurfaceVariant),
-                          ),
-                        ],
-                        if (index == 0) ...[
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.primary
-                                  .withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(5),
-                            ),
-                            child: Text(
-                              'RECOMMENDED',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.primary,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.6,
-                              ),
-                            ),
-                          ),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(capsDuration(option.duration),
+                              style: LinesType.button(p.ink, size: 17)),
+                          // The price beside the time — the two facts a
+                          // choice between routes is made on.
+                          if (option.fare != null)
+                            Text(option.fare!.label,
+                                style: LinesType.body(p.quiet,
+                                    size: 14, weight: FontWeight.w600)),
+                          if (index == 0) chip('RECOMMENDED', filled: false),
                           // The actionable nudge: how much the recommended
                           // option beats the APPLIED route by, right now.
-                          if (_fasterByMinutes(option) >= 2) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF30D158)
-                                    .withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                              child: Text(
-                                '${_fasterByMinutes(option)} MIN FASTER',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: const Color(0xFF30D158),
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 0.6,
-                                ),
-                              ),
-                            ),
-                          ],
+                          if (index == 0 && _fasterByMinutes(option) >= 2)
+                            chip('${_fasterByMinutes(option)} MIN FASTER',
+                                filled: true),
                         ],
-                      ]),
-                      const SizedBox(height: 3),
+                      ),
+                      const SizedBox(height: 4),
                       identity,
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                applying
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Icon(
-                        selected
-                            ? Icons.check_circle_rounded
-                            : Icons.radio_button_unchecked_rounded,
-                        size: 20,
-                        color: selected
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.onSurfaceVariant
-                                .withValues(alpha: 0.6),
-                      ),
+                const SizedBox(width: 10),
+                if (applying)
+                  const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else if (selected)
+                  _tick(p)
+                else
+                  Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: p.rule, width: 1.5),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -1067,58 +1136,9 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
     );
   }
 
-  Widget _modeChip(String m, IconData icon, String label, String currentMode) {
-    final theme = Theme.of(context);
-    final selected = m == currentMode;
-    final loading = _switching == m;
-    // Probed-and-unavailable modes are DISABLED, not fail-on-tap. While the
-    // probe runs, chips stay optimistically enabled (results are cached, so
-    // a tap during that window just resolves a beat slower).
-    final unavailable = _available != null && _available![m] == false;
-    final disabledColor = theme.disabledColor;
-    return FilterChip(
-      selected: selected,
-      showCheckmark: false,
-      avatar: loading
-          ? const SizedBox(
-              width: 14,
-              height: 14,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : Icon(icon,
-              size: 16,
-              color: unavailable
-                  ? disabledColor
-                  : selected
-                      ? theme.colorScheme.onPrimary
-                      : theme.colorScheme.primary),
-      label: Text(label),
-      labelStyle: TextStyle(
-        fontWeight: FontWeight.w700,
-        color: unavailable
-            ? disabledColor
-            : selected
-                ? theme.colorScheme.onPrimary
-                : theme.textTheme.bodyMedium?.color,
-      ),
-      selectedColor: theme.colorScheme.primary,
-      backgroundColor: theme.cardColor.withValues(alpha: 0.6),
-      side: BorderSide(
-        color: unavailable
-            ? theme.dividerColor.withValues(alpha: 0.3)
-            : selected
-                ? theme.colorScheme.primary
-                : theme.dividerColor.withValues(alpha: 0.5),
-      ),
-      onSelected: (_switching != null || unavailable)
-          ? null
-          : (_) => _switchMode(m, currentMode),
-    );
-  }
-
   /// One ridden vehicle: [badge] line · headsign, board → alight, times.
   Widget _transitSegment(Map<String, dynamic> seg) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     final color = transitLineFill(seg);
     final lineShort = (seg['lineShort'] as String?) ?? '';
     // Other lines that serve this same hop, from the leg's route options
@@ -1145,10 +1165,16 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
       padding: const EdgeInsets.only(top: 10),
       child: Container(
         padding: const EdgeInsets.all(12),
+        // Square corners: Flutter draws mixed border colours only
+        // without a radius. The line's colour runs down the left edge.
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: color.withValues(alpha: 0.35)),
+          color: p.surface,
+          border: Border(
+            left: BorderSide(color: color, width: 4),
+            top: BorderSide(color: p.rule, width: 1.5),
+            right: BorderSide(color: p.rule, width: 1.5),
+            bottom: BorderSide(color: p.rule, width: 1.5),
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1161,7 +1187,7 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
                       color: color,
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(3),
                     ),
                     child: Text(
                       lineShort,
@@ -1184,8 +1210,7 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
                                 headsign.toLowerCase().startsWith('to ')
                             ? headsign
                             : 'to $headsign'),
-                    style: theme.textTheme.bodyMedium
-                        ?.copyWith(fontWeight: FontWeight.w600),
+                    style: LinesType.body(p.ink, weight: FontWeight.w600),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -1193,23 +1218,20 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
                 if (stops > 0)
                   Text(
                     '$stops stop${stops == 1 ? '' : 's'}',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    style: LinesType.body(p.quiet, size: 13),
                   ),
               ],
             ),
             if (schedule != null) ...[
               const SizedBox(height: 6),
               Row(children: [
-                Icon(Icons.schedule_rounded,
-                    size: 13, color: theme.colorScheme.onSurfaceVariant),
+                Icon(Icons.schedule_rounded, size: 13, color: p.quiet),
                 const SizedBox(width: 5),
                 Expanded(
                   child: Text(
                     schedule,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        fontWeight: FontWeight.w600),
+                    style: LinesType.body(p.quiet,
+                        size: 13, weight: FontWeight.w600),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -1223,9 +1245,7 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
                 spacing: 6,
                 runSpacing: 4,
                 children: [
-                  Text('or',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant)),
+                  Text('or', style: LinesType.body(p.quiet, size: 13)),
                   for (final o in others) _optionLineBadge(o),
                 ],
               ),
@@ -1247,20 +1267,20 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
   /// A stop line; [gate] ("Exit A") names the way in or out when known.
   Widget _stopRow(String stop, String? time,
       {required bool isBoard, String? gate}) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     final name = stop.isEmpty ? (isBoard ? 'Board' : 'Alight') : stop;
     return Row(
       children: [
         Icon(
           isBoard ? Icons.radio_button_checked : Icons.place_rounded,
           size: 14,
-          color: theme.colorScheme.onSurfaceVariant,
+          color: p.quiet,
         ),
         const SizedBox(width: 6),
         Expanded(
           child: Text(
             gate == null ? name : '$name · $gate',
-            style: theme.textTheme.bodySmall,
+            style: LinesType.body(p.ink, size: 13),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -1268,8 +1288,7 @@ class _RouteLegSheetState extends ConsumerState<_RouteLegSheet> {
         if (time != null)
           Text(
             time,
-            style: theme.textTheme.bodySmall
-                ?.copyWith(fontWeight: FontWeight.w700),
+            style: LinesType.body(p.ink, size: 13, weight: FontWeight.w700),
           ),
       ],
     );

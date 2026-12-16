@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Morning reminders on trip days: put back after the phone restarts -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <!-- gal (save route card to gallery): only needed on Android 10 and below -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
@@ -135,6 +137,15 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="voyza" android:host="copy" />
             </intent-filter>
+            <!-- Plan together invites. voyza://join/<TOKEN> is what the page
+                 behind an invite link hands to the app; the join sheet opens
+                 (lib/services/trip_link_service.dart). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="voyza" android:host="join" />
+            </intent-filter>
             <!-- The shared address itself, https://voyza.xtremon.com/c/<CODE>.
                  Android opens it in the app directly once the site serves
                  /.well-known/assetlinks.json with this app's signing
@@ -147,6 +158,7 @@
                 <data android:scheme="https"
                       android:host="voyza.xtremon.com"
                       android:pathPrefix="/c/" />
+                <data android:pathPrefix="/j/" />
             </intent-filter>
             <!-- Links are read by app_links (supabase_flutter's sign-in
                  callbacks and the trip links above). Flutter's own handler
@@ -165,6 +177,22 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Morning reminders on trip days (flutter_local_notifications'
+             scheduled notifications): one fires them, the other schedules
+             them again after a restart or an app update. -->
+        <receiver
+            android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+        <receiver
+            android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
     </application>
     
     <queries>

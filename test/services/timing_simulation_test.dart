@@ -306,4 +306,63 @@ void main() {
       expect(r.stops.first.warnings, isEmpty);
     });
   });
+
+  group('simulateTrip — a stop held at a set time', () {
+    // Noon start at a, 30 min stays, 10 min to b: b is reached 12:40.
+    final stops = [_stop(id: 'a'), _stop(id: 'b')];
+    final legs = [
+      _leg(const Duration(minutes: 10)),
+      _leg(const Duration(minutes: 10)),
+    ];
+
+    test('arriving early waits for the set time, and the day goes on '
+        'from it', () {
+      final r = simulateTrip(
+        startWallTime: _wedNoon,
+        orderedStops: stops,
+        legDetails: legs,
+        setTimes: const {'b': 13 * 60 + 30},
+      );
+      expect(r.stops[1].arrival, DateTime(2026, 5, 6, 13, 30));
+      expect(r.stops[1].departure, DateTime(2026, 5, 6, 14));
+      expect(r.fullyFeasible, isTrue);
+    });
+
+    test('a few minutes late still counts as on time (estimates)', () {
+      final r = simulateTrip(
+        startWallTime: _wedNoon,
+        orderedStops: stops,
+        legDetails: legs,
+        setTimes: const {'b': 12 * 60 + 36},
+      );
+      expect(r.fullyFeasible, isTrue);
+    });
+
+    test('later than that is a missed set time, with how late', () {
+      final r = simulateTrip(
+        startWallTime: _wedNoon,
+        orderedStops: stops,
+        legDetails: legs,
+        setTimes: const {'b': 12 * 60 + 30},
+      );
+      final w = r.stops[1].warnings.single;
+      expect(w.kind, WarningKind.missesSetTime);
+      expect(w.overrun, const Duration(minutes: 10));
+    });
+
+    test('with no dates only the set times are checked', () {
+      final r = simulateTrip(
+        startWallTime: _wedNoon,
+        orderedStops: [
+          _stop(id: 'a', hours: [_period(1, 9 * 60, 1, 17 * 60)]),
+        ],
+        legDetails: [_leg(Duration.zero)],
+        setTimes: const {'a': 11 * 60},
+        checkHours: false,
+      );
+      // Closed all day on a Wednesday by its hours, but with no weekday
+      // that is not known: only the 11:00 booking counts.
+      expect(r.stops.single.warnings.single.kind, WarningKind.missesSetTime);
+    });
+  });
 }

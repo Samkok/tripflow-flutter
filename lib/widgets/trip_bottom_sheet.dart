@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show setEquals;
+import 'package:flutter/foundation.dart'
+    show listEquals, setEquals, visibleForTesting;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -12,33 +12,65 @@ import 'package:voyza/providers/all_days_route_provider.dart';
 import 'package:voyza/providers/map_ui_state_provider.dart';
 import 'package:voyza/providers/trip_day_labeler_provider.dart';
 import 'package:voyza/widgets/trip_day_picker.dart';
+import '../utils/next_stop.dart';
+import '../models/day_plan.dart';
+import '../models/stop_hold.dart';
+import '../models/day_route_summary.dart';
+import '../providers/pin_clock_provider.dart';
+import '../utils/trip_times.dart';
+import '../providers/day_plan_provider.dart';
+import '../providers/trip_collaborator_provider.dart';
+import '../services/day_order_actions.dart';
+import 'app_toast.dart';
+import 'stop_reorder_target.dart';
 import '../providers/trip_listener_provider.dart';
 import '../providers/trip_provider.dart';
 import '../providers/trip_simulation_provider.dart';
+import '../services/timing_simulation.dart'
+    show StopTiming, walkBeforeFirstRide;
 import '../utils/date_picker_utils.dart';
 import '../screens/trip_details_screen.dart';
 import 'plan_sheet.dart';
 import '../providers/day_distribution_provider.dart';
 import 'timing_warnings_sheet.dart';
+import '../core/lines.dart';
+import '../core/haptics.dart';
 import '../core/theme.dart';
 import 'leg_rail.dart';
 import 'unvisited_places_sheet.dart';
 import 'optimized_location_card.dart';
-import 'static_glow.dart';
+import 'stop_line.dart';
+import 'reordered_by_line.dart';
+import 'optimize_day_button.dart';
+import 'optimize_result_card.dart';
+import 'all_days_to_sort_panel.dart';
+import 'day_strip.dart';
+import 'location_detail_sheet.dart';
+import 'trip_page_parts.dart';
+import '../services/missed_places.dart';
+import '../models/trip.dart';
+import '../utils/trip_dates.dart' show dayKey;
+import '../providers/maps_app_provider.dart';
+import '../services/analytics_service.dart';
+import '../utils/external_app_links.dart';
 import '../utils/search_text.dart';
 
 class TripBottomSheet extends ConsumerStatefulWidget {
   final DraggableScrollableController? sheetController;
   final Function(LatLng)? onLocationTap;
-  final VoidCallback? onShowMapSettings;
   final int? highlightedLocationIndex;
+
+  /// Called with the resting size once a drag or a handle tap has brought
+  /// the sheet to rest, so the map can re-frame what it shows for the room
+  /// it now has. Not called when code moves the sheet.
+  final ValueChanged<double>? onUserSettle;
 
   const TripBottomSheet({
     super.key,
     this.sheetController,
     this.onLocationTap,
-    this.onShowMapSettings,
     this.highlightedLocationIndex,
+    this.onUserSettle,
   });
 
   /// Places needed before route optimization is worth offering (the "aha").
@@ -50,10 +82,64 @@ class TripBottomSheet extends ConsumerStatefulWidget {
   /// real best order + travel times worth showing.
   static const int ahaThreshold = 2;
 
-  /// Collapsed-state height as a fraction of the screen. PUBLIC because the
-  /// map's zoom-to-fit window must know exactly where the sheet's top edge
-  /// sits — hardcoding a stale copy there put fitted stops behind the sheet.
-  static const double collapsedSize = 0.25;
+  /// What the collapsed sheet shows above the tab bar (board App-19: the
+  /// day, its line of stops, GO TO STOP and LIST), in logical pixels.
+  static const double collapsedVisibleHeight = 254;
+
+  /// Collapsed-state height as a fraction of the screen: the visible part
+  /// plus what the tab bar covers (the map runs under it). PUBLIC because
+  /// the map's zoom-to-fit window must know exactly where the sheet's top
+  /// edge sits — a stale copy there put fitted stops behind the sheet.
+  ///
+  /// What the lowest resting sheet shows: the handle and the day's title
+  /// bar, so the map gets the most room (Sam, 2026-12-16).
+  static const double peekVisibleHeight = 106;
+
+  /// Lowest resting size as a fraction of the screen. Taken from the
+  /// collapsed size so it shares its keyboard handling (below).
+  static double peekSizeFor(BuildContext context) {
+    final h = MediaQuery.of(context).size.height;
+    final collapsed = collapsedSizeFor(context);
+    if (h <= 0) return collapsed;
+    final peek = collapsed - (collapsedVisibleHeight - peekVisibleHeight) / h;
+    return peek.clamp(0.08, collapsed).toDouble();
+  }
+
+  /// Where a drag that ended at [size] with [velocityPxPerSec] (negative =
+  /// upward) comes to rest among [rests] (lowest first): a flick goes one
+  /// rest further that way, a slow release goes to the nearest.
+  @visibleForTesting
+  static double restAfterDrag(
+      double size, double velocityPxPerSec, List<double> rests) {
+    if (velocityPxPerSec.abs() > 300) {
+      return velocityPxPerSec < 0
+          ? rests.firstWhere((r) => r > size + 0.01, orElse: () => rests.last)
+          : rests.lastWhere((r) => r < size - 0.01, orElse: () => rests.first);
+    }
+    return rests.reduce((a, b) => (size - a).abs() <= (size - b).abs() ? a : b);
+  }
+
+  /// Under the tab shell (extendBody) padding.bottom is the tab bar's
+  /// height, safe area included. While a keyboard is up (Add a place over
+  /// the map) the shell drops that to 0, which re-seeded the sheet
+  /// mid-build (setState-during-build errors) and squeezed it under its
+  /// fixed header. So the last resting height is kept until the keyboard
+  /// is gone; whole pixels so float noise can't re-seed it either.
+  static double collapsedSizeFor(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final h = mq.size.height;
+    if (h <= 0) return 0.3;
+    final keyboardUp = View.of(context).viewInsets.bottom > 0;
+    final kept = _restingVisible;
+    final visible = keyboardUp && kept != null
+        ? kept
+        : (collapsedVisibleHeight + mq.padding.bottom).roundToDouble();
+    if (!keyboardUp) _restingVisible = visible;
+    return (visible / h).clamp(0.22, 0.5).toDouble();
+  }
+
+  /// The resting height last seen without a keyboard (see above).
+  static double? _restingVisible;
 
   // A simple provider to signal when the "View Route" button is tapped for a historical trip.
   static final viewHistoricalRouteProvider =
@@ -97,6 +183,11 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
   final ValueNotifier<String> _searchQuery = ValueNotifier<String>('');
   final ValueNotifier<String> _listQuery = ValueNotifier<String>('');
   Timer? _searchSettleTimer;
+
+  // Auto-scroll while a stop is carried near the top or bottom of the
+  // list, as on the trip page: the finger's y on screen, and the ticker.
+  double? _dragPointerY;
+  Timer? _dragScrollTimer;
   Set<String>? _lastListMatchIds;
   static const _searchSettle = Duration(milliseconds: 150);
 
@@ -116,7 +207,11 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
   // This prevents showing an old route on a new day's location list.
   final routeClearerProvider = Provider<void>((ref) {
     ref.listen<DateTime>(selectedDateProvider, (previous, next) {
-      // When the date changes, clear the old route from the state.
+      // When the date changes, clear the old route from the state. A write
+      // of the same day (opening the map again) keeps it.
+      if (previous != null && dayPlanKey(previous) == dayPlanKey(next)) {
+        return;
+      }
       ref.read(tripProvider.notifier).clearOptimizedRoute();
     });
   });
@@ -124,7 +219,6 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
   DraggableScrollableController? get sheetController => widget.sheetController;
 
   Function(LatLng)? get onLocationTap => widget.onLocationTap;
-  VoidCallback? get onShowMapSettings => widget.onShowMapSettings;
 
   @override
   void initState() {
@@ -134,6 +228,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
   @override
   void dispose() {
     _summaryCompact.dispose();
+    _dragScrollTimer?.cancel();
     _listScrollController.dispose();
     _searchSettleTimer?.cancel();
     _searchController.dispose();
@@ -205,22 +300,42 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
   /// Snap targets shared between the drag-handle tap and the sticky-region
   /// drag forwarder below. Mirrors the [DraggableScrollableSheet.snapSizes]
   /// passed to the sheet's builder.
-  // 0.25 (not 0.23): once a route exists the pinned header carries the
-  // compact summary strip too, and 0.23 left the fixed content ~7px taller
-  // than the collapsed sheet on some screens (bottom overflow). The extra
-  // ~2% gives the summary room without a perceptible change to the resting
-  // collapsed height.
-  static const double _snapCollapsed = TripBottomSheet.collapsedSize;
+  double get _snapPeek => TripBottomSheet.peekSizeFor(context);
+  double get _snapCollapsed => TripBottomSheet.collapsedSizeFor(context);
   static const double _snapExpanded = 0.85;
 
-  /// Below this many logical pixels of sheet height, the fixed sticky header
-  /// (drag handle + title + full Route Summary card) no longer fits above the
-  /// scroll region, squeezing the Expanded list to a negative height and
-  /// throwing a transient layout/constraint error during a collapse (most
-  /// visible at tablet proportions). At/under this height we fold the summary
-  /// into its single-row compact form, which always fits the collapsed sheet.
-  /// Chosen with headroom for the full card (~260px) plus a sliver of list.
-  static const double _fullSummaryMinHeight = 360.0;
+  /// The three rests as ONE list while they stay the same. The sheet
+  /// compares snapSizes by identity: a fresh list on every rebuild made it
+  /// schedule a snap that cancelled a running settle animation, leaving
+  /// the sheet stuck between two rests.
+  List<double>? _restsCache;
+  List<double> get _rests {
+    final next = [_snapPeek, _snapCollapsed, _snapExpanded];
+    final cached = _restsCache;
+    if (cached != null && listEquals(cached, next)) return cached;
+    return _restsCache = next;
+  }
+
+  /// Moves the sheet to [target] and, once it is there, tells the map.
+  Future<void> _settleAt(double target) async {
+    final ctrl = sheetController;
+    if (ctrl == null || !ctrl.isAttached) return;
+    await ctrl.animateTo(
+      target,
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOut,
+    );
+    if (mounted) widget.onUserSettle?.call(target);
+  }
+
+  /// The sheet rests at (or near) its collapsed size: the header shows the
+  /// day's strip and buttons, and the pulled-up-only rows stay hidden so
+  /// the fixed header never outgrows the collapsed sheet.
+  bool get _nearCollapsed {
+    final ctrl = sheetController;
+    if (ctrl == null || !ctrl.isAttached) return true;
+    return ctrl.size < _snapCollapsed + 0.06;
+  }
 
   /// Forwards a vertical drag delta from the sticky region / drag handle
   /// / drag overlay into the sheet controller. Without this, dragging on
@@ -238,8 +353,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     final screenH = MediaQuery.of(context).size.height;
     if (screenH <= 0) return;
     // Drag up (negative dy) → sheet grows; drag down → sheet shrinks.
-    final newSize =
-        (ctrl.size - dy / screenH).clamp(_snapCollapsed, _snapExpanded);
+    final newSize = (ctrl.size - dy / screenH).clamp(_snapPeek, _snapExpanded);
     ctrl.jumpTo(newSize);
   }
 
@@ -250,20 +364,34 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     final ctrl = sheetController;
     if (ctrl == null || !ctrl.isAttached) return;
     final cur = ctrl.size;
-    double target;
-    if (velocityPxPerSec.abs() > 300) {
-      target = velocityPxPerSec < 0 ? _snapExpanded : _snapCollapsed;
-    } else {
-      target = (cur - _snapCollapsed).abs() < (cur - _snapExpanded).abs()
-          ? _snapCollapsed
-          : _snapExpanded;
-    }
-    ctrl.animateTo(
-      target,
-      duration: const Duration(milliseconds: 250),
-      curve: Curves.easeOut,
-    );
+    final target = TripBottomSheet.restAfterDrag(cur, velocityPxPerSec, _rests);
+    _settleAt(target);
   }
+
+  /// The tab shell shrinks the map for the keyboard of a sheet above it
+  /// (Add a place), squeezing this sheet below its resting height and its
+  /// fixed header into a bottom overflow. Then lay it out at the resting
+  /// height and clip what the keyboard hides anyway.
+  ///
+  /// The same widgets at every height: switching between the plain child
+  /// and the clipped one as the sheet crossed its strip height rebuilt the
+  /// drag handle under the finger, and the drag was dropped without an end
+  /// (the sheet stuck between two rests, the map never re-framed).
+  Widget _squeezeSafe(Widget child) => LayoutBuilder(builder: (context, c) {
+        final floor = TripBottomSheet.collapsedSizeFor(context) *
+                MediaQuery.of(context).size.height -
+            2; // the sheet's border
+        final height =
+            c.hasBoundedHeight && c.maxHeight >= floor ? c.maxHeight : floor;
+        return ClipRect(
+          child: OverflowBox(
+            alignment: Alignment.topCenter,
+            minHeight: height,
+            maxHeight: height,
+            child: child,
+          ),
+        );
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -288,10 +416,9 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
       snap: true,
       // Must match _snapCollapsed/_snapExpanded and stay within
       // [minChildSize, maxChildSize] or DraggableScrollableSheet asserts.
-      snapSizes: const [_snapCollapsed, _snapExpanded],
-      initialChildSize:
-          0.25, // Start in the collapsed state (see _snapCollapsed)
-      minChildSize: 0.25, // Collapsed state shows the header + route summary
+      snapSizes: _rests,
+      initialChildSize: _snapCollapsed, // Start collapsed
+      minChildSize: _snapPeek, // Lowest: just the day's title bar
       maxChildSize: 0.85, // Expanded state leaves search bar visible
       builder: (context, frameworkScrollController) {
         // Use a private controller for the visible ListView so list
@@ -328,9 +455,31 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
         // (AppTheme.sheet*). The ClipRRect/BackdropFilter pair is replaced
         // by a plain clipped container — same shape, same border, same
         // shadow — so nothing else in the sheet changes.
+        // Colour B: a line in the open day's colour along the sheet's top
+        // edge (none on All days). Painted over the content, so the sheet's
+        // heights don't move.
+        final sheetDay = ref.watch(selectedDateProvider);
+        final sheetDayIndex = ref.watch(activeTripDayAxisProvider).indexWhere(
+            (d) =>
+                d.year == sheetDay.year &&
+                d.month == sheetDay.month &&
+                d.day == sheetDay.day);
+        final onADay = !ref.watch(allDaysModeProvider) && sheetDayIndex >= 0;
+        // The handle strip shares the header's tint (see the header).
+        final handleTint = onADay
+            ? LinesPalette.of(context).dayTint(sheetDayIndex)
+            : Colors.transparent;
         return ClipRRect(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           child: Container(
+            foregroundDecoration: onADay
+                ? BoxDecoration(
+                    border: Border(
+                      top: BorderSide(
+                          color: _dayColor(context, ref, sheetDay), width: 3),
+                    ),
+                  )
+                : null,
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.surface,
               borderRadius: const BorderRadius.vertical(
@@ -348,7 +497,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                 ),
               ],
             ),
-            child: Column(
+            child: _squeezeSafe(Column(
               children: [
                 // Hidden, 0-sized scrollable that consumes the framework's
                 // scrollController so DraggableScrollableController's
@@ -377,13 +526,14 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                   onTap: () {
                     if (sheetController != null) {
                       final currentSize = sheetController!.size;
-                      final targetSize =
-                          currentSize < 0.5 ? _snapExpanded : _snapCollapsed;
-                      sheetController!.animateTo(
-                        targetSize,
-                        duration: const Duration(milliseconds: 300),
-                        curve: Curves.easeInOut,
-                      );
+                      // Lowest → the day's strip; strip → pulled up;
+                      // pulled up → the strip.
+                      final targetSize = currentSize < _snapCollapsed - 0.01
+                          ? _snapCollapsed
+                          : currentSize < 0.5
+                              ? _snapExpanded
+                              : _snapCollapsed;
+                      _settleAt(targetSize);
                       // When expanding, scroll to the top.
                       scrollController.animateTo(
                         0,
@@ -396,9 +546,10 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                       _dragSheetBy(details.primaryDelta ?? 0),
                   onVerticalDragEnd: (details) =>
                       _snapSheet(details.velocity.pixelsPerSecond.dy),
-                  child: SizedBox(
+                  child: Container(
                     width: double.infinity,
                     height: 28,
+                    color: handleTint,
                     child: Center(
                       child: Container(
                         margin: const EdgeInsets.only(top: 4),
@@ -435,7 +586,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                   onVerticalDragEnd: (details) =>
                       _snapSheet(details.velocity.pixelsPerSecond.dy),
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+                    padding: const EdgeInsets.fromLTRB(20, 2, 20, 4),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -454,85 +605,34 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                           return ListenableBuilder(
                             listenable: Listenable.merge([sheetController]),
                             builder: (context, _) {
-                              final ctrl = sheetController;
-                              final sheetTooShort = ctrl == null
-                                  ? true
-                                  : (!ctrl.isAttached ||
-                                      ctrl.pixels < _fullSummaryMinHeight);
-                              if (sheetTooShort) return const SizedBox.shrink();
+                              if (_nearCollapsed) {
+                                return const SizedBox.shrink();
+                              }
                               return _buildHistoryBanner(context);
                             },
                           );
                         }),
+                        // Collapsed: the day as a line of stops with GO TO
+                        // STOP and LIST (board App-19). Pulled up: the
+                        // day's notes (timing issues, estimates), and the
+                        // list below carries the stops.
                         if (hasPinnedLocations)
                           Consumer(builder: (context, ref, _) {
-                            final locationsForDate =
-                                ref.watch(locationsForSelectedDateProvider);
-                            final totalTravelTime = ref.watch(
-                                tripProvider.select((s) => s.totalTravelTime));
-                            final totalDistance = ref.watch(
-                                tripProvider.select((s) => s.totalDistance));
-                            // Data integrity: with no optimized route the
-                            // distance/time are zeros and an ETA is just the
-                            // wall clock — show stops only. On past days an
-                            // ETA computed from "now" is meaningless — hide it
-                            // (real route facts stay).
-                            final hasRoute = ref.watch(tripProvider
-                                .select((s) => s.optimizedRoute.isNotEmpty));
-                            final summarySelectedDate =
-                                ref.watch(selectedDateProvider);
-                            final summaryNow = DateTime.now();
-                            final summaryToday = DateTime(summaryNow.year,
-                                summaryNow.month, summaryNow.day);
-                            final hideEta =
-                                summarySelectedDate.isBefore(summaryToday);
-                            // Cross-fade between the full and compact route
-                            // summary. Goes compact when EITHER the list is
-                            // scrolled past the top (_summaryCompact, flipped by
-                            // the scroll notification listener below) OR the
-                            // sheet is too short to fit the full card — the
-                            // latter prevents the fixed sticky header from
-                            // overflowing the collapsed sheet. We listen to the
-                            // sheet controller so the fold tracks the collapse
-                            // animation, not just scrolls.
+                            final notes = _buildDayNotes(context, ref);
+                            final collapsed = _buildCollapsedDay(context, ref);
                             return ListenableBuilder(
-                              listenable: Listenable.merge(
-                                  [_summaryCompact, sheetController]),
-                              builder: (context, _) {
-                                final ctrl = sheetController;
-                                // Until the controller attaches (first frame) the
-                                // sheet sits at its collapsed initialChildSize,
-                                // so assume short until it reports real pixels.
-                                final sheetTooShort = ctrl == null
-                                    ? false
-                                    : (!ctrl.isAttached ||
-                                        ctrl.pixels < _fullSummaryMinHeight);
-                                final compact =
-                                    _summaryCompact.value || sheetTooShort;
-                                return AnimatedCrossFade(
-                                  duration: const Duration(milliseconds: 200),
-                                  sizeCurve: Curves.easeOut,
-                                  firstCurve: Curves.easeOut,
-                                  secondCurve: Curves.easeOut,
-                                  crossFadeState: compact
-                                      ? CrossFadeState.showSecond
-                                      : CrossFadeState.showFirst,
-                                  firstChild: _buildTripSummary(
-                                      context,
-                                      totalTravelTime,
-                                      totalDistance,
-                                      locationsForDate.length,
-                                      hasRoute: hasRoute,
-                                      hideEta: hideEta),
-                                  secondChild: _buildCompactTripSummary(
-                                      context,
-                                      totalTravelTime,
-                                      totalDistance,
-                                      locationsForDate.length,
-                                      hasRoute: hasRoute,
-                                      hideEta: hideEta),
-                                );
-                              },
+                              listenable: Listenable.merge([sheetController]),
+                              builder: (context, _) => AnimatedCrossFade(
+                                duration: const Duration(milliseconds: 200),
+                                sizeCurve: Curves.easeOut,
+                                firstCurve: Curves.easeOut,
+                                secondCurve: Curves.easeOut,
+                                crossFadeState: _nearCollapsed
+                                    ? CrossFadeState.showSecond
+                                    : CrossFadeState.showFirst,
+                                firstChild: notes,
+                                secondChild: collapsed,
+                              ),
                             );
                           }),
                         // "Search places in this trip" stays put above the
@@ -544,12 +644,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                           ListenableBuilder(
                             listenable: Listenable.merge([sheetController]),
                             builder: (context, _) {
-                              final ctrl = sheetController;
-                              final sheetTooShort = ctrl == null
-                                  ? true
-                                  : (!ctrl.isAttached ||
-                                      ctrl.pixels < _fullSummaryMinHeight);
-                              if (sheetTooShort) {
+                              if (_nearCollapsed) {
                                 return const SizedBox.shrink();
                               }
                               return Padding(
@@ -606,7 +701,8 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                                   locationsForSelectedDateProvider
                                       .select((l) => l.isEmpty)) &&
                               ref.watch(endedTripUnvisitedProvider
-                                  .select((l) => l.isEmpty));
+                                  .select((l) => l.isEmpty)) &&
+                              _missedSlot(ref) == null;
                           var noMatches = false;
                           if (searching && !selectedDateEmpty) {
                             final scope =
@@ -620,15 +716,6 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                               controller: scrollController,
                               physics: const AlwaysScrollableScrollPhysics(),
                               slivers: [
-                                SliverPadding(
-                                  padding:
-                                      const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                                  sliver: SliverList(
-                                    delegate: SliverChildListDelegate([
-                                      _buildDatePicker(context, ref),
-                                    ]),
-                                  ),
-                                ),
                                 // Fills the space under the day row so the
                                 // message lands in the middle of it.
                                 SliverFillRemaining(
@@ -653,7 +740,6 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                             physics: const AlwaysScrollableScrollPhysics(),
                             padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
                             children: [
-                              _buildDatePicker(context, ref),
                               Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: _buildLocationsListWidgets(
@@ -672,7 +758,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                   ),
                 ),
               ],
-            ),
+            )),
           ),
         );
       },
@@ -680,24 +766,49 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
   }
 
   Widget _buildDefaultHeader(BuildContext context, WidgetRef ref) {
-    // OPTIMIZATION: Read values only when needed, not watched in parent
+    final p = LinesPalette.of(context);
     final hasOptimizedRoute =
         ref.watch(tripProvider.select((s) => s.optimizedRoute.isNotEmpty));
 
-    // Inline stat line under the title — the route's vitals at a glance
-    // (replaces scanning down to the summary card for the basics).
-    final allDaysStats = ref.watch(allDaysModeProvider);
-    final axisDays = ref.watch(activeTripDayAxisProvider).length;
+    // The day's vitals under its title, as the trip page heads the day.
+    final allDays = ref.watch(allDaysModeProvider);
+    // Places waiting for a day: the board's "3 PLACES TO SORT" instead.
+    if (allDays &&
+        ref.watch(unscheduledPlacesProvider).isNotEmpty &&
+        (ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false)) {
+      return const AllDaysToSortPanel();
+    }
+    final axis = ref.watch(activeTripDayAxisProvider);
     final placesAll =
         ref.watch(tripProvider.select((s) => s.pinnedLocations.length));
     final dayStops = ref.watch(locationsForSelectedDateProvider).length;
     final distanceKm =
         ref.watch(tripProvider.select((s) => s.totalDistance)) / 1000.0;
     final travelTime = ref.watch(tripProvider.select((s) => s.totalTravelTime));
+    final fareLabel = ref.watch(
+        tripProvider.select((s) => TransitFare.totalLabel(s.legDetails)));
+    final times = _dayTimes(ref);
+    final day = ref.watch(selectedDateProvider);
+    final now = DateTime.now();
+    final isPastDate = day.isBefore(DateTime(now.year, now.month, now.day));
     final String statLine;
-    if (allDaysStats) {
-      statLine = '$axisDays ${axisDays == 1 ? 'day' : 'days'} · '
+    if (allDays) {
+      statLine = '${axis.length} ${axis.length == 1 ? 'day' : 'days'} · '
           '$placesAll ${placesAll == 1 ? 'place' : 'places'}';
+    } else if (hasOptimizedRoute && times != null) {
+      // Wraps between its parts only: "5 stops · 1h 1m travel ·" then
+      // "ends 2:24 PM", never inside "2:24 PM".
+      statLine = [
+        '$dayStops ${dayStops == 1 ? 'stop' : 'stops'}',
+        ...dayRouteParts(
+          travel: times.travel,
+          stays: times.stays,
+          startMinute: times.startMinute,
+          showEnd: !isPastDate,
+          clock: (m) => formatMinuteOfDay(context, m),
+        ),
+        if (fareLabel != null) 'fares $fareLabel',
+      ].map((part) => part.replaceAll(' ', ' ')).join(' · ');
     } else if (hasOptimizedRoute) {
       statLine = '$dayStops ${dayStops == 1 ? 'stop' : 'stops'}'
           ' · ${distanceKm.toStringAsFixed(1)} km'
@@ -709,362 +820,303 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
       statLine = 'Add places to plan this day';
     }
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        // Flexible: with Clear + Re-optimize both visible the action cluster
-        // can outgrow narrow screens — the title yields (ellipsis) instead of
-        // overflowing the row.
-        Flexible(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Trip plan',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context)
-                    .textTheme
-                    .headlineMedium
-                    ?.copyWith(fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                statLine,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant),
-              ),
-              // Bucket pill: places in the trip but on NO day. The map is
-              // day-scoped so they can't appear on it — this is their one
-              // map-surface trace, leading to trip details to schedule.
-              Consumer(builder: (context, ref, _) {
-                final n = ref.watch(unscheduledCountProvider);
-                if (n == 0) return const SizedBox.shrink();
-                const amber = Color(0xFFFFB300);
-                return Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () {
-                      final trip =
-                          ref.read(realtimeActiveTripProvider).valueOrNull;
-                      if (trip == null) return;
-                      Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => TripDetailsScreen(trip: trip)));
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: amber.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.inventory_2_outlined,
-                              size: 13, color: amber),
-                          const SizedBox(width: 5),
-                          Text(
-                            'Unscheduled ($n)',
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelSmall
-                                ?.copyWith(
-                                    color: amber, fontWeight: FontWeight.w700),
-                          ),
-                          const Icon(Icons.chevron_right_rounded,
-                              size: 14, color: amber),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              }),
-            ],
+    // "DAY 2 · MONDAY" (board App-19); an undated trip's day is its number.
+    final index = axis.indexWhere(
+        (d) => d.year == day.year && d.month == day.month && d.day == day.day);
+    final String title;
+    if (allDays) {
+      title = 'ALL DAYS';
+    } else if (ref.watch(activeTripDayLabelerProvider).tbd) {
+      title = index >= 0 ? 'DAY ${index + 1}' : 'OFF PLAN';
+    } else if (index >= 0) {
+      title = 'DAY ${index + 1} · '
+          '${DateFormat('EEEE').format(day).toUpperCase()}';
+    } else {
+      title = DateFormat('EEE d MMM y').format(day).toUpperCase();
+    }
+
+    // Right of the vitals: what the day has no other place for. A past
+    // day's route to see again, "Sort into days" while All days is on,
+    // else the time Optimize saved.
+    Widget? trailing;
+    if (isPastDate && hasOptimizedRoute && !allDays) {
+      trailing = _viewRouteButton(context, ref);
+    } else if (allDays) {
+      trailing = _sortIntoDaysButton(context, ref);
+    } else {
+      final saved = ref.watch(tripProvider.select((s) => s.timeSaved));
+      if (saved >= const Duration(minutes: 5)) {
+        // In the day's colour (colour B), as on the day's page.
+        final savedFill = index >= 0 ? _dayColor(context, ref, day) : p.action;
+        trailing = Container(
+          key: const ValueKey('sheet-time-saved'),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: savedFill,
+            borderRadius: BorderRadius.circular(3),
           ),
-        ),
+          child: Text('${_linesDuration(saved)} SAVED',
+              style: LinesType.button(
+                  index >= 0 ? p.onDay(savedFill) : p.onAction,
+                  size: 13)),
+        );
+      }
+    }
+
+    final header = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         Row(
           children: [
-            // Consumer(
-            //   builder: (context, ref, child) {
-            //     final showNames = ref.watch(showMarkerNamesProvider);
-            //     return IconButton(
-            //       icon: Icon(showNames ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-            //       onPressed: () => ref.read(showMarkerNamesProvider.notifier).state = !showNames,
-            //       color: Theme.of(context).textTheme.bodyMedium?.color,
-            //       tooltip: showNames ? 'Hide place names' : 'Show place names',
-            //     );
-            //   },
-            // ),
-            // Clear route lives on the map, in its button column.
-            // The one planning verb — ALWAYS rendered (disabled at 0 places)
-            // so brand-new users see the goal from the start. Opens the Plan sheet
-            // on this day (or the whole trip while All days is on).
-            Consumer(builder: (context, ref, _) {
-              final isGenerating = ref.watch(isGeneratingRouteProvider);
-              final count = ref.watch(
-                  locationsForSelectedDateProvider.select((l) => l.length));
-              final hasLocations = count > 0;
-              final allDaysMode = ref.watch(allDaysModeProvider);
-              final needsAttention = ref.watch(tripNeedsPlanAttentionProvider);
-              final primaryColor = Theme.of(context).colorScheme.primary;
-              final nudgeDate = ref.watch(selectedDateProvider);
-              final nudgeNow = DateTime.now();
-              final isPastDate = nudgeDate.isBefore(
-                  DateTime(nudgeNow.year, nudgeNow.month, nudgeNow.day));
-
-              // A past day with a route: seeing it again is the only verb.
-              if (isPastDate && hasOptimizedRoute && !allDaysMode) {
-                return _viewRouteButton(context, ref, primaryColor);
-              }
-
-              // Goal-gradient nudge: below [ahaThreshold] stops we coach
-              // toward the "aha" instead of offering a trivial optimize.
-              const ahaThreshold = TripBottomSheet.ahaThreshold;
-              if (!isPastDate &&
-                  !allDaysMode &&
-                  count > 0 &&
-                  count < ahaThreshold &&
-                  !hasOptimizedRoute &&
-                  !isGenerating) {
-                final remaining = ahaThreshold - count;
-                return Container(
-                  decoration: BoxDecoration(
-                    color: primaryColor.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(12),
-                    border:
-                        Border.all(color: primaryColor.withValues(alpha: 0.30)),
-                  ),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            if (!allDays) ...[
+              LinesSquareButton(
+                key: const ValueKey('sheet-prev-day'),
+                icon: Icons.chevron_left_rounded,
+                tooltip: 'Previous day',
+                size: 40,
+                onTap: _isFirstDay(ref) ? null : () => _stepDay(ref, -1),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: InkWell(
+                key: const ValueKey('sheet-day-title'),
+                borderRadius: BorderRadius.circular(4),
+                onTap: allDays ? null : () => _pickDate(context, ref),
+                child: SizedBox(
+                  height: 40,
                   child: Row(
-                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.add_location_alt_rounded,
-                          color: primaryColor, size: 18),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Add $remaining more to optimize',
-                        style: TextStyle(
-                          color: primaryColor,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
+                      if (!allDays && index >= 0) ...[
+                        DayNumberSquare(
+                            number: index + 1,
+                            color: _dayColor(context, ref, day)),
+                        const SizedBox(width: 10),
+                      ],
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: LinesType.heading(p.ink, size: 22),
                         ),
                       ),
                     ],
                   ),
-                );
-              }
-
-              final canTap =
-                  (hasLocations || allDaysMode) && !isGenerating && !isPastDate;
-              final button = Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: canTap
-                        ? [
-                            primaryColor,
-                            primaryColor.withValues(alpha: 0.8),
-                          ]
-                        : [
-                            primaryColor.withValues(alpha: 0.35),
-                            primaryColor.withValues(alpha: 0.25),
-                          ],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(24),
                 ),
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    onTap: canTap
-                        ? () => showPlanSheet(context,
-                            initial:
-                                allDaysMode ? PlanScope.trip : PlanScope.day)
-                        : null,
-                    borderRadius: BorderRadius.circular(24),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 18, vertical: 11),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // In flight: an actual spinner + "Optimizing…" —
-                          // a swapped icon with the same label read as
-                          // "nothing is happening".
-                          if (isGenerating)
-                            const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.2,
-                                valueColor:
-                                    AlwaysStoppedAnimation<Color>(Colors.white),
-                              ),
-                            )
-                          else
-                            Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                const Icon(Icons.route_rounded,
-                                    color: Colors.white, size: 20),
-                                // The trip plainly needs planning (bucket
-                                // rows, an overloaded day).
-                                if (needsAttention)
-                                  Positioned(
-                                    right: -3,
-                                    top: -3,
-                                    child: Container(
-                                      width: 9,
-                                      height: 9,
-                                      decoration: const BoxDecoration(
-                                        color: Color(0xFFFFB300),
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          const SizedBox(width: 8),
-                          Text(
-                            isGenerating ? 'Optimizing…' : 'Plan',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ],
+              ),
+            ),
+            if (!allDays) ...[
+              const SizedBox(width: 10),
+              LinesSquareButton(
+                key: const ValueKey('sheet-next-day'),
+                icon: Icons.chevron_right_rounded,
+                tooltip: 'Next day',
+                size: 40,
+                onTap: () => _stepDay(ref, 1),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                statLine,
+                key: const ValueKey('sheet-stat-line'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: LinesType.body(p.quiet, size: 15),
+              ),
+            ),
+            if (trailing != null) ...[const SizedBox(width: 10), trailing],
+          ],
+        ),
+        // Places in the trip but on NO day (the map shows one day, so they
+        // can't appear on it): their one trace here, to the trip page to
+        // sort them. Pulled-up sheet only, so the collapsed sheet keeps
+        // its fixed height.
+        Consumer(builder: (context, ref, _) {
+          final n = ref.watch(unscheduledCountProvider);
+          if (n == 0) return const SizedBox.shrink();
+          return ListenableBuilder(
+            listenable: Listenable.merge([sheetController]),
+            builder: (context, _) {
+              if (_nearCollapsed) return const SizedBox.shrink();
+              return Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Material(
+                    color: p.action,
+                    borderRadius: BorderRadius.circular(3),
+                    child: InkWell(
+                      key: const ValueKey('sheet-to-sort'),
+                      borderRadius: BorderRadius.circular(3),
+                      onTap: () {
+                        final trip =
+                            ref.read(realtimeActiveTripProvider).valueOrNull;
+                        if (trip == null) return;
+                        Navigator.of(context).push(MaterialPageRoute(
+                            builder: (_) => TripDetailsScreen(trip: trip)));
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('TO SORT · $n',
+                                style: LinesType.button(p.onAction, size: 13)),
+                            Icon(Icons.chevron_right_rounded,
+                                size: 18, color: p.onAction),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               );
-
-              if (!canTap) return button;
-              return _sheetStaticGlow(glowColor: primaryColor, child: button);
-            }),
-            const SizedBox(width: 8),
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                    color:
-                        Theme.of(context).dividerColor.withValues(alpha: 0.6)),
-              ),
-              child: IconButton(
-                icon: const Icon(Icons.tune, size: 20),
-                padding: EdgeInsets.zero,
-                onPressed: onShowMapSettings,
-                color: Theme.of(context).textTheme.bodyMedium?.color,
-                tooltip: 'Map settings',
-              ),
-            ),
-          ],
+            },
+          );
+        }),
+      ],
+    );
+    // Colour B: the open day's header sits on a pale band in its colour,
+    // edge to edge of the sheet (board Colour-B-MapDay).
+    if (allDays || index < 0) return header;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          left: -20,
+          right: -20,
+          top: -2,
+          bottom: -4,
+          child: ColoredBox(
+              key: const ValueKey('sheet-day-band'), color: p.dayTint(index)),
         ),
+        header,
       ],
     );
   }
 
-  /// The ◀ Today ▶ calendar row — the sheet's day control now that the
-  /// day-chip strip is gone. Restored verbatim (owner request 2026-08-10)
-  /// after being removed in the same cleanup; the only difference is that
-  /// routeClearerProvider is activated in the root build, not here.
-  Widget _buildDatePicker(BuildContext context, WidgetRef ref) {
-    return Consumer(builder: (context, ref, _) {
-      final selectedDate = ref.watch(selectedDateProvider);
-      final isToday = selectedDate.isAtSameMomentAs(DateTime(
-          DateTime.now().year, DateTime.now().month, DateTime.now().day));
+  /// "25 MIN", "1 H 05": a duration in the Lines labels' words.
+  static String _linesDuration(Duration d) {
+    final m = d.inMinutes;
+    if (m < 60) return '$m MIN';
+    final rest = m % 60;
+    return rest == 0
+        ? '${m ~/ 60} H'
+        : '${m ~/ 60} H ${rest.toString().padLeft(2, '0')}';
+  }
 
-      final highlightedDates = ref.read(datesWithLocationsProvider);
-      final earliestDate = highlightedDates.isNotEmpty
-          ? highlightedDates.reduce((a, b) => a.isBefore(b) ? a : b)
-          : DateTime.now();
+  /// "Sort into days" while All days is on: every place onto a day.
+  /// A route on the map to share as a picture: the day's, or in All days
+  /// any day's. Not while a route is being worked out.
+  bool _canShareRoute(WidgetRef ref) {
+    if (ref.watch(isGeneratingRouteProvider)) return false;
+    if (ref.watch(allDaysModeProvider)) {
+      return ref.watch(allDayRoutesProvider).valueOrNull?.isNotEmpty ?? false;
+    }
+    return ref.watch(tripProvider.select((s) => s.optimizedRoute.isNotEmpty));
+  }
 
-      // The first selectable date is the earliest date with a location.
-      final firstDate = earliestDate;
-      final isAtFirstDate = selectedDate.isAtSameMomentAs(firstDate);
-
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          // Previous Day Button
-          IconButton(
-            icon: const Icon(Icons.arrow_left),
-            onPressed: isAtFirstDate
-                ? null
-                : () {
-                    ref.read(selectedDateProvider.notifier).state =
-                        selectedDate.subtract(const Duration(days: 1));
-                  },
-            tooltip: 'Previous Day',
+  Widget _sortIntoDaysButton(BuildContext context, WidgetRef ref) {
+    final p = LinesPalette.of(context);
+    final isGenerating = ref.watch(isGeneratingRouteProvider);
+    final needsAttention = ref.watch(tripNeedsPlanAttentionProvider);
+    final canTap = !isGenerating;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        FilledButton(
+          key: const ValueKey('sheet-sort-into-days'),
+          onPressed: canTap
+              ? () => showPlanSheet(context, initial: PlanScope.trip)
+              : null,
+          style: FilledButton.styleFrom(
+            backgroundColor: p.action,
+            foregroundColor: p.onAction,
+            minimumSize: const Size(0, 40),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
           ),
-          Expanded(
-            child: TextButton.icon(
-              onPressed: () async {
-                // BUGFIX: Ensure initialDate is never before firstDate
-                final initialDateForPicker =
-                    selectedDate.isBefore(firstDate) ? firstDate : selectedDate;
-
-                final labeler = ref.read(activeTripDayLabelerProvider);
-                final DateTime? newDate;
-                if (labeler.tbd) {
-                  newDate = await showTripDayPicker(
-                    context,
-                    days: ref.read(activeTripDayAxisProvider),
-                    labeler: labeler,
-                    selected: selectedDate,
-                    marked: highlightedDates,
-                  );
-                } else {
-                  newDate = await DatePickerUtils.showCustomDatePicker(
-                    context: context,
-                    initialDate: initialDateForPicker,
-                    firstDate: firstDate,
-                    lastDate: DateTime.now()
-                        .add(const Duration(days: 365 * 5)), // 5 years ahead
-                    highlightedDates: highlightedDates,
-                    highlightRange: activeTripDateRange(ref),
-                  );
-                }
-
-                if (newDate != null) {
-                  ref.read(selectedDateProvider.notifier).state = newDate;
-                }
-              },
-              icon: const Icon(Icons.calendar_today_outlined),
-              label: Text(
-                ref.watch(activeTripDayLabelerProvider).tbd
-                    ? ref.watch(activeTripDayLabelerProvider)(selectedDate)
-                    : isToday
-                        ? 'Today'
-                        : DateFormat.yMMMd().format(selectedDate),
-                textAlign: TextAlign.center,
-              ),
-              style: TextButton.styleFrom(
-                foregroundColor: Theme.of(context).textTheme.bodyMedium?.color,
+          child: Text(isGenerating ? 'SORTING…' : 'SORT INTO DAYS',
+              style: LinesType.button(p.onAction, size: 14)),
+        ),
+        // The trip plainly needs planning (places to sort, a full day).
+        if (needsAttention && canTap)
+          Positioned(
+            right: -3,
+            top: -3,
+            child: Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(
+                color: p.closingFill,
+                shape: BoxShape.circle,
+                border: Border.all(color: p.ink, width: 1.5),
               ),
             ),
           ),
-          // Next Day Button
-          IconButton(
-            icon: const Icon(Icons.arrow_right),
-            onPressed: () {
-              ref.read(selectedDateProvider.notifier).state =
-                  selectedDate.add(const Duration(days: 1));
-            },
-            tooltip: 'Next Day',
-          ),
-        ],
+      ],
+    );
+  }
+
+  /// The earliest date with a place: the previous-day arrow stops there.
+  bool _isFirstDay(WidgetRef ref) {
+    final dates = ref.watch(datesWithLocationsProvider);
+    if (dates.isEmpty) return false;
+    final first = dates.reduce((a, b) => a.isBefore(b) ? a : b);
+    return !ref.watch(selectedDateProvider).isAfter(first);
+  }
+
+  void _stepDay(WidgetRef ref, int by) {
+    AppHaptics.tick();
+    final day = ref.read(selectedDateProvider);
+    ref.read(selectedDateProvider.notifier).state =
+        DateTime(day.year, day.month, day.day + by);
+  }
+
+  /// The day's title: any date, as the old calendar row did (the trip's
+  /// days marked; an undated trip lists its days).
+  Future<void> _pickDate(BuildContext context, WidgetRef ref) async {
+    final selectedDate = ref.read(selectedDateProvider);
+    final highlightedDates = ref.read(datesWithLocationsProvider);
+    final firstDate = highlightedDates.isNotEmpty
+        ? highlightedDates.reduce((a, b) => a.isBefore(b) ? a : b)
+        : DateTime.now();
+    final initialDateForPicker =
+        selectedDate.isBefore(firstDate) ? firstDate : selectedDate;
+    final labeler = ref.read(activeTripDayLabelerProvider);
+    final DateTime? newDate;
+    if (labeler.tbd) {
+      newDate = await showTripDayPicker(
+        context,
+        days: ref.read(activeTripDayAxisProvider),
+        labeler: labeler,
+        selected: selectedDate,
+        marked: highlightedDates,
       );
-    });
+    } else {
+      newDate = await DatePickerUtils.showCustomDatePicker(
+        context: context,
+        initialDate: initialDateForPicker,
+        firstDate: firstDate,
+        lastDate: DateTime.now().add(const Duration(days: 365 * 5)),
+        highlightedDates: highlightedDates,
+        highlightRange: activeTripDateRange(ref),
+        eyebrow: 'Plan',
+        title: 'Show which day?',
+        confirmLabel: 'Show',
+      );
+    }
+    if (newDate != null) {
+      AppHaptics.tick();
+      ref.read(selectedDateProvider.notifier).state = newDate;
+    }
   }
 
   Widget _buildHistoryBanner(BuildContext context) {
@@ -1105,470 +1157,442 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
   /// ETA into a single inline strip. Falls back to a clipped ellipsis on
   /// very narrow screens — the full summary is one tap (scroll-to-top)
   /// away.
-  Widget _buildCompactTripSummary(
-    BuildContext context,
-    Duration totalTravelTime,
-    double totalDistance,
-    int totalStopsForDate, {
-    required bool hasRoute,
-    required bool hideEta,
-  }) {
-    final theme = Theme.of(context);
-    final estimatedArrival = DateTime.now().add(totalTravelTime);
-    final etaLabel = DateFormat('h:mm a').format(estimatedArrival);
-    // What the day's rides cost, when Google prices them ("HK$24"; a
-    // trailing "+" when some ride is unpriced).
-    final fareLabel = ref.watch(
-        tripProvider.select((s) => TransitFare.totalLabel(s.legDetails)));
+  /// The collapsed sheet under the day's title (board App-19): the day as
+  /// one line of stops, then GO TO STOP n (OPTIMIZE DAY before a route)
+  /// and LIST, which pulls the sheet up.
+  Widget _buildCollapsedDay(BuildContext context, WidgetRef ref) {
+    const none = SizedBox(width: double.infinity);
+    if (ref.watch(allDaysModeProvider)) return none;
+    final locations = ref.watch(locationsForSelectedDateProvider);
+    if (locations.isEmpty) return none;
+    final p = LinesPalette.of(context);
+    final order = _orderDay(ref, locations);
+    final day = ref.watch(selectedDateProvider);
+    final color = _dayColor(context, ref, day);
+    final now = DateTime.now();
+    final isPast = day.isBefore(DateTime(now.year, now.month, now.day));
+    final routed = order.routeActive && !order.redrawing;
+    final active = order.allNormal;
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      margin: const EdgeInsets.only(top: 16),
-      decoration: BoxDecoration(
-        // Translucent to match the glass sheet it sits in.
-        color: AppTheme.planSheetCardColor(context),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: theme.colorScheme.primary.withValues(alpha: 0.3),
-          width: 1,
+    // Travel minutes over a gap only when the route's legs line up with
+    // the stops (the list's rule) and no done stop sits in between.
+    final expectedLegs =
+        order.startIsCurrent ? active.length : active.length - 1;
+    final legsAlign = routed &&
+        order.legs.isNotEmpty &&
+        (order.legs.length == expectedLegs ||
+            order.legs.length == expectedLegs + 1);
+    final stops = <DayStripStop>[];
+    String? previousId;
+    for (final l in order.rows) {
+      Duration? before;
+      final pos = l.isDone ? -1 : active.indexWhere((a) => a.id == l.id);
+      if (legsAlign && pos > 0 && active[pos - 1].id == previousId) {
+        final legIndex = order.startIsCurrent ? pos : pos - 1;
+        if (legIndex >= 0 && legIndex < order.legs.length) {
+          before = order.legs[legIndex]['duration'] as Duration?;
+        }
+      }
+      stops.add(DayStripStop(
+        id: l.id,
+        name: l.name,
+        number: routed && !l.isDone ? order.numberOf[l.id] : null,
+        done: l.isDone,
+        travelBefore: before,
+      ));
+      previousId = l.id;
+    }
+
+    final canWrite =
+        ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false;
+    final next = active.isEmpty ? null : active.first;
+    final buttonShape =
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(4));
+    Widget? primary;
+    if (!isPast && routed && next != null) {
+      final n = order.numberOf[next.id];
+      primary = FilledButton.icon(
+        key: const ValueKey('sheet-go-to-stop'),
+        onPressed: () => _goToStop(ref, next),
+        icon: const Icon(Icons.navigation_outlined, size: 20),
+        label: Text(n == 0 ? 'GO TO THE START' : 'GO TO STOP ${n ?? 1}',
+            maxLines: 1, overflow: TextOverflow.ellipsis),
+        style: FilledButton.styleFrom(
+          backgroundColor: color,
+          foregroundColor: p.onDay(color),
+          minimumSize: const Size(0, 48),
+          shape: buttonShape,
+          textStyle: LinesType.button(p.onDay(color)),
         ),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.route, color: theme.colorScheme.primary, size: 18),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text.rich(
-              TextSpan(
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.textTheme.bodyMedium?.color,
-                  fontWeight: FontWeight.w600,
-                ),
-                children: [
-                  TextSpan(
-                    text:
-                        '$totalStopsForDate stop${totalStopsForDate == 1 ? '' : 's'}',
-                  ),
-                  if (hasRoute) ...[
-                    TextSpan(
-                      text: '  ·  ',
-                      style: TextStyle(color: theme.dividerColor),
-                    ),
-                    TextSpan(text: _formatDistance(totalDistance)),
-                    TextSpan(
-                      text: '  ·  ',
-                      style: TextStyle(color: theme.dividerColor),
-                    ),
-                    TextSpan(text: _formatDuration(totalTravelTime)),
-                    if (fareLabel != null) ...[
-                      TextSpan(
-                        text: '  ·  ',
-                        style: TextStyle(color: theme.dividerColor),
-                      ),
-                      TextSpan(text: fareLabel),
-                    ],
-                    if (!hideEta) ...[
-                      TextSpan(
-                        text: '  ·  ',
-                        style: TextStyle(color: theme.dividerColor),
-                      ),
-                      TextSpan(
-                        text: 'ETA $etaLabel',
-                        style: TextStyle(
-                          color: theme.colorScheme.primary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ],
-                ],
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTripSummary(BuildContext context, Duration totalTravelTime,
-      double totalDistance, int totalStopsForDate,
-      {required bool hasRoute, required bool hideEta}) {
-    final estimatedArrival = DateTime.now().add(totalTravelTime);
-    // What the day's rides cost, when Google prices them ("HK$24"; a
-    // trailing "+" when some ride is unpriced).
-    final fareLabel = ref.watch(
-        tripProvider.select((s) => TransitFare.totalLabel(s.legDetails)));
-
-    // Pre-optimize there is exactly ONE fact (stops planned), so the card
-    // is a single quiet row — the old layout kept the full box's height
-    // with empty stat slots. The optimize spinner takes the fact's place
-    // while the first route is being generated.
-    if (!hasRoute) {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        margin: const EdgeInsets.only(top: 16),
-        decoration: BoxDecoration(
-          color: AppTheme.planSheetCardColor(context),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.3),
-            width: 1,
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              Icons.route,
-              color: Theme.of(context).colorScheme.primary,
-              size: 20,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              'Route Summary',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(color: AppTheme.primaryColor),
-            ),
-            const Spacer(),
-            Consumer(builder: (context, ref, _) {
-              final isGenerating = ref.watch(isGeneratingRouteProvider);
-              if (isGenerating) {
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      height: 14,
-                      width: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text('Optimizing…',
-                        style: Theme.of(context).textTheme.bodyMedium),
-                  ],
-                );
-              }
-              return Text(
-                '$totalStopsForDate ${totalStopsForDate == 1 ? 'stop' : 'stops'}',
-                style: Theme.of(context)
-                    .textTheme
-                    .bodyMedium
-                    ?.copyWith(fontWeight: FontWeight.w700),
-              );
-            }),
-          ],
+      );
+    } else if (!isPast &&
+        !order.routeActive &&
+        canWrite &&
+        active.where((l) => !l.isAccommodation).length >= 2) {
+      primary = FilledButton.icon(
+        key: const ValueKey('sheet-optimize'),
+        onPressed: () => showPlanSheet(context, initial: PlanScope.day),
+        icon: const Icon(Icons.route_rounded, size: 20),
+        label: const Text('OPTIMIZE DAY'),
+        style: FilledButton.styleFrom(
+          backgroundColor: p.action,
+          foregroundColor: p.onAction,
+          minimumSize: const Size(0, 48),
+          shape: buttonShape,
+          textStyle: LinesType.button(p.onAction),
         ),
       );
     }
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      margin: const EdgeInsets.only(top: 16),
-      decoration: BoxDecoration(
-        // Translucent to match the glass sheet it sits in.
-        color: AppTheme.planSheetCardColor(context),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.3),
-          width: 1,
-        ),
+    final list = OutlinedButton.icon(
+      key: const ValueKey('sheet-list'),
+      onPressed: () => sheetController?.animateTo(
+        _snapExpanded,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOut,
       ),
+      icon: const Icon(Icons.format_list_bulleted_rounded, size: 20),
+      label: const Text('LIST'),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: p.ink,
+        minimumSize: const Size(0, 48),
+        side: BorderSide(color: p.ink, width: 2),
+        shape: buttonShape,
+        textStyle: LinesType.button(p.ink),
+      ),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.route, // Uses theme colors
-                    color: Theme.of(context).colorScheme.primary,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Route Summary', // Uses theme colors
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          color: AppTheme.primaryColor,
-                        ),
-                  ),
-                ],
-              ),
-              // Google Maps navigation button with distance - only show if there are 2+ locations
-              if (totalStopsForDate >= 2)
-                Consumer(
-                  builder: (context, ref, _) {
-                    // Horizontal action pair — a vertical stack here made the
-                    // header row tall, floating the title in dead space. The
-                    // old distance chip is gone: it duplicated the "Distance"
-                    // stat two rows below.
-                    return Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // Share the before/after route card — every
-                        // optimized route is a shareable artifact, not just
-                        // the first one. (Only once a route exists — the
-                        // card is the before/after reveal.)
-                        if (hasRoute)
-                          IconButton.filledTonal(
-                            // Route the share through map_screen so it captures
-                            // the live map (realistic route image), not the
-                            // silhouette. map_screen falls back to the silhouette
-                            // card if the snapshot is unavailable.
-                            onPressed: () => ref
-                                .read(shareRouteMapTrigger.notifier)
-                                .update((v) => v + 1),
-                            icon: const Icon(Icons.ios_share_rounded, size: 20),
-                            tooltip: 'Share route',
-                            style: IconButton.styleFrom(
-                              backgroundColor: Theme.of(context)
-                                  .colorScheme
-                                  .primary
-                                  .withValues(alpha: 0.15),
-                              foregroundColor:
-                                  Theme.of(context).colorScheme.primary,
-                              padding: const EdgeInsets.all(8),
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                ),
-            ],
+          DayStrip(
+            stops: stops,
+            color: color,
+            routed: routed,
+            onStopTap: (id) {
+              final loc = locations.where((l) => l.id == id).firstOrNull;
+              if (loc != null) {
+                _openStop(
+                    context,
+                    loc,
+                    order.numberOf[id] ??
+                        stops.indexWhere((s) => s.id == id) + 1);
+              }
+            },
           ),
           const SizedBox(height: 12),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              _summaryItem(
-                context,
-                'Total Stops',
-                '$totalStopsForDate',
-              ),
-              if (hasRoute) ...[
-                _summaryItem(
-                  context,
-                  'Travel Time',
-                  _formatDuration(totalTravelTime),
-                ),
-                _summaryItem(
-                  context,
-                  'Distance',
-                  _formatDistance(totalDistance),
-                ),
-              ],
+              if (primary != null) ...[
+                Expanded(child: primary),
+                const SizedBox(width: 10),
+                list,
+              ] else
+                Expanded(child: list),
             ],
           ),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              if (hasRoute && !hideEta)
-                _summaryItem(
-                  context,
-                  'ETA',
-                  DateFormat('h:mm a').format(estimatedArrival),
-                ),
-              if (hasRoute && fareLabel != null)
-                _summaryItem(context, 'Fares', fareLabel),
-              // The story kernel: travel time saved vs the user's original
-              // order. Only rendered when the delta is defensible (≥5 min).
-              Consumer(builder: (context, ref, _) {
-                final timeSaved =
-                    ref.watch(tripProvider.select((s) => s.timeSaved));
-                if (timeSaved < const Duration(minutes: 5)) {
-                  return const SizedBox.shrink();
-                }
-                return _summaryItem(
-                  context,
-                  'Time Saved',
-                  '~${_formatDuration(timeSaved)}',
-                );
-              }),
-            ],
-          ),
-          // Timing issues live HERE now (not an auto-popup): an amber chip
-          // that opens the warnings sheet on demand. Respects "Go anyway"
-          // acknowledgements so accepted issues stop counting.
-          Consumer(builder: (context, ref, _) {
-            final sim = ref.watch(tripSimulationProvider);
-            final acked = ref.watch(acknowledgedTimingWarningsProvider);
-            final issueCount = sim == null
-                ? 0
-                : sim.stops
-                    .where((s) =>
-                        s.warnings.isNotEmpty && !acked.contains(s.locationId))
-                    .length;
-            if (issueCount == 0) return const SizedBox.shrink();
-            const amber = Color(0xFFF5A623);
-            return Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: () => TimingWarningsSheet.show(context),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: amber.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: amber.withValues(alpha: 0.5)),
-                  ),
-                  child: Row(children: [
-                    const Icon(Icons.warning_amber_rounded,
-                        size: 16, color: amber),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        '$issueCount timing '
-                        '${issueCount == 1 ? 'issue' : 'issues'} — tap to review',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: amber, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    const Icon(Icons.chevron_right_rounded,
-                        size: 16, color: amber),
-                  ]),
-                ),
-              ),
-            );
-          }),
-          const SizedBox(height: 10),
-          // Honesty note — schedules drift with traffic and dwell time.
-          Text(
-            'Estimates only — actual times vary with traffic and how long '
-            'you stay at each stop.',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context)
-                      .colorScheme
-                      .onSurfaceVariant
-                      .withValues(alpha: 0.8),
-                  fontStyle: FontStyle.italic,
-                ),
-          ),
-          Consumer(builder: (context, ref, _) {
-            final isGenerating = ref.watch(isGeneratingRouteProvider);
-            if (!isGenerating) return const SizedBox.shrink();
-            return Padding(
-              padding: const EdgeInsets.only(top: 16.0),
-              child: Row(
-                children: [
-                  SizedBox(
-                    height: 16,
-                    width: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Optimizing route...', // Uses theme colors
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: AppTheme.primaryColor,
-                        ),
-                  ),
-                ],
-              ),
-            );
-          }),
         ],
       ),
     );
   }
 
-  Widget _summaryItem(BuildContext context, String label, String value) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: Theme.of(context).textTheme.bodyMedium),
-        Text(
-          value,
-          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                color: Theme.of(context).colorScheme.primary,
-              ),
-        ),
-      ],
+  /// GO TO STOP n: turn-by-turn from where the phone is, in the maps app
+  /// "Go" uses (the last one picked; Google Maps until then).
+  void _goToStop(WidgetRef ref, LocationModel stop) {
+    final app = ref.read(mapsAppProvider);
+    AnalyticsService.instance
+        .directionsOpened(source: 'map_sheet', app: app.name, from: 'me');
+    openDirections(app: app, destination: stop, navigate: true);
+  }
+
+  /// A circle on the strip: that stop's place sheet, as its row opens it.
+  void _openStop(BuildContext context, LocationModel loc, int number) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => LocationDetailSheet(
+        location: loc,
+        number: number,
+        parentScrollController: _listScrollController,
+        parentSheetController: sheetController,
+        onLocationTap: onLocationTap,
+        tripId: _mapTripId,
+      ),
     );
   }
 
-  /// PERFORMANCE: Build location widgets as a flat list to enable lazy loading
-  /// Returns List<Widget> instead of nested ListViews for better performance
-  /// Empty-state shown when the selected date has no locations. Sized with
-  /// [MainAxisSize.min] so a [Center]/[SliverFillRemaining] can position it in
-  /// the middle of the remaining viewport (notably on tall iPad sheets).
+  /// Under the day's title in the pulled-up sheet: Optimize at work, the
+  /// day's timing issues (they open the sheet that explains each) and the
+  /// note that times are estimates.
+  Widget _buildDayNotes(BuildContext context, WidgetRef ref) {
+    final p = LinesPalette.of(context);
+    final hasRoute =
+        ref.watch(tripProvider.select((s) => s.optimizedRoute.isNotEmpty));
+    final isGenerating = ref.watch(isGeneratingRouteProvider);
+    // Respects "Go anyway": accepted issues stop counting.
+    final sim = ref.watch(tripSimulationProvider);
+    final acked = ref.watch(acknowledgedTimingWarningsProvider);
+    final issueCount = sim == null
+        ? 0
+        : sim.stops
+            .where(
+                (s) => s.warnings.isNotEmpty && !acked.contains(s.locationId))
+            .length;
+    final notes = <Widget>[
+      if (isGenerating)
+        Row(
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: p.action),
+            ),
+            const SizedBox(width: 10),
+            Text('OPTIMIZING…', style: LinesType.button(p.ink, size: 14)),
+          ],
+        ),
+      if (hasRoute && issueCount > 0)
+        Material(
+          color: p.closingFill,
+          borderRadius: BorderRadius.circular(4),
+          child: InkWell(
+            key: const ValueKey('sheet-timing-issues'),
+            borderRadius: BorderRadius.circular(4),
+            onTap: () => TimingWarningsSheet.show(context),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+              child: Row(
+                children: [
+                  Icon(Icons.schedule_rounded, size: 18, color: p.closingText),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '$issueCount TIMING '
+                      '${issueCount == 1 ? 'ISSUE' : 'ISSUES'}',
+                      style: LinesType.button(p.closingText, size: 14),
+                    ),
+                  ),
+                  Text('REVIEW',
+                      style: LinesType.button(p.closingText, size: 14)),
+                  Icon(Icons.chevron_right_rounded,
+                      size: 20, color: p.closingText),
+                ],
+              ),
+            ),
+          ),
+        ),
+      if (hasRoute)
+        Text(
+          'Times are estimates: traffic and how long you stay change them.',
+          style: LinesType.body(p.quiet, size: 13),
+        ),
+    ];
+    if (notes.isEmpty) return const SizedBox(width: double.infinity);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < notes.length; i++) ...[
+            if (i > 0) const SizedBox(height: 8),
+            notes[i],
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// A day with no places yet: what to do about it, in Lines.
   Widget _buildEmptyDateState(BuildContext context) {
+    final p = LinesPalette.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
-          Icons.map_outlined,
-          size: 64,
-          color: Theme.of(context).textTheme.bodyMedium?.color,
-        ),
-        const SizedBox(height: 16),
+        Icon(Icons.map_outlined, size: 48, color: p.quiet),
+        const SizedBox(height: 14),
         Text(
-          'No locations for this date',
-          style: Theme.of(context).textTheme.titleMedium,
+          'NOTHING ON THIS DAY YET',
+          key: const ValueKey('sheet-empty-day'),
+          style: LinesType.heading(p.ink, size: 20),
           textAlign: TextAlign.center,
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         Text(
-          'Select another date or add new locations.',
-          style: Theme.of(context).textTheme.bodyMedium,
+          'Add a place from the search above, or move one here from '
+          'another day.',
+          style: LinesType.body(p.quiet, size: 15),
           textAlign: TextAlign.center,
         ),
       ],
     );
   }
 
-  /// The ended trip's leftovers, as one line: how many never got a visit
-  /// and the way to the review sheet (delete or move). The cards live on
-  /// the trip page; the map preview is the Jump sheet's row. Empty while
-  /// the trip runs or when nothing is left over.
+  /// The top of the day's list, when something there wants an answer:
+  /// an ended trip's places nobody got to (the way to the review sheet:
+  /// delete or move), or, while the trip runs and today is shown,
+  /// yesterday's missed places with Add to today (flow A, board A6) and,
+  /// right after that move, the "each morning by itself" offer (A7).
   List<Widget> _buildUnvisitedRow(BuildContext context, WidgetRef ref) {
     final count = ref.watch(endedTripUnvisitedProvider.select((l) => l.length));
-    if (count == 0) return const [];
-    final theme = Theme.of(context);
-    const red = Color(0xFFFF5252);
-    return [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
-        child: Row(
-          children: [
-            const Icon(Icons.flag_outlined, size: 18, color: red),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                count == 1
-                    ? '1 place you didn\'t visit'
-                    : '$count places you didn\'t visit',
-                style: theme.textTheme.bodyMedium
-                    ?.copyWith(color: red, fontWeight: FontWeight.w600),
-              ),
-            ),
-            TextButton(
-              onPressed: () {
-                final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
-                if (trip == null) return;
-                showUnvisitedPlacesSheet(context,
-                    trip: trip, places: ref.read(endedTripUnvisitedProvider));
-              },
-              style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8)),
-              child: const Text('Review'),
-            ),
-          ],
+    if (count > 0) {
+      return [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
+          child: NotVisitedRow(
+            count: count,
+            canEdit: ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ??
+                false,
+            onReview: () {
+              final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
+              if (trip == null) return;
+              showUnvisitedPlacesSheet(context,
+                  trip: trip, places: ref.read(endedTripUnvisitedProvider));
+            },
+          ),
         ),
-      ),
+      ];
+    }
+    final missed = _missedSlot(ref);
+    if (missed == null) return const [];
+    return [
+      MissedPlacesSlot(
+          trip: missed.trip, canEdit: true, isOwner: missed.isOwner),
     ];
+  }
+
+  /// Today's missed-places slot, when it shows (null otherwise).
+  ({Trip trip, bool isOwner})? _missedSlot(WidgetRef ref) {
+    final trip = ref.watch(realtimeActiveTripProvider).valueOrNull;
+    if (trip == null) return null;
+    final selected = ref.watch(selectedDateProvider);
+    if (dayKey(selected) != dayKey(DateTime.now())) return null;
+    final canEdit =
+        ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false;
+    final isOwner =
+        ref.watch(isTripOwnerProvider(trip.id)).valueOrNull ?? false;
+    if (!missedSlotShows(ref, trip, canEdit: canEdit, isOwner: isOwner)) {
+      return null;
+    }
+    return (trip: trip, isOwner: isOwner);
+  }
+
+  void _startDragScroll() {
+    _dragScrollTimer ??= Timer.periodic(
+        const Duration(milliseconds: 16), (_) => _dragScrollTick());
+  }
+
+  void _stopDragScroll() {
+    _dragScrollTimer?.cancel();
+    _dragScrollTimer = null;
+    _dragPointerY = null;
+  }
+
+  /// Scrolls the list while the carried stop is in a hot zone at either
+  /// end, faster the deeper the finger goes.
+  void _dragScrollTick() {
+    final y = _dragPointerY;
+    if (y == null || !_listScrollController.hasClients) return;
+    final pos = _listScrollController.position;
+    final box = pos.context.notificationContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    // A smaller zone than the trip page's: the sheet's list is short.
+    final delta =
+        dragScrollStep(y, top: top, bottom: top + box.size.height, zone: 90);
+    if (delta == 0) return;
+    final target =
+        (pos.pixels + delta).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if (target != pos.pixels) _listScrollController.jumpTo(target);
+  }
+
+  /// The day's stops in the order the list and the strip show them: the
+  /// route's order once optimized, the saved (or added) order before; done
+  /// stops keep their place. [numberOf] holds the numbers the map shows
+  /// (0 = the route starts at that stop).
+  ({
+    List<LocationModel> allNormal,
+    List<LocationModel> rows,
+    Map<String, int> numberOf,
+    DayPlan? dayPlan,
+    Map<String, StopHold> holds,
+    bool redrawing,
+    bool routeActive,
+    bool startIsCurrent,
+    List<Map<String, dynamic>> legs,
+  }) _orderDay(WidgetRef ref, List<LocationModel> locations) {
+    var allNormal = locations.where((l) => !l.isSkipped && !l.isDone).toList();
+
+    // Route facts consumed by BOTH the numbering and the timeline rails.
+    // Narrow selects: they only change on (re-)optimize, never on GPS ticks.
+    final railLegDetails = ref.watch(tripProvider.select((s) => s.legDetails));
+    final railRouteActive =
+        ref.watch(tripProvider.select((s) => s.optimizedRoute.isNotEmpty));
+    final railStartId =
+        ref.watch(tripProvider.select((s) => s.startLocationId));
+    final railStartIsCurrent = railStartId == 'current_location';
+
+    // Unoptimized day: the active list is in the order the places were
+    // ADDED, oldest first, so a new place appends at the bottom and the
+    // list never reflows under the thumb. Once a route exists the list
+    // follows the route order — sorting would break the map ↔ list
+    // numbering.
+    // A saved order (flow plan, step 2) wins over the added order. A routed
+    // day whose saved order just changed (a drag, a buddy's change) lists
+    // the new order at once; the line and the times follow once the route
+    // is fetched again, and the times stay hidden until then.
+    final dayPlan = ref.watch(selectedDayPlanProvider);
+    final holds = holdsOf(dayPlan);
+    final planOrdered = orderByPlan(allNormal,
+        id: (l) => l.id, addedAt: (l) => l.addedAt, plan: dayPlan);
+    final redrawing = railRouteActive &&
+        dayPlan != null &&
+        dayPlan.routed &&
+        !listEquals([for (final l in allNormal) l.id],
+            [for (final l in planOrdered) l.id]);
+    if (!railRouteActive || redrawing) allNormal = planOrdered;
+
+    // When the route starts AT a stop, that stop is the anchor, not stop #1
+    // — the map numbers the remaining stops 1…n-1 and flags the start. The
+    // list must match: start card gets number 0 (rendered as the start
+    // flag), the rest shift down so map "1" == list "1".
+    final startStopLeadsList = railRouteActive &&
+        !redrawing &&
+        !railStartIsCurrent &&
+        allNormal.isNotEmpty &&
+        allNormal.first.id == railStartId;
+
+    // Number BEFORE filtering: a card surfaced by a search must still show
+    // its real stop number, not its position within the results.
+    final numberOf = redrawing
+        ? routeNumbers([for (final l in allNormal) l.id], dayPlan.startRef)
+        : <String, int>{
+            for (var i = 0; i < allNormal.length; i++)
+              allNormal[i].id: startStopLeadsList ? i : i + 1,
+          };
+
+    // Done stops keep their place in the day, with a tick and no number
+    // (flow plan, step 3); the route skips them.
+    final placed = orderByPlan(
+        [...allNormal, ...locations.where((l) => l.isDone)],
+        id: (l) => l.id, addedAt: (l) => l.addedAt, plan: dayPlan);
+    final rows = <LocationModel>[];
+    var nextNormal = 0;
+    for (final l in placed) {
+      rows.add(l.isDone ? l : allNormal[nextNormal++]);
+    }
+    return (
+      allNormal: allNormal,
+      rows: rows,
+      numberOf: numberOf,
+      dayPlan: dayPlan,
+      holds: holds,
+      redrawing: redrawing,
+      routeActive: railRouteActive,
+      startIsCurrent: railStartIsCurrent,
+      legs: railLegDetails,
+    );
   }
 
   List<Widget> _buildLocationsListWidgets(BuildContext context, WidgetRef ref,
@@ -1590,50 +1614,19 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
       ];
     }
 
-    final allNormal =
-        locations.where((l) => !l.isSkipped && !l.isDone).toList();
-
-    // Route facts consumed by BOTH the numbering and the timeline rails.
-    // Narrow selects: they only change on (re-)optimize, never on GPS ticks.
-    final railLegDetails = ref.watch(tripProvider.select((s) => s.legDetails));
-    final railRouteActive =
-        ref.watch(tripProvider.select((s) => s.optimizedRoute.isNotEmpty));
-    final railStartId =
-        ref.watch(tripProvider.select((s) => s.startLocationId));
-    final railStartIsCurrent = railStartId == 'current_location';
-
-    // Unoptimized day: the active list is in the order the places were
-    // ADDED, oldest first, so a new place appends at the bottom and the
-    // list never reflows under the thumb. Once a route exists the list
-    // follows the route order — sorting would break the map ↔ list
-    // numbering.
-    if (!railRouteActive) {
-      allNormal.sort((a, b) => a.addedAt.compareTo(b.addedAt));
-    }
-
-    // When the route starts AT a stop, that stop is the anchor, not stop #1
-    // — the map numbers the remaining stops 1…n-1 and flags the start. The
-    // list must match: start card gets number 0 (rendered as the start
-    // flag), the rest shift down so map "1" == list "1".
-    final startStopLeadsList = railRouteActive &&
-        !railStartIsCurrent &&
-        allNormal.isNotEmpty &&
-        allNormal.first.id == railStartId;
-
-    // Number BEFORE filtering: a card surfaced by a search must still show
-    // its real stop number, not its position within the results.
-    final numberedNormal = <(LocationModel, int)>[
-      for (var i = 0; i < allNormal.length; i++)
-        (allNormal[i], startStopLeadsList ? i : i + 1),
-    ];
-
-    final normalLocations = numberedNormal
-        .where((entry) => _matchesQuery(entry.$1, query))
-        .toList();
+    final order = _orderDay(ref, locations);
+    final allNormal = order.allNormal;
+    final railLegDetails = order.legs;
+    final railRouteActive = order.routeActive;
+    final railStartIsCurrent = order.startIsCurrent;
+    final dayPlan = order.dayPlan;
+    final holds = order.holds;
+    final redrawing = order.redrawing;
+    final numberOf = order.numberOf;
+    final rows = order.rows;
+    final visibleRows = rows.where((l) => _matchesQuery(l, query)).toList();
     final skippedLocations =
         locations.where((l) => l.isSkipped && _matchesQuery(l, query)).toList();
-    final doneLocations =
-        locations.where((l) => l.isDone && _matchesQuery(l, query)).toList();
 
     // No "no matches" branch here: build() detects an empty result set for
     // the active scope and renders the centered empty body instead, so this
@@ -1652,6 +1645,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     // accommodation the day started from.
     final hasReturnLeg = railLegDetails.length == expectedLegs + 1;
     final railsOn = railRouteActive &&
+        !redrawing &&
         query.isEmpty &&
         railLegDetails.isNotEmpty &&
         (railLegDetails.length == expectedLegs || hasReturnLeg);
@@ -1665,84 +1659,191 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           addedAt: DateTime.fromMillisecondsSinceEpoch(0),
         );
 
-    // ── Active stops header: count, and the sort toggle while the day is
-    // unoptimized (route order takes over once optimized).
-    if (normalLocations.isNotEmpty) {
-      final theme = Theme.of(context);
+    // ── "STOPS · 3" and which order the list is in (route, saved, added).
+    if (visibleRows.isNotEmpty) {
+      final p = LinesPalette.of(context);
+      final orderWord = railRouteActive
+          ? 'ROUTE ORDER'
+          : (dayPlan != null && dayPlan.stopOrder.isNotEmpty)
+              ? 'SAVED ORDER'
+              : 'ADDED ORDER';
       widgets.add(Padding(
-        padding: const EdgeInsets.only(top: 4, bottom: 6, left: 4, right: 4),
+        padding: const EdgeInsets.only(top: 8, bottom: 8, left: 4, right: 4),
         child: Row(
           children: [
-            Icon(Icons.place_outlined,
-                size: 18, color: theme.colorScheme.primary),
-            const SizedBox(width: 8),
-            Text(
-              'Active stops',
-              style: theme.textTheme.titleMedium
-                  ?.copyWith(color: theme.colorScheme.primary),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              '${allNormal.length}',
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: theme.colorScheme.primary.withValues(alpha: 0.7),
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+            Text('STOPS · ${allNormal.length}',
+                key: const ValueKey('sheet-stops-heading'),
+                style: LinesType.eyebrow(p.ink, size: 13)),
             const Spacer(),
-            if (railRouteActive)
-              Text(
-                'Route order',
-                style: theme.textTheme.labelSmall
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-              )
-            else
-              Text(
-                'Added order',
-                style: theme.textTheme.labelSmall
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            Text(orderWord, style: LinesType.eyebrow(p.quiet, size: 12)),
+            // The route as a picture, on the day's line while there is a
+            // route to share (flow A; it left the layers sheet).
+            if (_canShareRoute(ref)) ...[
+              const SizedBox(width: 6),
+              TextButton.icon(
+                key: const ValueKey('sheet-share-route'),
+                onPressed: () =>
+                    ref.read(mapShareRouteRequestProvider.notifier).state++,
+                style: TextButton.styleFrom(
+                  foregroundColor: p.ink,
+                  minimumSize: const Size(44, 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                ),
+                icon: const Icon(Icons.ios_share_rounded, size: 16),
+                label: Text('SHARE', style: LinesType.button(p.ink, size: 14)),
               ),
+            ],
           ],
         ),
       ));
+      final trip = ref.watch(realtimeActiveTripProvider).valueOrNull;
+      if (trip != null) {
+        widgets.add(ReorderedByLine(
+          tripId: trip.id,
+          ownerId: trip.userId,
+          day: ref.watch(selectedDateProvider),
+          plan: dayPlan,
+          canEdit:
+              ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false,
+          padding: const EdgeInsets.only(left: 4, right: 4, bottom: 6),
+        ));
+      }
     }
 
-    // Normal (upcoming) locations - directly add to list. Rails key off the
-    // POSITION in the unfiltered list (numbering shifts when the start stop
-    // leads it, so `number` no longer equals position).
-    for (var idx = 0; idx < normalLocations.length; idx++) {
-      final (location, number) = normalLocations[idx];
-      if (railsOn) {
-        final legIndex = railStartIsCurrent ? idx : idx - 1;
-        if (legIndex >= 0 && legIndex < railLegDetails.length) {
-          final from = idx == 0
-              ? (railStartIsCurrent ? railOrigin() : null)
-              : allNormal[idx - 1];
-          if (from != null) {
-            widgets.add(LegRail(
-              key: ValueKey('rail_${from.id}_${location.id}'),
-              legIndex: legIndex,
-              legData: railLegDetails[legIndex],
-              from: from,
-              to: location,
-            ));
+    // Drag to reorder inside the day (flow plan, step 3), for members who
+    // can edit; off while searching (the list then hides stops).
+    final canReorder = query.isEmpty &&
+        (ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false);
+    final selectedDay = ref.watch(selectedDateProvider);
+    // The day's line (Lines), in the colour the map gives the day.
+    final dayColor = _dayColor(context, ref, selectedDay);
+    final lastRow = visibleRows.length - 1;
+    // The day's times (board App-09): when the plan reaches and leaves each
+    // stop, from the same timing check as the map's closing warnings. With
+    // times the line moves right to make room for them on every row.
+    final timings = railRouteActive && !ref.watch(allDaysModeProvider)
+        ? {
+            for (final t in ref.watch(tripSimulationProvider)?.stops ??
+                const <StopTiming>[])
+              t.locationId: t,
+          }
+        : const <String, StopTiming>{};
+    final inset = timings.isEmpty ? 0.0 : kStopTimeColumn;
+    // Behind the places already done the line is grey (board App-11).
+    bool doneBefore(int idx) => idx > 0 && visibleRows[idx - 1].isDone;
+    StopLine lineAt(int idx) => StopLine(
+          color: dayColor,
+          routed: railRouteActive,
+          first: idx == 0,
+          // The loop-home travel row carries the line on below the last stop.
+          last: idx == lastRow && !(railsOn && hasReturnLeg),
+          inset: inset,
+          pastAbove: doneBefore(idx),
+          pastBelow: visibleRows[idx].isDone,
+        );
+    StopLine railLineAt(int idx) => StopLine(
+        color: dayColor,
+        routed: true,
+        inset: inset,
+        pastAbove: doneBefore(idx));
+    final railLine = railLineAt(0);
+    final shownOrder = [
+      for (final l in rows) l.id,
+      for (final l in locations)
+        if (l.isSkipped) l.id,
+    ];
+
+    // Today's next stop leads with "Go" (flow plan, "Directions and legs").
+    final nextStopId = nextStopIdOn(visibleRows,
+        day: selectedDay,
+        now: DateTime.now(),
+        id: (l) => l.id,
+        done: (l) => l.isDone,
+        skipped: (l) => l.isSkipped);
+
+    // The day's stops, done ones in place. Rails key off the POSITION in
+    // the unfiltered list (numbering shifts when the start stop leads it,
+    // so `number` no longer equals position).
+    for (var idx = 0; idx < visibleRows.length; idx++) {
+      final location = visibleRows[idx];
+      final Widget card;
+      if (location.isDone) {
+        card = OptimizedLocationCard(
+          key: ValueKey('done_${location.id}'),
+          location: location,
+          number: -2,
+          scrollController: scrollController,
+          sheetController: sheetController,
+          onLocationTap: onLocationTap,
+          tripId: _mapTripId,
+          day: selectedDay,
+          // The map has no selection bar; holding a row carries it.
+          selectable: false,
+          line: lineAt(idx),
+        );
+      } else {
+        final pos = allNormal.indexWhere((l) => l.id == location.id);
+        String? incomingMode;
+        if (railsOn) {
+          final legIndex = railStartIsCurrent ? pos : pos - 1;
+          if (legIndex >= 0 && legIndex < railLegDetails.length) {
+            incomingMode = railLegDetails[legIndex]['mode'] as String?;
+          }
+          if (legIndex >= 0 && legIndex < railLegDetails.length) {
+            final from = pos == 0
+                ? (railStartIsCurrent ? railOrigin() : null)
+                : allNormal[pos - 1];
+            if (from != null) {
+              widgets.add(LegRail(
+                key: ValueKey('rail_${from.id}_${location.id}'),
+                legIndex: legIndex,
+                legData: railLegDetails[legIndex],
+                from: from,
+                to: location,
+                line: railLineAt(idx),
+                leaveAt: timings[from.id]?.departure,
+              ));
+            }
           }
         }
-      }
-      widgets.add(
-        OptimizedLocationCard(
+        card = OptimizedLocationCard(
           key: ValueKey(location.id),
           location: location,
-          number: number,
+          number: numberOf[location.id] ?? pos + 1,
           // A visit order only exists once the day is optimized.
           showNumber: railRouteActive,
           scrollController: scrollController,
           sheetController: sheetController,
           onLocationTap: onLocationTap,
           tripId: _mapTripId,
-          day: ref.watch(selectedDateProvider),
+          day: selectedDay,
+          selectable: false,
+          line: lineAt(idx),
+          hold: holds[location.id],
+          isNextStop: location.id == nextStopId,
+          goMode: incomingMode,
+          timing: timings[location.id],
+        );
+      }
+      widgets.add(StopReorderTarget<LocationModel>(
+        key: ValueKey('reorder_${location.id}'),
+        enabled: canReorder,
+        index: idx,
+        indexOf: (d) => visibleRows.indexWhere((l) => l.id == d.id),
+        onMove: (d, {required after}) => _reorderOnMap(shownOrder, d, location,
+            after: after, day: selectedDay),
+        // Hold a stop to carry it (Sam, 2026-12-16: no drag handles).
+        child: StopLongPressDrag<LocationModel>(
+          data: location,
+          label: location.name,
+          enabled: canReorder,
+          onDragStarted: _startDragScroll,
+          onDragUpdate: (at) => _dragPointerY = at.dy,
+          onDragEnded: _stopDragScroll,
+          child: card,
         ),
-      );
+      ));
     }
 
     // The loop-home rail + a quiet terminal row: the day ends where it
@@ -1765,23 +1866,22 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           legData: returnData,
           from: allNormal.last,
           to: home,
+          line: railLine,
+          leaveAt: timings[allNormal.last.id]?.departure,
         ));
         widgets.add(Padding(
           // Generous bottom clearance — this terminal row sat too close
           // to the Re-optimize button below the list.
-          padding: const EdgeInsets.fromLTRB(42, 2, 0, 20),
+          padding: EdgeInsets.fromLTRB(inset + kStopLineColumn + 8, 2, 0, 20),
           child: Row(children: [
             Icon(Icons.hotel_outlined,
-                size: 15,
-                color: Theme.of(context).colorScheme.onSurfaceVariant),
+                size: 15, color: LinesPalette.of(context).quiet),
             const SizedBox(width: 6),
             Flexible(
               child: Text(
                 'Back at ${home.name}',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
-                    ),
+                style: LinesType.body(LinesPalette.of(context).quiet,
+                    size: 13, weight: FontWeight.w600),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -1791,43 +1891,13 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
       }
     }
 
-    // Done locations section
-    if (doneLocations.isNotEmpty) {
-      widgets.add(
-        Padding(
-          padding: const EdgeInsets.only(top: 24.0, bottom: 8.0, left: 4.0),
-          child: Row(
-            children: [
-              const Icon(Icons.check_circle_outline,
-                  color: Colors.green, size: 20),
-              const SizedBox(width: 8),
-              Text(
-                'Done',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(color: Colors.green),
-              ),
-            ],
-          ),
-        ),
-      );
-
-      for (final location in doneLocations) {
-        widgets.add(
-          OptimizedLocationCard(
-            key: ValueKey('done_${location.id}'),
-            location: location,
-            number: -2,
-            scrollController: scrollController,
-            sheetController: sheetController,
-            onLocationTap: onLocationTap,
-            tripId: _mapTripId,
-            day: ref.watch(selectedDateProvider),
-          ),
-        );
-      }
-    }
+    // Under the day's stops: "Optimize Day 3", and after it the card that
+    // compares with the order the day had (flow plan, step 3). The card
+    // hides itself unless the last Optimize was pressed here, for this
+    // day, and the day still has that order; while it shows it stands in
+    // for the button.
+    widgets.addAll(_optimizeUnderStops(context, ref,
+        stops: allNormal, searching: query.isNotEmpty));
 
     // Skipped locations section
     if (skippedLocations.isNotEmpty) {
@@ -1863,6 +1933,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
             onLocationTap: onLocationTap,
             tripId: _mapTripId,
             day: ref.watch(selectedDateProvider),
+            selectable: false,
           ),
         );
       }
@@ -1871,15 +1942,113 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     return widgets;
   }
 
+  /// The colour the map gives [day] (Day 1 red, Day 2 blue…).
+  Color _dayColor(BuildContext context, WidgetRef ref, DateTime day) =>
+      ref.watch(
+          tripDayColorsProvider)[DateTime(day.year, day.month, day.day)] ??
+      LinesPalette.of(context).day(0);
+
+  List<Widget> _optimizeUnderStops(BuildContext context, WidgetRef ref,
+      {required List<LocationModel> stops, required bool searching}) {
+    if (searching || ref.watch(allDaysModeProvider)) return const [];
+    final tripId =
+        ref.watch(realtimeActiveTripProvider.select((t) => t.valueOrNull?.id));
+    final day = ref.watch(selectedDateProvider);
+    final now = DateTime.now();
+    // A past day keeps its order; seeing its route again is in the header.
+    if (day.isBefore(DateTime(now.year, now.month, now.day))) return const [];
+    // View-only members cannot change the order (flow plan, step 3).
+    if (!(ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false)) {
+      return const [];
+    }
+    final out = <Widget>[];
+    final times = _dayTimes(ref);
+    var cardShown = false;
+    if (tripId != null && times != null) {
+      cardShown = OptimizeResultCard.showing(ref,
+              tripId: tripId, day: day, screen: 'map') !=
+          null;
+      out.add(OptimizeResultCard(
+        tripId: tripId,
+        day: day,
+        screen: 'map',
+        stays: times.stays,
+        startMinute: times.startMinute,
+        margin: const EdgeInsets.fromLTRB(4, 14, 4, 0),
+        color: _dayColor(context, ref, day),
+        onShare: () => ref.read(mapShareRouteRequestProvider.notifier).state++,
+      ));
+    }
+    if (!cardShown) {
+      final plan = ref.watch(selectedDayPlanProvider);
+      out.add(OptimizeDayButton(
+        day: day,
+        dayLabel: ref.watch(activeTripDayLabelerProvider)(day),
+        stopCount: stops.where((l) => !l.isAccommodation).length,
+        routed: plan?.routed ?? false,
+        joinedSince:
+            joinedSinceRouted(plan, [for (final l in stops) l.id]).length,
+        margin: const EdgeInsets.fromLTRB(4, 16, 4, 0),
+        onPressed: () => showPlanSheet(context, initial: PlanScope.day),
+        // The day's own route on the map can be taken off here (it left
+        // the layers sheet; a preview has its own Clear route on the map).
+        onClear: ref.watch(tripProvider.select(
+                (s) => s.optimizedRoute.isNotEmpty && !s.isRoutePreview))
+            ? () {
+                AnalyticsService.instance.routeCleared(preview: false);
+                ref.read(tripProvider.notifier).clearRouteByUser();
+              }
+            : null,
+        color: _dayColor(context, ref, day),
+      ));
+    }
+    return out;
+  }
+
+  /// A stop dropped on another stop of the day in the map's list: the
+  /// day's order changes for everyone on the trip, and a routed day is
+  /// drawn again along it.
+  Future<void> _reorderOnMap(
+    List<String> shown,
+    LocationModel moved,
+    LocationModel target, {
+    required bool after,
+    required DateTime day,
+  }) async {
+    final tripId = ref.read(realtimeActiveTripProvider).valueOrNull?.id;
+    if (tripId == null) return;
+    final repo = ref.read(dayPlanRepositoryProvider);
+    final saved = await saveDayReorder(
+      repo,
+      tripId: tripId,
+      day: day,
+      shown: shown,
+      movedId: moved.id,
+      targetId: target.id,
+      after: after,
+      screen: 'map',
+    );
+    if (saved == null || !mounted) return;
+    AppToast.success(
+      context,
+      'Moved ${moved.name}',
+      // Long enough to reach Undo (the 2 s default is gone first).
+      duration: const Duration(seconds: 6),
+      actionLabel: 'Undo',
+      onAction: () {
+        AppHaptics.light();
+        undoDayOrder(repo, tripId: tripId, day: day, source: 'reorder_toast');
+      },
+    );
+  }
+
   /// Filter field for the plan list. Scope follows the active tab: the
   /// selected day's stops, or every stop in the trip.
   Widget _buildPlanSearchField(BuildContext context) {
-    final theme = Theme.of(context);
+    final p = LinesPalette.of(context);
     final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: BorderSide(
-        color: theme.colorScheme.onSurface.withValues(alpha: 0.12),
-      ),
+      borderRadius: BorderRadius.circular(4),
+      borderSide: BorderSide(color: p.rule, width: 1.5),
     );
 
     return Padding(
@@ -1908,19 +2077,12 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                 );
               }
             },
-            style: theme.textTheme.bodyMedium,
+            style: LinesType.body(p.ink, size: 15),
             decoration: InputDecoration(
               isDense: true,
               hintText: 'Search places in this trip',
-              hintStyle: theme.textTheme.bodyMedium?.copyWith(
-                color:
-                    theme.textTheme.bodyMedium?.color?.withValues(alpha: 0.45),
-              ),
-              prefixIcon: Icon(
-                Icons.search_rounded,
-                size: 20,
-                color: theme.colorScheme.primary,
-              ),
+              hintStyle: LinesType.body(p.quiet, size: 15),
+              prefixIcon: Icon(Icons.search_rounded, size: 20, color: p.ink),
               prefixIconConstraints:
                   const BoxConstraints(minWidth: 40, minHeight: 40),
               suffixIcon: query.isEmpty
@@ -1935,15 +2097,14 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                       },
                     ),
               filled: true,
-              fillColor: theme.colorScheme.onSurface.withValues(alpha: 0.04),
+              fillColor: p.surface,
               contentPadding:
                   const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
               border: border,
               enabledBorder: border,
               focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide:
-                    BorderSide(color: theme.colorScheme.primary, width: 1.2),
+                borderRadius: BorderRadius.circular(4),
+                borderSide: BorderSide(color: p.actionLine, width: 2),
               ),
             ),
           );
@@ -1996,7 +2157,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                 title:
                     Text(l.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(l.scheduledDate == null
-                    ? 'Unscheduled'
+                    ? 'To sort'
                     : labeler(l.scheduledDate!)),
                 onTap: () {
                   final day = l.scheduledDate;
@@ -2010,6 +2171,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                     }
                     return;
                   }
+                  AppHaptics.tick();
                   ref.read(allDaysModeProvider.notifier).state = false;
                   ref.read(selectedDateProvider.notifier).state =
                       DateTime(day.year, day.month, day.day);
@@ -2035,66 +2197,106 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
 
   /// A past day's route, seen again: collapses the sheet onto the map and
   /// draws the day as it was optimized.
-  Widget _viewRouteButton(BuildContext context, WidgetRef ref, Color primary) {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [primary, primary.withValues(alpha: 0.8)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(24),
-          onTap: () {
-            ref
-                .read(TripBottomSheet.viewHistoricalRouteProvider.notifier)
-                .state = true;
-            final collapse = sheetController?.animateTo(
-              0.12,
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeInOut,
-            );
-            // Reset the list to the top after the sheet finishes
-            // collapsing; animating during collapse fights the shrinking
-            // viewport.
-            void resetScroll() {
-              if (_listScrollController.hasClients) {
-                _listScrollController.jumpTo(0);
-              }
-            }
+  Widget _viewRouteButton(BuildContext context, WidgetRef ref) {
+    final p = LinesPalette.of(context);
+    return OutlinedButton.icon(
+      key: const ValueKey('sheet-view-route'),
+      onPressed: () {
+        ref.read(TripBottomSheet.viewHistoricalRouteProvider.notifier).state =
+            true;
+        final collapse = sheetController?.animateTo(
+          _snapCollapsed,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeInOut,
+        );
+        // Reset the list to the top after the sheet finishes
+        // collapsing; animating during collapse fights the shrinking
+        // viewport.
+        void resetScroll() {
+          if (_listScrollController.hasClients) {
+            _listScrollController.jumpTo(0);
+          }
+        }
 
-            if (collapse != null) {
-              collapse.then((_) => resetScroll());
-            } else {
-              WidgetsBinding.instance
-                  .addPostFrameCallback((_) => resetScroll());
-            }
-          },
-          child: const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.visibility_outlined, color: Colors.white, size: 20),
-                SizedBox(width: 8),
-                Text(
-                  'View Route',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+        if (collapse != null) {
+          collapse.then((_) => resetScroll());
+        } else {
+          WidgetsBinding.instance.addPostFrameCallback((_) => resetScroll());
+        }
+      },
+      icon: const Icon(Icons.visibility_outlined, size: 18),
+      label: const Text('VIEW ROUTE'),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: p.ink,
+        minimumSize: const Size(0, 40),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        side: BorderSide(color: p.ink, width: 2),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+        textStyle: LinesType.button(p.ink, size: 14),
       ),
     );
+  }
+
+  /// The map day's times (flow plan, step 3), the same the trip page
+  /// heads the day with: the travel between the stops, the stay at each
+  /// place still to visit, and the start. Null for a point-to-point preview
+  /// and before a route is drawn.
+  ({Duration travel, Duration stays, int startMinute})? _dayTimes(
+      WidgetRef ref) {
+    final preview = ref.watch(tripProvider.select((s) => s.isRoutePreview));
+    final legs = ref.watch(tripProvider.select((s) => s.legDetails));
+    final drawn = ref
+        .watch(tripProvider.select((s) => s.optimizedLocationsForSelectedDate));
+    if (preview || legs.isEmpty) return null;
+    var travel = Duration.zero;
+    for (final leg in legs) {
+      final d = leg['duration'];
+      if (d is Duration) travel += d;
+    }
+    final remaining = drawn.where((l) => !l.isDone && !l.isSkipped).toList();
+    Duration stay(LocationModel l) =>
+        l.isAccommodation ? Duration.zero : l.stayDuration;
+    var stays =
+        remaining.fold<Duration>(Duration.zero, (sum, l) => sum + stay(l));
+    final plan = ref.watch(selectedDayPlanProvider);
+    final session = ref.watch(tripStartTimeOverrideProvider);
+    // Rebuilt by the pins' minute clock; the time itself is read fresh, the
+    // same the trip page reads.
+    ref.watch(pinClockProvider);
+    final day = ref.watch(selectedDateProvider);
+    final startMinute = dayStartMinute(
+      planStart: plan?.startMinute,
+      sessionStart: session == null ? null : session.hour * 60 + session.minute,
+      now: DateTime.now(),
+      day: day,
+      arrivalStart: arrivalDayStart(
+          ref.watch(realtimeActiveTripProvider).valueOrNull, day),
+    );
+    // Waiting for each first bus or train, and for stops held at a set
+    // time (flow plan, step 4), counts as part of the day, as on the list
+    // and the trip page.
+    final setTimes = ref.watch(daySetTimesProvider);
+    stays += dayWaits(
+      startMinute: startMinute,
+      day: day,
+      legSeconds: [
+        for (final leg in legs)
+          leg['duration'] is Duration
+              ? (leg['duration'] as Duration).inSeconds
+              : 0,
+      ],
+      legArrives: [for (final leg in legs) leg['toId'] as String?],
+      legDeparts: [for (final leg in legs) leg['departureTime'] as String?],
+      legWalkSeconds: [
+        for (final leg in legs)
+          walkBeforeFirstRide(leg['transitSteps'] as List?)
+      ],
+      stops: [
+        for (final l in remaining)
+          (id: l.id, stay: stay(l), setMinute: setTimes[l.id]),
+      ],
+    );
+    return (travel: travel, stays: stays, startMinute: startMinute);
   }
 
   String _formatDuration(Duration duration) {
@@ -2107,29 +2309,4 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
       return '${minutes}m';
     }
   }
-
-  String _formatDistance(double distanceInMeters) {
-    if (distanceInMeters < 1000) {
-      return '${distanceInMeters.toInt()}m';
-    } else {
-      final kilometers = distanceInMeters / 1000;
-      return '${kilometers.toStringAsFixed(1)}km';
-    }
-  }
-}
-
-/// Sheet-button glow in this sheet's visual language, via the shared
-/// [StaticGlow] (no animation — see that widget for the measurements).
-Widget _sheetStaticGlow({required Color glowColor, required Widget child}) {
-  return StaticGlow(
-    glowColor: glowColor,
-    shape: BoxShape.rectangle,
-    borderRadius: BorderRadius.circular(12),
-    minBlur: 6,
-    maxBlur: 24,
-    maxSpread: 3,
-    minAlpha: 0.25,
-    maxAlpha: 0.70,
-    child: child,
-  );
 }

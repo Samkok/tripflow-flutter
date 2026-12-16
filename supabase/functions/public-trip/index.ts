@@ -7,6 +7,12 @@
 // apps (behavioral residue + attribution), and the only CTA is "plan your
 // own" → the store listing.
 //
+// GET ?t={token}&format=json → the same itinerary as JSON, for the website's
+// own /t/ page. Supabase serves a function's HTML as text/plain on its
+// supabase.co address and a website rewrite passes that through, so the
+// HTML page showed raw code in browsers (checked live 2026-12-16). The
+// website page reads this instead. CORS: the website only.
+//
 // og:image uses the Google STATIC MAPS API — the URL itself is the image, no
 // server-side rendering. Requires the MAPS_STATIC_KEY secret (a key enabled
 // for the Static Maps API and safe to expose in URLs — restrict it to that
@@ -14,12 +20,30 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { buildItinerary } from "./itinerary.ts";
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL")!,
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
 );
 const MAPS_KEY = Deno.env.get("MAPS_STATIC_KEY") ?? "";
+
+const SITE_ORIGINS = new Set([
+  "https://voyza.xtremon.com",
+  "https://www.voyza.xtremon.com",
+]);
+
+function json(req: Request, body: unknown, status = 200): Response {
+  const origin = req.headers.get("origin") ?? "";
+  const headers: Record<string, string> = {
+    "content-type": "application/json; charset=utf-8",
+    // Same as the HTML page: short, so revoking a link reaches it soon.
+    "cache-control": "public, max-age=300",
+    "vary": "origin",
+  };
+  if (SITE_ORIGINS.has(origin)) headers["access-control-allow-origin"] = origin;
+  return new Response(JSON.stringify(body), { status, headers });
+}
 
 const APPSTORE_URL = "https://apps.apple.com/app/id6758559163";
 const PLAY_URL =
@@ -58,25 +82,27 @@ function notFound(): Response {
 }
 
 serve(async (req) => {
+  const url = new URL(req.url);
+  const asJson = url.searchParams.get("format") === "json";
+  const off = () => (asJson ? json(req, { ok: false }, 404) : notFound());
   try {
-    const url = new URL(req.url);
     const token = url.searchParams.get("t") ?? "";
     // Token shape gate before touching the DB.
-    if (!/^[0-9a-f]{32,80}$/.test(token)) return notFound();
+    if (!/^[0-9a-f]{32,80}$/.test(token)) return off();
 
     const { data: share } = await supabase
       .from("trip_shares")
       .select("trip_id, revoked_at")
       .eq("token", token)
       .maybeSingle();
-    if (!share || share.revoked_at) return notFound();
+    if (!share || share.revoked_at) return off();
 
     const { data: trip } = await supabase
       .from("trips")
-      .select("id, name, start_date, end_date, country_code")
+      .select("id, name, start_date, end_date, country_code, dates_tbd")
       .eq("id", share.trip_id)
       .maybeSingle();
-    if (!trip) return notFound();
+    if (!trip) return off();
 
     const { data: locations } = await supabase
       .from("locations")
@@ -92,6 +118,14 @@ serve(async (req) => {
     const ogImage = staticMapUrl(
       stops.map((s) => ({ lat: s.lat as number, lng: s.lng as number })),
     );
+
+    if (asJson) {
+      return json(req, {
+        ok: true,
+        ...buildItinerary(trip, stops),
+        map_url: ogImage,
+      });
+    }
 
     // Group stops by day for the list.
     const byDay = new Map<string, string[]>();
@@ -150,6 +184,6 @@ ${ogImage ? `<meta property="og:image" content="${esc(ogImage)}">` : ""}
     });
   } catch (e) {
     console.error("public-trip error:", e);
-    return notFound();
+    return off();
   }
 });

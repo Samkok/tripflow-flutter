@@ -457,7 +457,7 @@ void main() {
     }
 
     bool switchOn(WidgetTester tester, String key) =>
-        tester.widget<SwitchListTile>(find.byKey(ValueKey(key))).value;
+        tester.widget<Switch>(find.byKey(ValueKey(key))).value;
 
     testWidgets('show what is in force and move independently', (tester) async {
       final service = (await tester.runAsync(() async {

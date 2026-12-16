@@ -70,6 +70,8 @@ dependencies:
   firebase_analytics: ^11.3.3
   firebase_messaging: ^15.0.0
   flutter_local_notifications: ^18.0.0
+  # Morning reminders on trip days are scheduled for a moment in time.
+  timezone: ^0.10.1
 
   # Performance monitoring — auto-traces cold start, slow frames, and
   # frozen frames so we can quantify the ANR reduction release-over-release.
@@ -98,6 +100,16 @@ dev_dependencies:
   hive_generator: ^2.0.1
   flutter_launcher_icons: ^0.14.1
 
+# Our own copies of the map plugin's Android and iOS parts, with one change:
+# taps on Google's own places (shops, temples, stations) are passed to Dart.
+# See third_party/README.md. Remove these when google_maps_flutter ships
+# the same callback.
+dependency_overrides:
+  google_maps_flutter_android:
+    path: third_party/google_maps_flutter_android
+  google_maps_flutter_ios:
+    path: third_party/google_maps_flutter_ios
+
 flutter:
   uses-material-design: true
 
@@ -108,6 +120,24 @@ flutter:
     - assets/map_styles/
     # Roboto (Apache 2.0, from the Flutter SDK) — embedded in exported PDFs.
     - assets/fonts/
+
+  # Typefaces of the Lines look (docs/redesign): Barlow for text, Barlow
+  # Condensed for headings and numbers. SIL Open Font Licence; the licence
+  # text sits beside them.
+  fonts:
+    - family: Barlow
+      fonts:
+        - asset: assets/fonts/barlow/Barlow-Regular.ttf
+        - asset: assets/fonts/barlow/Barlow-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/barlow/Barlow-SemiBold.ttf
+          weight: 600
+    - family: Barlow Condensed
+      fonts:
+        - asset: assets/fonts/barlow/BarlowCondensed-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/barlow/BarlowCondensed-Bold.ttf
+          weight: 700
 
 # App icon: the F3d "You are here" logo (marketing/brand/logo-2026-11/final-f3d,
 # chosen 2026-11-29). assets/icon/ is only read by this generator, not

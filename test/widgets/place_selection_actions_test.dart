@@ -22,7 +22,9 @@ class _Trips extends FakeTripNotifier {
       removedFromDay.add((ids, day));
 
   @override
-  Future<void> markLocationsAsDone(Set<String> ids) async => done.add(ids);
+  Future<void> markLocationsAsDone(Set<String> ids,
+          {String source = 'card'}) async =>
+      done.add(ids);
 
   @override
   Future<void> skipMultipleLocations(Set<String> ids) async => skipped.add(ids);

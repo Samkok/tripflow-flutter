@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../screens/login_screen.dart';
 import '../screens/signup_screen.dart';
-import 'rotating_globe_background.dart';
+import '../core/lines.dart';
 
 /// The two faces of the account screens.
 enum AuthMode { signIn, signUp }
@@ -47,8 +47,9 @@ abstract final class AuthRoutes {
   }
 }
 
-/// The page both account screens share: the globe, a close button, the
-/// VoyZa tile with a title and one line, the Sign in / Create account
+/// The page both account screens share (Lines board "B · Sign in"): a
+/// back or close button with the three-stop route mark across from it, the
+/// title in capitals with one line under it, the Sign in / Create account
 /// switch, then the screen's own content. Kept to a phone column on
 /// tablets.
 class AuthScaffold extends StatelessWidget {
@@ -71,123 +72,120 @@ class AuthScaffold extends StatelessWidget {
   final bool switchEnabled;
   final List<Widget> children;
 
-  /// Links, ticks and focus rings on these pages. The app's cyan is too
-  /// pale for text on white (under 2:1), so light mode uses a deeper blue
-  /// from the logo; the main button keeps the cyan.
-  static const _lightAccent = Color(0xFF1569C7);
-
   @override
   Widget build(BuildContext context) {
-    final base = Theme.of(context);
-    final theme = base.brightness == Brightness.light
-        ? base.copyWith(
-            colorScheme: base.colorScheme.copyWith(primary: _lightAccent))
-        : base;
-    return Theme(data: theme, child: _page(context, theme));
-  }
-
-  Widget _page(BuildContext context, ThemeData theme) {
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: ColoredBox(
-            color: theme.scaffoldBackgroundColor,
-            child: const RotatingGlobeBackground(),
-          ),
-        ),
-        Scaffold(
-          backgroundColor: Colors.transparent,
-          // Tap outside a field to close the keyboard. Translucent so the
-          // fields and buttons still get their own taps first.
-          body: GestureDetector(
-            onTap: () => FocusScope.of(context).unfocus(),
-            behavior: HitTestBehavior.translucent,
-            child: SafeArea(
-              child: Stack(
-                children: [
-                  Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 440),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const Center(child: _BrandTile()),
-                            const SizedBox(height: 16),
-                            Text(
-                              title,
-                              key: const Key('auth-title'),
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.headlineMedium?.copyWith(
-                                fontSize: 28,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.4,
-                                color: theme.colorScheme.onSurface,
-                              ),
+    final p = LinesPalette.of(context);
+    // Opened over another screen: back. The first screen of the app: a
+    // close that continues as a guest.
+    final canPop = ModalRoute.of(context)?.canPop ?? false;
+    return Scaffold(
+      backgroundColor: p.surface,
+      // Tap outside a field to close the keyboard. Translucent so the
+      // fields and buttons still get their own taps first.
+      body: GestureDetector(
+        onTap: () => FocusScope.of(context).unfocus(),
+        behavior: HitTestBehavior.translucent,
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Transform.translate(
+                          offset: const Offset(-10, 0),
+                          child: IconButton(
+                            icon: Icon(
+                              canPop
+                                  ? Icons.arrow_back_rounded
+                                  : Icons.close_rounded,
+                              color: p.ink,
                             ),
-                            const SizedBox(height: 6),
-                            Text(
-                              subtitle,
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.bodyLarge?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                                height: 1.35,
-                              ),
-                            ),
-                            const SizedBox(height: 20),
-                            AuthModeSwitch(
-                              mode: mode,
-                              enabled: switchEnabled,
-                              onSwitch: (to) =>
-                                  AuthRoutes.switchTo(context, to),
-                            ),
-                            const SizedBox(height: 20),
-                            ...children,
-                          ],
+                            tooltip: closeTooltip,
+                            onPressed: onClose,
+                          ),
                         ),
-                      ),
+                        const Spacer(),
+                        const AuthRouteMark(),
+                      ],
                     ),
-                  ),
-                  Positioned(
-                    top: 4,
-                    right: 4,
-                    child: IconButton(
-                      icon: const Icon(Icons.close_rounded),
-                      tooltip: closeTooltip,
-                      onPressed: onClose,
+                    const SizedBox(height: 14),
+                    Text(
+                      title.toUpperCase(),
+                      key: const Key('auth-title'),
+                      style: LinesType.title(p.ink, size: 44),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 8),
+                    Text(subtitle, style: LinesType.body(p.quiet, size: 15)),
+                    const SizedBox(height: 18),
+                    AuthModeSwitch(
+                      mode: mode,
+                      enabled: switchEnabled,
+                      onSwitch: (to) => AuthRoutes.switchTo(context, to),
+                    ),
+                    const SizedBox(height: 18),
+                    ...children,
+                  ],
+                ),
               ),
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 }
 
-/// The VoyZa app tile, lifted on a soft glow of its own blue.
-class _BrandTile extends StatelessWidget {
-  const _BrandTile();
+/// Three stops on a line, the last one filled: the app's route, small, as
+/// the account pages' mark.
+class AuthRouteMark extends StatelessWidget {
+  const AuthRouteMark({super.key});
+
+  static const _dot = 26.0;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 64,
-      height: 64,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(15),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1978DF).withValues(alpha: 0.35),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
+    final p = LinesPalette.of(context);
+    Widget stop(int n) {
+      final last = n == 3;
+      return Container(
+        width: _dot,
+        height: _dot,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: last ? p.ink : p.surface,
+          border: Border.all(color: last ? p.ink : p.actionLine, width: 3),
+        ),
+        child: Text('$n',
+            style:
+                LinesType.heading(last ? p.surface : p.actionText, size: 14)),
+      );
+    }
+
+    return ExcludeSemantics(
+      child: SizedBox(
+        width: 150,
+        height: _dot,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Positioned(
+              left: 6,
+              right: 6,
+              child: Container(height: 4, color: p.actionLine),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [stop(1), stop(2), stop(3)],
+            ),
+          ],
+        ),
       ),
-      child: Image.asset('assets/images/logo.png', width: 64, height: 64),
     );
   }
 }
@@ -225,10 +223,7 @@ class _AuthModeSwitchState extends State<AuthModeSwitch> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final track = theme.colorScheme.onSurface.withValues(alpha: 0.07);
-    final thumb = dark ? const Color(0xFF33435A) : Colors.white;
+    final p = LinesPalette.of(context);
 
     Widget label(AuthMode m, String text) {
       final selected = _shown == m;
@@ -240,17 +235,22 @@ class _AuthModeSwitchState extends State<AuthModeSwitch> {
             key: Key('auth-switch-${m.name}'),
             behavior: HitTestBehavior.opaque,
             onTap: () => _tap(m),
-            child: Center(
-              child: AnimatedDefaultTextStyle(
-                duration: _slide,
-                style: theme.textTheme.titleSmall!.copyWith(
-                  fontSize: 15,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                  color: selected
-                      ? theme.colorScheme.onSurface
-                      : theme.colorScheme.onSurfaceVariant,
-                ),
-                child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
+            child: AnimatedContainer(
+              duration: _slide,
+              curve: Curves.easeOut,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: selected ? p.action : p.surface,
+                border: m == AuthMode.signUp
+                    ? Border(left: BorderSide(color: p.ink, width: 2))
+                    : null,
+              ),
+              child: Text(
+                text.toUpperCase(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style:
+                    LinesType.button(selected ? p.onAction : p.ink, size: 17),
               ),
             ),
           ),
@@ -261,45 +261,17 @@ class _AuthModeSwitchState extends State<AuthModeSwitch> {
     return Opacity(
       opacity: widget.enabled ? 1 : 0.6,
       child: Container(
-        height: 48,
-        padding: const EdgeInsets.all(4),
+        height: 44,
         decoration: BoxDecoration(
-          color: track,
-          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: p.ink, width: 2),
+          borderRadius: BorderRadius.circular(4),
         ),
-        child: Stack(
+        clipBehavior: Clip.antiAlias,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            AnimatedAlign(
-              duration: _slide,
-              curve: Curves.easeOutCubic,
-              alignment: _shown == AuthMode.signIn
-                  ? Alignment.centerLeft
-                  : Alignment.centerRight,
-              child: FractionallySizedBox(
-                widthFactor: 0.5,
-                heightFactor: 1,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: thumb,
-                    borderRadius: BorderRadius.circular(10),
-                    boxShadow: [
-                      BoxShadow(
-                        color:
-                            Colors.black.withValues(alpha: dark ? 0.25 : 0.08),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            Row(
-              children: [
-                label(AuthMode.signIn, 'Sign in'),
-                label(AuthMode.signUp, 'Create account'),
-              ],
-            ),
+            label(AuthMode.signIn, 'Sign in'),
+            label(AuthMode.signUp, 'Create account'),
           ],
         ),
       ),
@@ -315,23 +287,16 @@ class AuthDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final line = theme.colorScheme.onSurface.withValues(alpha: 0.12);
+    final p = LinesPalette.of(context);
     return Row(
       children: [
-        Expanded(child: Divider(color: line, height: 1)),
+        Expanded(child: Container(height: 1, color: p.rule)),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Text(
-            text,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.2,
-            ),
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Text(text.toUpperCase(),
+              style: LinesType.eyebrow(p.quiet, size: 12)),
         ),
-        Expanded(child: Divider(color: line, height: 1)),
+        Expanded(child: Container(height: 1, color: p.rule)),
       ],
     );
   }
@@ -352,25 +317,26 @@ class AuthPrimaryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
     return SizedBox(
       height: 52,
       child: ElevatedButton(
         onPressed: loading ? null : onPressed,
         style: ElevatedButton.styleFrom(
           elevation: 0,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          textStyle: Theme.of(context)
-              .textTheme
-              .titleMedium
-              ?.copyWith(fontSize: 16, fontWeight: FontWeight.w700),
+          backgroundColor: p.action,
+          foregroundColor: p.onAction,
+          disabledBackgroundColor: p.action.withValues(alpha: 0.7),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
         ),
         child: loading
-            ? const SizedBox.square(
+            ? SizedBox.square(
                 dimension: 22,
-                child: CircularProgressIndicator(strokeWidth: 2.5),
+                child: CircularProgressIndicator(
+                    strokeWidth: 2.5, color: p.onAction),
               )
-            : Text(label),
+            : Text(label.toUpperCase(),
+                style: LinesType.button(p.onAction, size: 18)),
       ),
     );
   }
@@ -387,32 +353,27 @@ class AuthProgress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final primary = theme.colorScheme.primary;
+    final p = LinesPalette.of(context);
     return Padding(
       padding: const EdgeInsets.only(top: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(3),
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(end: progress),
-              duration: const Duration(milliseconds: 350),
-              builder: (_, v, __) => LinearProgressIndicator(
-                value: v,
-                minHeight: 5,
-                color: primary,
-                backgroundColor: primary.withValues(alpha: 0.15),
-              ),
+          TweenAnimationBuilder<double>(
+            tween: Tween(end: progress),
+            duration: const Duration(milliseconds: 350),
+            builder: (_, v, __) => LinearProgressIndicator(
+              value: v,
+              minHeight: 4,
+              color: p.actionLine,
+              backgroundColor: p.rule,
             ),
           ),
           const SizedBox(height: 6),
           Text(
             stage,
             textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall
-                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            style: LinesType.body(p.quiet, size: 13),
           ),
         ],
       ),

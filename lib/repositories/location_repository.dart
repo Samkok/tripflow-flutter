@@ -357,8 +357,16 @@ class LocationRepository {
           updatedLocation.copyWith(isSkipped: updates['is_skipped'] as bool);
     }
     if (updates.containsKey('is_done')) {
-      updatedLocation =
-          updatedLocation.copyWith(isDone: updates['is_done'] as bool);
+      // The visit time rides with the tick: stamped when a stop turns
+      // visited (an explicit 'done_at' wins, e.g. a time picked by hand),
+      // kept when it already was, cleared on un-marking.
+      final done = updates['is_done'] as bool;
+      final DateTime? at = !done
+          ? null
+          : updates['done_at'] as DateTime? ??
+              (updatedLocation.isDone ? updatedLocation.doneAt : null) ??
+              DateTime.now();
+      updatedLocation = updatedLocation.copyWith(isDone: done, doneAt: at);
     }
     if (updates.containsKey('is_accommodation')) {
       updatedLocation = updatedLocation.copyWith(

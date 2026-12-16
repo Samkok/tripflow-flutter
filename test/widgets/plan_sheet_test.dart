@@ -67,31 +67,70 @@ Future<void> _open(
 }
 
 void main() {
-  testWidgets('opens on Whole trip when asked, with the Auto-plan body',
+  testWidgets('Sort into days is its own sheet, with the Auto-plan body',
       (tester) async {
     await _open(tester, initial: PlanScope.trip);
-    expect(find.text('Plan'), findsOneWidget);
-    expect(find.text('Whole trip'), findsOneWidget);
+    expect(find.text('SORT INTO DAYS'), findsOneWidget);
+    // The word "Plan" as a name, and the day/trip switch, are gone.
+    expect(find.text('Plan'), findsNothing);
+    expect(find.text('This day'), findsNothing);
     expect(find.text('Arrival and departure'), findsOneWidget);
     expect(find.text('TRAVEL STYLE'), findsNothing);
   });
 
-  testWidgets('This day shows the day planner with Optimize ready',
+  testWidgets('Optimize asks start and end; the rest is behind More options',
       (tester) async {
-    await _open(tester, initial: PlanScope.trip);
-    await tester.tap(find.text('This day'));
+    await _open(tester);
+    // Named after the day, with its number (board App-07).
+    expect(find.text('OPTIMIZE DAY 1'), findsOneWidget);
+    expect(find.text('Whole trip'), findsNothing);
+    expect(find.text('OPTIMIZE'), findsOneWidget);
+    expect(find.text('Arrival and departure'), findsNothing);
+    // Start and end come filled in, one box each.
+    expect(
+        find.descendant(
+            of: find.byKey(const Key('day-plan-start')),
+            matching: find.text('Place 0')),
+        findsOneWidget);
+    expect(
+        find.textContaining('A stop on this day · leave at'), findsOneWidget);
+    expect(find.text('Where the route ends'), findsOneWidget);
+    expect(find.text('ACTIVE STOPS · 9'), findsNothing);
+    // Start time, travel style and max walk wait behind More options,
+    // summed up in one line.
+    expect(find.text('TRAVEL STYLE'), findsNothing);
+    expect(find.text('MORE OPTIONS'), findsOneWidget);
+    expect(find.textContaining('Start 9:00 AM · Auto'), findsOneWidget);
+    await tester.tap(find.text('MORE OPTIONS'));
     await tester.pumpAndSettle();
     expect(find.text('TRAVEL STYLE'), findsOneWidget);
-    expect(find.text('Optimize'), findsOneWidget);
-    expect(find.text('Arrival and departure'), findsNothing);
-    // A first optimize folds the start/end tiles behind one line.
-    expect(find.text('Starts at Place 0 · Ends where the route does'),
-        findsOneWidget);
-    expect(find.text('ACTIVE STOPS'), findsNothing);
-    await tester.tap(find.text('Start and end'));
+    expect(find.text('MAX WALK BETWEEN STOPS'), findsOneWidget);
+    expect(find.text('START AT'), findsOneWidget);
+    // The START box opens the start choices, the END box the end ones.
+    await tester.tap(find.byKey(const Key('day-plan-start')));
     await tester.pumpAndSettle();
     expect(find.text('ACTIVE STOPS'), findsOneWidget);
+    expect(find.text('END THE DAY AT'), findsNothing);
+    await tester.tap(find.text('Place 3').first);
+    await tester.pumpAndSettle();
+    // Picking a start folds the choices away again.
+    expect(find.text('ACTIVE STOPS'), findsNothing);
+    expect(
+        find.descendant(
+            of: find.byKey(const Key('day-plan-start')),
+            matching: find.text('Place 3')),
+        findsOneWidget);
+    await tester.tap(find.byKey(const Key('day-plan-end')));
+    await tester.pumpAndSettle();
     expect(find.text('END THE DAY AT'), findsOneWidget);
+    await tester.tap(find.text('Place 5'));
+    await tester.pumpAndSettle();
+    expect(
+        find.descendant(
+            of: find.byKey(const Key('day-plan-end')),
+            matching: find.text('Place 5')),
+        findsOneWidget);
+    expect(find.text('The last stop'), findsOneWidget);
   });
 
   testWidgets('All days mode asks for a day first', (tester) async {

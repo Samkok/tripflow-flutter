@@ -1,12 +1,12 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
-import '../core/theme.dart';
+import '../core/haptics.dart';
+import '../core/lines.dart';
 import '../models/saved_location.dart';
 import '../models/trip.dart';
 import '../providers/local_active_trip_provider.dart';
@@ -14,13 +14,14 @@ import '../providers/location_provider.dart';
 import '../providers/map_ui_state_provider.dart';
 import '../providers/nearby_radius_provider.dart';
 import '../providers/paginated_search_provider.dart';
-import '../providers/trip_collaborator_provider.dart';
 import '../providers/trip_provider.dart';
+import '../providers/trip_suggestions_provider.dart';
 import '../services/analytics_service.dart';
 import '../services/location_add_service.dart';
 import '../services/places_gateway.dart';
 import '../services/places_service.dart';
 import '../services/subscription_limit_service.dart';
+import '../utils/countries.dart';
 import '../utils/same_day_place_guard.dart';
 import '../utils/trip_day_labels.dart';
 import '../utils/trip_dates.dart';
@@ -30,44 +31,50 @@ import 'nearby_places_picker_sheet.dart';
 /// The three ways to name a place.
 enum AddPlaceSegment { search, nearby, paste }
 
-/// THE way to add a place, from every door: the map's search bar, the trip
-/// page's button, a day's "+", the map long-press, the accommodation
-/// prompt. Bound to one [trip] (null on a trip-less map: loose places) and
-/// one [day], shown in the header so the person always knows where the
-/// place will land. With a trip, the header also offers "No trip": the
-/// place is saved without one, dated today, and shows on the map's "No
-/// trip" view. Stays open after an add for the next one.
+/// "Add a place" (flow plan 4.3): THE way to add a place, from every door
+/// (the trip page, a day, "To sort", the map's search bar and long hold,
+/// the accommodation prompt). Bound to one [trip] (null on a trip-less
+/// map: loose places) and to where the place lands: [day], or "To sort"
+/// when [day] is null on a trip. The chip in the header shows that place
+/// and can change it; a trip's chip also offers "No trip".
+///
+/// Search, tap, done: a toast confirms with "Change" and "Undo"; the
+/// results stay, the row says "Added", ready for the next place. No tag step (the tag comes from
+/// Google's place types). At the free limit the sheet still opens and says
+/// so; the paywall comes on the add itself. On a traveller's first trip the
+/// sheet suggests famous sights of the destination. [onSeeOnMap]: once a
+/// place went onto a day, a "See them on the map" button hands that day on.
 Future<void> showAddPlaceSheet(
   BuildContext context, {
   required Trip? trip,
-  required DateTime day,
+  required DateTime? day,
   AddPlaceSegment initial = AddPlaceSegment.search,
   LatLng? nearbyCenter,
   String? nearbyCenterLabel,
-}) async {
-  // Free places used up and no Pro: ask before the sheet opens, so nobody
-  // searches for a place they cannot save. A member who may only view the
-  // trip skips the question; the sheet itself tells them why they can't add.
-  final container = ProviderScope.containerOf(context, listen: false);
-  final viewOnly = trip != null &&
-      container.read(hasWriteAccessProvider(trip.id)).valueOrNull == false;
-  if (!viewOnly) {
-    final ok = await SubscriptionLimitService.ensureCanAdd(context);
-    if (!ok || !context.mounted) return;
-  }
+  double? nearbyRadius,
+  void Function(DateTime day)? onSeeOnMap,
+}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    barrierColor: AppTheme.sheetBarrierColor(context),
     builder: (_) => AddPlaceSheet(
       trip: trip,
       day: day,
       initial: initial,
       nearbyCenter: nearbyCenter,
       nearbyCenterLabel: nearbyCenterLabel,
+      nearbyRadius: nearbyRadius,
+      onSeeOnMap: onSeeOnMap,
     ),
   );
+}
+
+/// Where a place lands: a day of [trip], "To sort" ([trip] set, [day]
+/// null), or no trip ([trip] null, dated [day]).
+class AddPlaceTarget {
+  const AddPlaceTarget(this.trip, this.day);
+  final Trip? trip;
+  final DateTime? day;
 }
 
 class AddPlaceSheet extends ConsumerStatefulWidget {
@@ -78,16 +85,28 @@ class AddPlaceSheet extends ConsumerStatefulWidget {
     this.initial = AddPlaceSegment.search,
     this.nearbyCenter,
     this.nearbyCenterLabel,
+    this.nearbyRadius,
+    this.onSeeOnMap,
   });
 
   final Trip? trip;
-  final DateTime day;
+
+  /// The day places land on; null on a trip = "To sort". Without a trip a
+  /// null day means today.
+  final DateTime? day;
   final AddPlaceSegment initial;
 
   /// Where "Nearby" looks around. Null: the day's first stop, else the
   /// middle of the map, else the device.
   final LatLng? nearbyCenter;
   final String? nearbyCenterLabel;
+
+  /// The Nearby radius for this opening (an area's circle), in metres;
+  /// null uses the remembered one. Not remembered itself.
+  final double? nearbyRadius;
+
+  /// "See them on the map", with the day the last place went to.
+  final void Function(DateTime day)? onSeeOnMap;
 
   @override
   ConsumerState<AddPlaceSheet> createState() => _AddPlaceSheetState();
@@ -109,21 +128,25 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
   /// state is app-lifetime, so clearing it after unmount is safe.
   late final PaginatedSearchNotifier _search;
 
-  /// Where the next place goes: the bound trip, or no trip (switchable in
-  /// the header when the sheet was opened for a trip).
+  /// Where the next place goes (the chip in the header).
   late Trip? _target = widget.trip;
-  late DateTime _day = widget.day;
+  late DateTime? _day = widget.trip == null
+      ? dayKey(widget.day ?? DateTime.now())
+      : (widget.day == null ? null : dayKey(widget.day!));
 
   /// Places saved while the sheet was open, for the close event.
   int _addedCount = 0;
 
+  /// Google place ids added while the sheet was open: their rows say
+  /// "Added".
+  final _addedPlaceIds = <String>{};
+
+  /// The day of the trip the last place went onto, for "See them on the
+  /// map"; null until one did.
+  DateTime? _lastDay;
+
   Trip? get _trip => _target;
   PlacesGateway get _places => ref.read(placesGatewayProvider);
-  String get _dayLabel => DayLabeler.forTrip(_trip)(_day);
-
-  /// "to Tokyo" / "without a trip", for the success toasts.
-  String get _addedWhere =>
-      _trip == null ? 'without a trip' : 'to ${_trip!.name}';
 
   @override
   void initState() {
@@ -151,39 +174,108 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
     super.dispose();
   }
 
-  // ── Shared checks ────────────────────────────────────────────────────
+  // ── Where it lands ──────────────────────────────────────────────────
 
-  Future<bool> _canWrite() async {
-    final trip = _trip;
-    if (trip == null) return true;
-    try {
-      return await ref.read(hasWriteAccessProvider(trip.id).future);
-    } catch (_) {
-      return true; // unknown offline: the server's rules decide
-    }
+  /// 1-based number of [day] in [trip]; null when it is outside the trip
+  /// or the trip has no start.
+  static int? _dayNumber(Trip? trip, DateTime day) {
+    final start = trip?.startDate;
+    if (start == null) return null;
+    final n = tripDayNumber(start, day);
+    final end = trip!.endDate;
+    if (n < 1) return null;
+    if (end != null && dayKey(day).isAfter(dayKey(end))) return null;
+    return n;
   }
 
-  void _refuseWrite() => AppToast.warning(
-      context, 'You don\'t have permission to add locations to this trip.');
+  /// "Day 3", "To sort", "No trip". A day outside the trip reads as its
+  /// date.
+  static String whereLabel(Trip? trip, DateTime? day) {
+    if (trip == null) return 'No trip';
+    if (day == null) return 'To sort';
+    final n = _dayNumber(trip, day);
+    return n != null ? 'Day $n' : DayLabeler.forTrip(trip)(day);
+  }
 
-  /// The rows of this trip (or the loose places) planned on the day.
+  String get _where => whereLabel(_trip, _day);
+
+  /// The day the next place is written on: null = "To sort".
+  DateTime? get _dayForAdd =>
+      _trip == null ? (_day ?? dayKey(DateTime.now())) : _day;
+
+  /// The choices of the chip and of "Change": "To sort", each day of the
+  /// trip (and the current day when it lies outside), and "No trip".
+  List<AddPlaceTarget> _choices() {
+    final trip = widget.trip;
+    if (trip == null) return const [];
+    final out = <AddPlaceTarget>[AddPlaceTarget(trip, null)];
+    final start = trip.startDate;
+    if (start != null) {
+      final first = dayKey(start);
+      final last = dayKey(trip.endDate ?? start);
+      final count = (daySpanDays(first, last) + 1).clamp(1, 60);
+      for (var i = 0; i < count; i++) {
+        out.add(AddPlaceTarget(trip, shiftTripDay(first, i)));
+      }
+    }
+    final current = _target == null ? null : _day;
+    if (current != null &&
+        !out.any((t) => t.day != null && dayKey(t.day!) == current)) {
+      out.add(AddPlaceTarget(trip, current));
+    }
+    out.add(AddPlaceTarget(null, dayKey(DateTime.now())));
+    return out;
+  }
+
+  /// "Day 3 · Wed 16 Apr" on a dated trip, "Day 3" on an undated one.
+  String _choiceLabel(AddPlaceTarget t) {
+    final label = whereLabel(t.trip, t.day);
+    final trip = t.trip;
+    final day = t.day;
+    if (trip == null || day == null || trip.isUndated) return label;
+    if (_dayNumber(trip, day) == null) return label;
+    return '$label · ${DayLabeler.forTrip(trip)(day, pattern: 'EEE d MMM')}';
+  }
+
+  void _setTarget(AddPlaceTarget t) {
+    final countryChanged = t.trip?.countryCode != _target?.countryCode;
+    AppHaptics.tick();
+    setState(() {
+      _target = t.trip;
+      _day = t.day == null ? null : dayKey(t.day!);
+    });
+    // Results lean to the target's country: ask again for the new one.
+    final query = _searchController.text;
+    if (countryChanged && query.isNotEmpty) _onSearchChanged(query);
+  }
+
+  // ── Shared checks ────────────────────────────────────────────────────
+
+  /// The rows already where the next place lands: the day's (scheduled on
+  /// it), or "To sort" (no day).
   Iterable<SavedLocation> _rowsOnDay() {
-    final day = dayKey(_day);
     final all =
         ref.read(savedLocationsProvider).valueOrNull ?? const <SavedLocation>[];
+    final day = _dayForAdd;
+    if (day == null) {
+      return all.where((l) => l.tripId == _trip?.id && l.scheduledDate == null);
+    }
+    final key = dayKey(day);
     return all.where((l) =>
         l.tripId == _trip?.id &&
         l.scheduledDate != null &&
-        l.isActiveOnDate(day));
+        l.isActiveOnDate(key));
   }
 
-  /// Same-day duplicate rule, run before paying for Place Details.
+  /// Same-day duplicate rule, run before paying for Place Details. "To
+  /// sort" has no such rule (the same place may wait there twice).
   bool _isAlreadyOnDay({
     String? placeId,
     String? name,
     double? lat,
     double? lng,
   }) {
+    if (_dayForAdd == null) return false;
     final hasId = placeId != null && placeId.isNotEmpty;
     final hasName = name != null && name.isNotEmpty;
     if (!hasId && !hasName) return false;
@@ -202,23 +294,146 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
   }
 
   void _toastDuplicate(String name) =>
-      AppToast.warning(context, '"$name" is already planned for $_dayLabel');
+      AppToast.warning(context, '"$name" is already planned for $_where');
 
-  Future<bool> _add(PlaceDetails details,
+  /// Writes one place where the chip says, through the app's one add path.
+  Future<SavedLocation?> _add(PlaceDetails details,
       {String? tag,
       bool tagConfirmed = false,
-      bool skipLimitCheck = false}) async {
-    final added = await LocationAddService(ref).addPlace(
+      bool skipLimitCheck = false,
+      String? alsoPlaceId}) async {
+    final row = await LocationAddService(ref).addPlaceRow(
       context,
       details,
       trip: _trip,
-      day: _day,
+      day: _dayForAdd,
       tag: tag,
       tagConfirmed: tagConfirmed,
       skipLimitCheck: skipLimitCheck,
     );
-    if (added) _addedCount++;
-    return added;
+    if (row == null) return null;
+    _addedCount++;
+    AppHaptics.light();
+    if (mounted) {
+      setState(() {
+        if (details.placeId != null) _addedPlaceIds.add(details.placeId!);
+        if (alsoPlaceId != null) _addedPlaceIds.add(alsoPlaceId);
+        if (_trip != null && row.scheduledDate != null) {
+          _lastDay = dayKey(row.scheduledDate!);
+        }
+      });
+    }
+    return row;
+  }
+
+  // ── After an add: the toast, Change, Undo ────────────────────────────
+
+  /// "Fushimi Inari Taisha added to Day 3", with "Change" (another day,
+  /// "To sort") and "Undo". Works after the sheet has closed too: it holds
+  /// the container and the root overlay, not this sheet.
+  void _toastAdded(List<SavedLocation> rows, String what) {
+    if (rows.isEmpty) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final host = Navigator.of(context, rootNavigator: true).overlay!.context;
+    final trip = _trip;
+    final hidden = trip == null && ref.read(localActiveTripIdProvider) != null;
+    final message = trip == null
+        ? (hidden
+            ? '$what saved without a trip. To see it, tap the trip name on '
+                'the map and pick No trip.'
+            : '$what saved without a trip')
+        // "Day 1" stays on one line.
+        : '$what added to ${_where.replaceAll(' ', '\u00A0')}';
+    void undo() => _undoAdd(container, host, rows, what);
+    AppToast.success(
+      context,
+      message,
+      duration: const Duration(seconds: 6),
+      actionLabel: trip == null ? 'Undo' : 'Change',
+      onAction: trip == null
+          ? undo
+          : () => _changeDay(container, host, trip, rows, what),
+      secondLabel: trip == null ? null : 'Undo',
+      onSecond: trip == null ? null : undo,
+    );
+  }
+
+  Future<void> _undoAdd(ProviderContainer container, BuildContext host,
+      List<SavedLocation> rows, String what) async {
+    final repo = container.read(locationRepositoryProvider);
+    for (final row in rows) {
+      await repo.deleteLocation(row.id);
+    }
+    _routeIsStale(container, rows.first.tripId);
+    AppHaptics.light();
+    if (mounted) {
+      setState(() {
+        for (final row in rows) {
+          _addedPlaceIds.remove(row.placeId);
+        }
+      });
+    }
+    if (host.mounted) AppToast.info(host, 'Removed $what');
+  }
+
+  Future<void> _changeDay(ProviderContainer container, BuildContext host,
+      Trip trip, List<SavedLocation> rows, String what) async {
+    final choice = await showModalBottomSheet<AddPlaceTarget>(
+      context: host,
+      builder: (ctx) => _MoveToSheet(
+        title: 'Move $what to',
+        choices: [
+          for (final c in _choices())
+            if (c.trip != null) (target: c, label: _choiceLabel(c)),
+        ],
+        current: rows.first.scheduledDate == null
+            ? null
+            : dayKey(rows.first.scheduledDate!),
+      ),
+    );
+    if (choice == null) return;
+    final day = choice.day == null ? null : dayKey(choice.day!);
+    final all = container.read(savedLocationsProvider).valueOrNull ??
+        const <SavedLocation>[];
+    final repo = container.read(locationRepositoryProvider);
+    var moved = 0;
+    for (final row in rows) {
+      if (day != null) {
+        final occupants = all.where((l) =>
+            l.id != row.id &&
+            l.tripId == trip.id &&
+            l.scheduledDate != null &&
+            l.isActiveOnDate(day));
+        final dup = filterSameDayDuplicates(
+          moving: [placeKeyOfSaved(row)],
+          occupantsOnDay: occupants.map(placeKeyOfSaved),
+          samePlace: isLikelySamePlace,
+        ).allowedIds.isEmpty;
+        if (dup) continue;
+      }
+      await repo.updateLocation(row.id, {
+        'scheduled_date': day?.toIso8601String(),
+        'scheduled_end_date': null,
+      });
+      moved++;
+    }
+    _routeIsStale(container, trip.id);
+    final where = whereLabel(trip, day);
+    if (mounted && day != null) setState(() => _lastDay = day);
+    if (!host.mounted) return;
+    if (moved == 0) {
+      AppToast.warning(host, '$what is already planned for $where');
+    } else {
+      AppHaptics.light();
+      AppToast.success(host, 'Moved $what to $where');
+    }
+  }
+
+  /// The map shows this trip: its route no longer matches its places.
+  void _routeIsStale(ProviderContainer container, String? tripId) {
+    if (tripId != null && tripId == container.read(localActiveTripIdProvider)) {
+      container.read(tripProvider.notifier).clearRouteForEdit();
+    }
   }
 
   // ── Search ───────────────────────────────────────────────────────────
@@ -248,17 +463,12 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
 
   Future<void> _selectPrediction(PlacePrediction prediction) async {
     if (_busy != null) return;
-    if (!await _canWrite()) {
-      if (mounted) _refuseWrite();
-      return;
-    }
-    if (!mounted) return;
+    if (_addedPlaceIds.contains(prediction.placeId)) return;
     if (_isAlreadyOnDay(placeId: prediction.placeId)) {
       _toastDuplicate(prediction.mainText);
-      _resetSearch();
       return;
     }
-    setState(() => _busy = 'Adding location…');
+    setState(() => _busy = 'Adding…');
     try {
       var details = await _places.details(prediction.placeId);
       if (!mounted) return;
@@ -269,7 +479,7 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
       // Place Details may answer with a canonical id that differs from the
       // prediction's; re-check against that one before writing.
       if (details.placeId == null) {
-        details = _withPlaceId(details, prediction.placeId);
+        details = placeDetailsWithPlaceId(details, prediction.placeId);
       }
       if (_isAlreadyOnDay(
         placeId: details.placeId,
@@ -278,15 +488,39 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
         lng: details.coordinates.longitude,
       )) {
         _toastDuplicate(details.name);
-        _resetSearch();
         return;
       }
-      final added = await _add(details);
-      if (!mounted || !added) return;
-      _toastAdded(details.name);
-      _resetSearch();
+      // The results stay, the row now says "Added": the next place may be
+      // in the same list ("temple" → three temples).
+      final row = await _add(details, alsoPlaceId: prediction.placeId);
+      if (!mounted || row == null) return;
+      _toastAdded([row], details.name);
     } catch (e) {
       if (mounted) AppToast.error(context, 'Error: $e');
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  // ── Suggested places ─────────────────────────────────────────────────
+
+  Future<void> _addSuggested(NearbyPlace p) async {
+    if (_busy != null || _addedPlaceIds.contains(p.placeId)) return;
+    // A card tap is not typing: close the keyboard so the cards and
+    // "See them on the map" are in view.
+    _searchFocus.unfocus();
+    if (_isAlreadyOnDay(placeId: p.placeId, name: p.name)) {
+      _toastDuplicate(p.name);
+      return;
+    }
+    setState(() => _busy = 'Adding…');
+    try {
+      final details = await _places.details(p.placeId).catchError((_) => null);
+      if (!mounted) return;
+      final merged = _mergeNearby(p, details);
+      final row = await _add(merged, alsoPlaceId: p.placeId);
+      if (!mounted || row == null) return;
+      _toastAdded([row], merged.name);
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -322,11 +556,6 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
         AppToast.error(context, 'Could not decode location from URL');
         return;
       }
-      if (!await _canWrite()) {
-        if (mounted) _refuseWrite();
-        return;
-      }
-      if (!mounted) return;
       if (_isAlreadyOnDay(
         placeId: details.placeId,
         name: details.name,
@@ -336,9 +565,9 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
         _toastDuplicate(details.name);
         return;
       }
-      final added = await _add(details);
-      if (!mounted || !added) return;
-      _toastAdded(details.name);
+      final row = await _add(details);
+      if (!mounted || row == null) return;
+      _toastAdded([row], details.name);
       setState(() => _pasteController.clear());
     } catch (e) {
       if (mounted) AppToast.error(context, 'Failed to decode URL: $e');
@@ -364,7 +593,12 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
       ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     if (rows.isNotEmpty) {
       final r = rows.first;
-      return (center: LatLng(r.lat, r.lng), label: 'your first stop that day');
+      return (
+        center: LatLng(r.lat, r.lng),
+        label: _day == null
+            ? 'your first place to sort'
+            : 'your first stop that day'
+      );
     }
     final camera = ref.read(mapCameraTargetProvider);
     if (camera != null) return (center: camera, label: 'the middle of the map');
@@ -373,193 +607,138 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
     return null;
   }
 
-  Future<void> _addNearby(List<NearbyPlace> pickedAll) async {
-    if (_busy != null || pickedAll.isEmpty) return;
-    // ONE decision — and at most one paywall — for the batch (a backstop:
-    // the sheet's door already asked).
+  Future<void> _addNearby(List<NearbyPlace> picked) async {
+    if (_busy != null || picked.isEmpty) return;
+    // ONE decision — and at most one paywall — for the batch.
     final allowed = await SubscriptionLimitService(ref)
-        .canAddPlaces(context, pickedAll.length);
+        .canAddPlaces(context, picked.length, tripId: _trip?.id);
     if (!mounted || allowed == 0) return;
-    final picked = pickedAll;
-    setState(() => _busy = picked.length == 1
-        ? 'Adding location…'
-        : 'Adding ${picked.length} locations…');
+    setState(() => _busy =
+        picked.length == 1 ? 'Adding…' : 'Adding ${picked.length} places…');
     try {
       // Nearby Search alone returns one photo and no country; Place
       // Details fills both in. A failed lookup keeps the nearby row.
       final enriched = await Future.wait(picked
           .map((p) => _places.details(p.placeId).catchError((_) => null)));
       if (!mounted) return;
-      final names = <String>[];
+      final rows = <SavedLocation>[];
       for (var i = 0; i < picked.length; i++) {
         final details = _mergeNearby(picked[i], enriched[i]);
-        final added = await _add(details,
-            tag: picked[i].tag, tagConfirmed: true, skipLimitCheck: true);
+        final row = await _add(details,
+            tag: picked[i].tag,
+            tagConfirmed: true,
+            skipLimitCheck: true,
+            alsoPlaceId: picked[i].placeId);
         if (!mounted) return;
-        if (added) names.add(details.name);
+        if (row != null) rows.add(row);
       }
-      if (names.isEmpty) return;
+      if (rows.isEmpty) return;
       _toastAdded(
-          names.length == 1 ? names.first : '${names.length} locations');
+          rows, rows.length == 1 ? rows.single.name : '${rows.length} places');
       if (_trip?.id == ref.read(localActiveTripIdProvider)) {
         ref.read(mapUIStateProvider.notifier).clearHighlights();
       }
-      Navigator.of(context).pop();
+      // A batch closes the sheet, as the picker did: its ticks would stay
+      // on otherwise. The toast (Change, Undo) lives on the root overlay.
+      if (mounted) Navigator.of(context).pop();
     } finally {
       if (mounted) setState(() => _busy = null);
     }
-  }
-
-  /// "Added Café to Tokyo". A place saved without a trip while the map
-  /// shows one is not on screen, so the toast says where to find it.
-  void _toastAdded(String what) {
-    final hidden = _trip == null && ref.read(localActiveTripIdProvider) != null;
-    AppToast.success(
-      context,
-      hidden
-          ? 'Added $what without a trip. To see it, tap the trip name on '
-              'the map and pick No trip.'
-          : 'Added $what $_addedWhere',
-    );
-  }
-
-  /// Switches where the next place goes. "No trip" is dated today: an
-  /// undated place shows on no day of the map.
-  Future<void> _setTarget(bool toTrip) async {
-    if (toTrip == (_target != null)) return;
-    if (!toTrip) {
-      // A view-only member skipped the Pro question at the door; their own
-      // places without a trip count against their free places.
-      final ok = await SubscriptionLimitService.ensureCanAdd(context);
-      if (!ok || !mounted) return;
-    }
-    setState(() {
-      _target = toTrip ? widget.trip : null;
-      _day = toTrip ? widget.day : dayKey(DateTime.now());
-    });
-    // Results lean to the target's country: ask again for the new one.
-    final query = _searchController.text;
-    if (query.isNotEmpty) _onSearchChanged(query);
   }
 
   // ── Build ────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final lines = LinesPalette.of(context);
+    final showMapButton = widget.onSeeOnMap != null && _lastDay != null;
     return DraggableScrollableSheet(
       initialChildSize: 0.9,
       minChildSize: 0.5,
       maxChildSize: 0.95,
+      expand: false,
       builder: (context, scrollController) {
-        return ClipRRect(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(
-                sigmaX: AppTheme.sheetBlurSigma,
-                sigmaY: AppTheme.sheetBlurSigma),
-            child: Container(
-              decoration: BoxDecoration(
-                color: theme.scaffoldBackgroundColor
-                    .withValues(alpha: AppTheme.sheetFillAlpha(context)),
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(20)),
-                border: Border.all(
-                  color: AppTheme.sheetBorderColor(context),
-                  width: 0.8,
+        return Stack(
+          children: [
+            Column(
+              children: [
+                Container(
+                  margin: const EdgeInsets.only(top: 10, bottom: 8),
+                  height: 4,
+                  width: 40,
+                  decoration: BoxDecoration(
+                    color: lines.rule,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
-              ),
-              child: Stack(
-                children: [
-                  Column(
+                _header(lines),
+                if (_segment == AddPlaceSegment.search) _searchField(lines),
+                _waysRow(lines),
+                Expanded(
+                  // The segments keep their state while hidden; the
+                  // nearby list is only built once it was opened, so
+                  // nobody pays for a request they never asked for.
+                  child: IndexedStack(
+                    index: _segment.index,
                     children: [
-                      Container(
-                        margin: const EdgeInsets.only(top: 12, bottom: 8),
-                        height: 4,
-                        width: 40,
-                        decoration: BoxDecoration(
-                          color: Colors.grey[400],
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                      _header(theme),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                        child: SegmentedButton<AddPlaceSegment>(
-                          showSelectedIcon: false,
-                          segments: const [
-                            ButtonSegment(
-                              value: AddPlaceSegment.search,
-                              icon: Icon(Icons.search, size: 18),
-                              label: Text('Search'),
-                            ),
-                            ButtonSegment(
-                              value: AddPlaceSegment.nearby,
-                              icon: Icon(Icons.near_me_outlined, size: 18),
-                              label: Text('Nearby'),
-                            ),
-                            ButtonSegment(
-                              value: AddPlaceSegment.paste,
-                              icon: Icon(Icons.link, size: 18),
-                              label: Text('Paste link'),
-                            ),
-                          ],
-                          selected: {_segment},
-                          onSelectionChanged: (s) => setState(() {
-                            _segment = s.first;
-                            if (_segment == AddPlaceSegment.nearby) {
-                              _nearbyVisited = true;
-                            }
-                          }),
-                        ),
-                      ),
-                      Expanded(
-                        // The segments keep their state while hidden; the
-                        // nearby list is only built once it was opened, so
-                        // nobody pays for a request they never asked for.
-                        child: IndexedStack(
-                          index: _segment.index,
-                          children: [
-                            _searchSegment(theme, scrollController),
-                            _nearbyVisited
-                                ? _nearbySegment(theme, scrollController)
-                                : const SizedBox.shrink(),
-                            _pasteSegment(theme),
-                          ],
-                        ),
-                      ),
+                      _searchBody(lines, scrollController),
+                      _nearbyVisited
+                          ? _nearbySegment(scrollController)
+                          : const SizedBox.shrink(),
+                      _pasteSegment(lines),
                     ],
                   ),
-                  if (_busy != null) _busyOverlay(theme, _busy!),
-                ],
-              ),
+                ),
+                if (showMapButton)
+                  SafeArea(
+                    top: false,
+                    child: Padding(
+                      // Above the keyboard while one is open.
+                      padding: EdgeInsets.fromLTRB(16, 6, 16,
+                          10 + MediaQuery.viewInsetsOf(context).bottom),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          key: const ValueKey('add-place-see-on-map'),
+                          onPressed: () {
+                            final day = _lastDay!;
+                            Navigator.of(context).pop();
+                            widget.onSeeOnMap!(day);
+                          },
+                          child: Text('SEE THEM ON THE MAP',
+                              style: LinesType.button(
+                                  Theme.of(context).colorScheme.onPrimary)),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
-          ),
+            if (_busy != null) _busyOverlay(lines, _busy!),
+          ],
         );
       },
     );
   }
 
-  Widget _header(ThemeData theme) {
+  Widget _header(LinesPalette lines) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 8, 0),
+      padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Add a place',
-                  style: theme.textTheme.titleLarge
-                      ?.copyWith(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 2),
-                _targetLine(theme),
-                _freePlacesLine(theme),
+                Text('ADD A PLACE',
+                    style: LinesType.title(lines.ink, size: 28)),
+                _freePlacesLine(lines),
               ],
             ),
           ),
+          const SizedBox(width: 8),
+          _targetChip(lines),
           IconButton(
             tooltip: 'Close',
             icon: const Icon(Icons.close),
@@ -571,243 +750,426 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
   }
 
   /// Free plan only: how many of the free places are left, so the paywall
-  /// at the next one is no surprise.
-  Widget _freePlacesLine(ThemeData theme) {
-    final left = ref.watch(freePlacesLeftProvider);
+  /// at the next one is no surprise. At the limit the sheet still opens;
+  /// the paywall comes on the add.
+  Widget _freePlacesLine(LinesPalette lines) {
+    final left = ref.watch(freePlacesLeftForTripProvider(_trip?.id));
     if (left == null) return const SizedBox.shrink();
     const total = SubscriptionLimitService.freePlaceAllowance;
     final text = left == 0
         ? 'Free places used — the next one needs Pro'
         : '$left of $total free places left';
     return Padding(
-      padding: const EdgeInsets.only(top: 2),
+      padding: const EdgeInsets.only(top: 4),
       child: Text(
         text,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: left == 0
-              ? theme.colorScheme.error
-              : theme.colorScheme.onSurfaceVariant,
-        ),
+        key: const ValueKey('add-place-counter'),
+        style: LinesType.body(left == 0 ? lines.error : lines.quiet, size: 12),
       ),
     );
   }
 
-  /// "Tokyo · Day 3". Opened for a trip, it is a menu: the trip or "No
-  /// trip". On a map with no trip there is nothing to choose.
-  Widget _targetLine(ThemeData theme) {
-    final muted = theme.colorScheme.onSurfaceVariant;
-    final style = theme.textTheme.bodySmall?.copyWith(color: muted);
-    final label = '${_trip?.name ?? 'No trip'} · $_dayLabel';
-    final trip = widget.trip;
-    if (trip == null) {
-      return Text(label,
-          style: style, maxLines: 1, overflow: TextOverflow.ellipsis);
-    }
-    return PopupMenuButton<bool>(
+  /// "ADDING TO [3] DAY 3": where the place lands. Opened for a trip, a
+  /// menu: "To sort", each day, "No trip".
+  Widget _targetChip(LinesPalette lines) {
+    final trip = _trip;
+    final day = _day;
+    final n = trip != null && day != null ? _dayNumber(trip, day) : null;
+    final badgeColor = n != null ? lines.day(n - 1) : lines.ink;
+    final chip = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        border: Border.all(color: lines.ink, width: 1.5),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('ADDING TO', style: LinesType.eyebrow(lines.quiet, size: 11)),
+          const SizedBox(width: 6),
+          if (n != null) ...[
+            Container(
+              width: 20,
+              height: 20,
+              alignment: Alignment.center,
+              color: badgeColor,
+              child: Text('$n',
+                  style: LinesType.eyebrow(lines.onDay(badgeColor), size: 12)),
+            ),
+            const SizedBox(width: 6),
+          ],
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 110),
+            child: Text(
+              _where.toUpperCase(),
+              key: const ValueKey('add-place-where'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: LinesType.eyebrow(lines.ink, size: 14),
+            ),
+          ),
+          if (widget.trip != null)
+            Icon(Icons.expand_more, size: 18, color: lines.ink),
+        ],
+      ),
+    );
+    if (widget.trip == null) return chip;
+    return PopupMenuButton<AddPlaceTarget>(
       key: const ValueKey('add-place-target'),
       tooltip: 'Where the place goes',
       position: PopupMenuPosition.under,
       onSelected: _setTarget,
       itemBuilder: (_) => [
-        CheckedPopupMenuItem<bool>(
-          value: true,
-          checked: _target != null,
-          child: Text(trip.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        ),
-        CheckedPopupMenuItem<bool>(
-          value: false,
-          checked: _target == null,
-          child: const Text('No trip'),
-        ),
+        for (final c in _choices())
+          CheckedPopupMenuItem<AddPlaceTarget>(
+            value: c,
+            checked: c.trip?.id == _trip?.id &&
+                (c.day == null ? _day == null : _day == dayKey(c.day!)),
+            child: Text(_choiceLabel(c),
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
       ],
-      child: Row(
+      child: chip,
+    );
+  }
+
+  Widget _searchField(LinesPalette lines) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: TextField(
+        key: const ValueKey('add-place-search'),
+        cursorOpacityAnimates: false,
+        controller: _searchController,
+        focusNode: _searchFocus,
+        autofocus: widget.initial == AddPlaceSegment.search,
+        textInputAction: TextInputAction.search,
+        style: LinesType.body(lines.ink, size: 16, weight: FontWeight.w500),
+        decoration: InputDecoration(
+          hintText: 'Search for a place',
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: _searchController.text.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: 'Clear',
+                  icon: const Icon(Icons.close),
+                  onPressed: _resetSearch,
+                ),
+        ),
+        onChanged: _onSearchChanged,
+      ),
+    );
+  }
+
+  /// "Nearby" and "Paste a link". The open one is filled; tapping it again
+  /// goes back to the search.
+  Widget _waysRow(LinesPalette lines) {
+    Widget way(AddPlaceSegment s, IconData icon, String label) {
+      final on = _segment == s;
+      final onPrimary = lines.onAction;
+      final style = LinesType.button(on ? onPrimary : lines.ink, size: 14);
+      void tap() {
+        AppHaptics.tick();
+        setState(() {
+          _segment = on ? AddPlaceSegment.search : s;
+          if (_segment == AddPlaceSegment.nearby) _nearbyVisited = true;
+        });
+      }
+
+      final child = Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Flexible(
-            child: Text(label,
-                style: style?.copyWith(color: theme.colorScheme.primary),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis),
+          Icon(on ? Icons.close : icon,
+              size: 16, color: on ? onPrimary : lines.ink),
+          const SizedBox(width: 6),
+          Text(label.toUpperCase(), style: style),
+        ],
+      );
+      const pad = EdgeInsets.symmetric(horizontal: 12, vertical: 8);
+      return on
+          ? FilledButton(
+              key: ValueKey('add-place-way-${s.name}'),
+              onPressed: tap,
+              style: FilledButton.styleFrom(
+                  padding: pad, minimumSize: const Size(0, 36)),
+              child: child,
+            )
+          : OutlinedButton(
+              key: ValueKey('add-place-way-${s.name}'),
+              onPressed: tap,
+              style: OutlinedButton.styleFrom(
+                  padding: pad, minimumSize: const Size(0, 36)),
+              child: child,
+            );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            way(AddPlaceSegment.nearby, Icons.near_me_outlined, 'Nearby'),
+            way(AddPlaceSegment.paste, Icons.link, 'Paste a link'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Search body: results, suggestions, attribution ───────────────────
+
+  Widget _searchBody(LinesPalette lines, ScrollController scrollController) {
+    final query = _searchController.text;
+    final suggestions = _trip == null
+        ? const <NearbyPlace>[]
+        : ref.watch(tripSuggestionsProvider(_trip!.id)).valueOrNull ??
+            const <NearbyPlace>[];
+    final destination = _trip == null
+        ? null
+        : ref.watch(
+            firstTripDestinationsProvider.select((all) => all[_trip!.id]));
+    final children = <Widget>[];
+    var canLoadMore = false;
+
+    if (query.isEmpty) {
+      if (suggestions.isEmpty) {
+        final country = findCountryByCode(_trip?.countryCode)?.name;
+        children.add(Padding(
+          padding: const EdgeInsets.fromLTRB(20, 32, 20, 8),
+          child: Column(
+            children: [
+              Text('Type a place name to start searching',
+                  textAlign: TextAlign.center,
+                  style: LinesType.body(lines.quiet, size: 14)),
+              if (country != null) ...[
+                const SizedBox(height: 4),
+                Text('Results favour $country',
+                    style: LinesType.body(lines.quiet, size: 12)),
+              ],
+            ],
           ),
-          Icon(Icons.arrow_drop_down,
-              size: 18, color: theme.colorScheme.primary),
+        ));
+      }
+    } else {
+      final state = ref.watch(paginatedSearchProvider);
+      if (state.isLoading && state.results.isEmpty) {
+        children.add(const Padding(
+          padding: EdgeInsets.all(24),
+          child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+        ));
+      } else if (state.error != null && state.results.isEmpty) {
+        children.add(Padding(
+          padding: const EdgeInsets.all(16),
+          child:
+              Text('Error: ${state.error}', style: LinesType.body(lines.error)),
+        ));
+      } else if (state.results.isEmpty) {
+        children.add(Padding(
+          padding: const EdgeInsets.all(24),
+          child: Center(
+            child: Text('No places found',
+                style: LinesType.body(lines.quiet, size: 14)),
+          ),
+        ));
+      } else {
+        canLoadMore = state.hasMore;
+        for (final p in state.results) {
+          children.add(_resultRow(lines, p));
+        }
+        if (state.hasMore) {
+          children.add(Padding(
+            padding: const EdgeInsets.all(16),
+            child: Center(
+              child: state.isLoading
+                  ? const SizedBox(
+                      height: 22,
+                      width: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const SizedBox.shrink(),
+            ),
+          ));
+        }
+      }
+    }
+
+    if (suggestions.isNotEmpty) {
+      children.add(_suggestionsSection(
+          lines, destination?.name ?? _trip?.name ?? '', suggestions));
+    }
+    children.add(Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+      child: Text.rich(
+        TextSpan(children: [
+          const TextSpan(text: 'Place details and travel times from '),
+          TextSpan(
+            text: 'Google Maps',
+            style: LinesType.body(lines.ink, size: 12, weight: FontWeight.w600),
+          ),
+        ]),
+        style: LinesType.body(lines.quiet, size: 12),
+      ),
+    ));
+
+    return NotificationListener<ScrollUpdateNotification>(
+      onNotification: (n) {
+        if (canLoadMore &&
+            n.metrics.pixels >= n.metrics.maxScrollExtent * 0.8) {
+          _search.loadMore();
+        }
+        return false;
+      },
+      child: ListView(
+        controller: scrollController,
+        padding: EdgeInsets.zero,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        children: children,
+      ),
+    );
+  }
+
+  Widget _resultRow(LinesPalette lines, PlacePrediction p) {
+    final added = _addedPlaceIds.contains(p.placeId);
+    return InkWell(
+      key: ValueKey('add-place-result-${p.placeId}'),
+      onTap: added ? null : () => _selectPrediction(p),
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: lines.rule)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(p.mainText,
+                      style: LinesType.body(lines.ink,
+                          size: 15, weight: FontWeight.w600)),
+                  if (p.secondaryText.isNotEmpty)
+                    Text(p.secondaryText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: LinesType.body(lines.quiet, size: 12)),
+                  if (p.distanceMeters != null)
+                    Text(_formatDistance(p.distanceMeters!),
+                        style: LinesType.body(lines.quiet,
+                            size: 12, weight: FontWeight.w600)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            added ? _addedBadge(lines) : _plusBox(lines),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _addedBadge(LinesPalette lines) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        color: lines.day(2),
+        child: Text('ADDED',
+            style: LinesType.eyebrow(lines.onDay(lines.day(2)), size: 12)),
+      );
+
+  Widget _plusBox(LinesPalette lines) => Container(
+        width: 30,
+        height: 30,
+        decoration: BoxDecoration(
+          border: Border.all(color: lines.ink, width: 1.5),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Icon(Icons.add, size: 20, color: lines.ink),
+      );
+
+  /// "POPULAR IN KYOTO": the first trip's suggested places, one tap each.
+  Widget _suggestionsSection(
+      LinesPalette lines, String destination, List<NearbyPlace> places) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text('POPULAR IN ${destination.toUpperCase()}',
+                style: LinesType.eyebrow(lines.quiet, size: 13)),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 148,
+            child: ListView.separated(
+              key: const ValueKey('add-place-suggestions'),
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              itemCount: places.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 10),
+              itemBuilder: (_, i) => _suggestionCard(lines, places[i]),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  // ── Search segment ───────────────────────────────────────────────────
-
-  Widget _searchSegment(ThemeData theme, ScrollController scrollController) {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: TextField(
-            key: const ValueKey('add-place-search'),
-            cursorOpacityAnimates: false,
-            controller: _searchController,
-            focusNode: _searchFocus,
-            autofocus: widget.initial == AddPlaceSegment.search,
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              hintText: 'Search for a place...',
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: _searchController.text.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: 'Clear',
-                      icon: const Icon(Icons.clear),
-                      onPressed: _resetSearch,
-                    ),
-              border:
-                  OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              filled: true,
-              fillColor: theme.cardColor,
-            ),
-            onChanged: _onSearchChanged,
-          ),
+  Widget _suggestionCard(LinesPalette lines, NearbyPlace p) {
+    final added = _addedPlaceIds.contains(p.placeId);
+    final type = p.primaryType == null ? null : _humanize(p.primaryType!);
+    return InkWell(
+      key: ValueKey('add-place-suggestion-${p.placeId}'),
+      onTap: added ? null : () => _addSuggested(p),
+      child: Container(
+        width: 140,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          border: Border.all(color: lines.ink, width: 1.5),
+          borderRadius: BorderRadius.circular(4),
         ),
-        const Divider(height: 1),
-        Expanded(child: _searchResults(theme, scrollController)),
-      ],
-    );
-  }
-
-  Widget _searchResults(ThemeData theme, ScrollController scrollController) {
-    final muted = theme.colorScheme.onSurfaceVariant;
-    if (_searchController.text.isEmpty) {
-      final country = _trip?.countryCode;
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.search,
-                  size: 56,
-                  color: theme.colorScheme.primary.withValues(alpha: 0.35)),
-              const SizedBox(height: 12),
-              Text('Type a place name to start searching',
-                  style: theme.textTheme.bodyMedium?.copyWith(color: muted),
-                  textAlign: TextAlign.center),
-              if (country != null) ...[
-                const SizedBox(height: 4),
-                Text('Results favour the trip\'s country',
-                    style: theme.textTheme.bodySmall?.copyWith(color: muted)),
-              ],
-            ],
-          ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(p.name.toUpperCase(),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: LinesType.heading(lines.ink, size: 16)),
+            if (type != null)
+              Text(type,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: LinesType.body(lines.quiet, size: 12)),
+            const Spacer(),
+            added
+                ? _addedBadge(lines)
+                : Text('+ ADD', style: LinesType.button(lines.ink, size: 14)),
+          ],
         ),
-      );
-    }
-
-    final state = ref.watch(paginatedSearchProvider);
-    if (state.isLoading && state.results.isEmpty) {
-      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
-    }
-    if (state.error != null && state.results.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Text('Error: ${state.error}',
-              style: TextStyle(color: theme.colorScheme.error)),
-        ),
-      );
-    }
-    if (state.results.isEmpty) {
-      return Center(
-        child: Text('No places found',
-            style: theme.textTheme.bodyMedium?.copyWith(color: muted)),
-      );
-    }
-    return NotificationListener<ScrollUpdateNotification>(
-      onNotification: (n) {
-        if (n.metrics.pixels >= n.metrics.maxScrollExtent * 0.8) {
-          _search.loadMore();
-        }
-        return false;
-      },
-      child: ListView.separated(
-        controller: scrollController,
-        padding: const EdgeInsets.fromLTRB(8, 4, 8, 24),
-        itemCount: state.results.length + (state.hasMore ? 1 : 0),
-        separatorBuilder: (_, __) => const Divider(height: 1, indent: 56),
-        itemBuilder: (context, i) {
-          if (i == state.results.length) {
-            return Padding(
-              padding: const EdgeInsets.all(16),
-              child: Center(
-                child: state.isLoading
-                    ? const SizedBox(
-                        height: 22,
-                        width: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2))
-                    : const SizedBox.shrink(),
-              ),
-            );
-          }
-          final p = state.results[i];
-          return ListTile(
-            leading: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primary.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(Icons.location_on, color: theme.colorScheme.primary),
-            ),
-            title: Text(p.mainText,
-                style: const TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(p.secondaryText,
-                    style: theme.textTheme.bodyMedium?.copyWith(color: muted)),
-                if (p.distanceMeters != null) ...[
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Icon(Icons.near_me,
-                          size: 12, color: theme.colorScheme.primary),
-                      const SizedBox(width: 4),
-                      Text(
-                        _formatDistance(p.distanceMeters!),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.primary,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-            onTap: () => _selectPrediction(p),
-          );
-        },
       ),
     );
   }
 
   // ── Nearby segment ───────────────────────────────────────────────────
 
-  Widget _nearbySegment(ThemeData theme, ScrollController scrollController) {
+  Widget _nearbySegment(ScrollController scrollController) {
+    final lines = LinesPalette.of(context);
     final around = _nearbyAround();
     if (around == null) {
-      final muted = theme.colorScheme.onSurfaceVariant;
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.near_me_disabled_outlined, size: 48, color: muted),
+              Icon(Icons.near_me_disabled_outlined,
+                  size: 48, color: lines.quiet),
               const SizedBox(height: 12),
               Text(
                 'Nothing to look around yet — long-press the map where you '
                 'want to look, or find a first place by name.',
-                style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                style: LinesType.body(lines.quiet, size: 14),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 12),
@@ -829,7 +1191,10 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
       scrollController: scrollController,
       places: const [],
       loadOnOpen: true,
-      radiusMeters: ref.read(nearbyRadiusProvider).round(),
+      radiusMeters: (widget.nearbyRadius ??
+              ref.read<double>(nearbyRadiusProvider))
+          .clamp(NearbyRadiusNotifier.minRadius, NearbyRadiusNotifier.maxRadius)
+          .round(),
       aroundLabel: around.label,
       occupantsOnDay: _rowsOnDay().map(placeKeyOfSaved).toList(),
       // Apply in the picker: the new radius becomes the default next time.
@@ -845,16 +1210,15 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
 
   // ── Paste segment ────────────────────────────────────────────────────
 
-  Widget _pasteSegment(ThemeData theme) {
-    final muted = theme.colorScheme.onSurfaceVariant;
+  Widget _pasteSegment(LinesPalette lines) {
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Paste a Google Maps link and the place lands on $_dayLabel.',
-            style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+            'Paste a Google Maps link and the place lands on $_where.',
+            style: LinesType.body(lines.quiet, size: 14),
           ),
           const SizedBox(height: 12),
           TextField(
@@ -867,48 +1231,39 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
             onSubmitted: (_) => _addFromLink(),
             decoration: InputDecoration(
               hintText: 'https://maps.app.goo.gl/...',
-              filled: true,
-              fillColor: theme.cardColor,
               suffixIcon: IconButton(
                 icon: const Icon(Icons.content_paste_rounded),
                 tooltip: 'Paste',
                 onPressed: _pasteFromClipboard,
               ),
-              border:
-                  OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
             ),
           ),
           const SizedBox(height: 16),
-          FilledButton.icon(
+          FilledButton(
             onPressed: _pasteController.text.trim().isEmpty || _busy != null
                 ? null
                 : _addFromLink,
-            icon: const Icon(Icons.add_location_alt_outlined),
-            label: const Text('Add this place'),
+            child: Text('ADD THIS PLACE',
+                style:
+                    LinesType.button(Theme.of(context).colorScheme.onPrimary)),
           ),
         ],
       ),
     );
   }
 
-  Widget _busyOverlay(ThemeData theme, String label) {
+  Widget _busyOverlay(LinesPalette lines, String label) {
     return Positioned.fill(
       child: AbsorbPointer(
         child: ColoredBox(
-          color: Colors.black.withValues(alpha: 0.25),
+          color: Colors.black.withValues(alpha: 0.2),
           child: Center(
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
               decoration: BoxDecoration(
-                color: theme.colorScheme.surface,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.2),
-                    blurRadius: 16,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
+                color: lines.surface,
+                border: Border.all(color: lines.ink, width: 1.5),
+                borderRadius: BorderRadius.circular(4),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -920,8 +1275,8 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
                   ),
                   const SizedBox(width: 14),
                   Text(label,
-                      style: theme.textTheme.bodyMedium
-                          ?.copyWith(fontWeight: FontWeight.w600)),
+                      style: LinesType.body(lines.ink,
+                          size: 15, weight: FontWeight.w600)),
                 ],
               ),
             ),
@@ -932,6 +1287,69 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
   }
 }
 
+/// "Move Fushimi Inari Taisha to": "To sort" and each day. The toast's
+/// "Change".
+class _MoveToSheet extends StatelessWidget {
+  const _MoveToSheet({
+    required this.title,
+    required this.choices,
+    required this.current,
+  });
+
+  final String title;
+  final List<({AddPlaceTarget target, String label})> choices;
+  final DateTime? current;
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = LinesPalette.of(context);
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints:
+            BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.7),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+              child: Text(title.toUpperCase(),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: LinesType.heading(lines.ink)),
+            ),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final c in choices)
+                    ListTile(
+                      key: ValueKey(
+                          'add-place-move-${c.target.day?.toIso8601String() ?? 'to-sort'}'),
+                      title: Text(c.label),
+                      trailing: (c.target.day == null
+                              ? current == null
+                              : current == dayKey(c.target.day!))
+                          ? Icon(Icons.check, color: lines.ink)
+                          : null,
+                      onTap: () => Navigator.of(context).pop(c.target),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String _humanize(String type) => type
+    .split('_')
+    .where((w) => w.isNotEmpty)
+    .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
+    .join(' ');
+
 String _formatDistance(int meters) {
   if (meters < 1000) return '${meters}m away';
   return '${(meters / 1000).toStringAsFixed(1)}km away';
@@ -939,7 +1357,9 @@ String _formatDistance(int meters) {
 
 /// Place Details answered without an id (it happens for some CID rows):
 /// keep the prediction's, so the duplicate rule and later lookups work.
-PlaceDetails _withPlaceId(PlaceDetails d, String placeId) => PlaceDetails(
+/// [d] with its Google place id set (Place Details may answer without one).
+PlaceDetails placeDetailsWithPlaceId(PlaceDetails d, String placeId) =>
+    PlaceDetails(
       name: d.name,
       address: d.address,
       coordinates: d.coordinates,
