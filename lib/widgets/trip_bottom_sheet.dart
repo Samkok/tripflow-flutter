@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show listEquals, setEquals;
+import 'package:flutter/foundation.dart'
+    show listEquals, setEquals, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -55,11 +56,17 @@ class TripBottomSheet extends ConsumerStatefulWidget {
   final Function(LatLng)? onLocationTap;
   final int? highlightedLocationIndex;
 
+  /// Called with the resting size once a drag or a handle tap has brought
+  /// the sheet to rest, so the map can re-frame what it shows for the room
+  /// it now has. Not called when code moves the sheet.
+  final ValueChanged<double>? onUserSettle;
+
   const TripBottomSheet({
     super.key,
     this.sheetController,
     this.onLocationTap,
     this.highlightedLocationIndex,
+    this.onUserSettle,
   });
 
   /// Places needed before route optimization is worth offering (the "aha").
@@ -80,6 +87,34 @@ class TripBottomSheet extends ConsumerStatefulWidget {
   /// the map's zoom-to-fit window must know exactly where the sheet's top
   /// edge sits — a stale copy there put fitted stops behind the sheet.
   ///
+  /// What the lowest resting sheet shows: the handle and the day's title
+  /// bar, so the map gets the most room (Sam, 2026-12-16).
+  static const double peekVisibleHeight = 106;
+
+  /// Lowest resting size as a fraction of the screen. Taken from the
+  /// collapsed size so it shares its keyboard handling (below).
+  static double peekSizeFor(BuildContext context) {
+    final h = MediaQuery.of(context).size.height;
+    final collapsed = collapsedSizeFor(context);
+    if (h <= 0) return collapsed;
+    final peek = collapsed - (collapsedVisibleHeight - peekVisibleHeight) / h;
+    return peek.clamp(0.08, collapsed).toDouble();
+  }
+
+  /// Where a drag that ended at [size] with [velocityPxPerSec] (negative =
+  /// upward) comes to rest among [rests] (lowest first): a flick goes one
+  /// rest further that way, a slow release goes to the nearest.
+  @visibleForTesting
+  static double restAfterDrag(
+      double size, double velocityPxPerSec, List<double> rests) {
+    if (velocityPxPerSec.abs() > 300) {
+      return velocityPxPerSec < 0
+          ? rests.firstWhere((r) => r > size + 0.01, orElse: () => rests.last)
+          : rests.lastWhere((r) => r < size - 0.01, orElse: () => rests.first);
+    }
+    return rests.reduce((a, b) => (size - a).abs() <= (size - b).abs() ? a : b);
+  }
+
   /// Under the tab shell (extendBody) padding.bottom is the tab bar's
   /// height, safe area included. While a keyboard is up (Add a place over
   /// the map) the shell drops that to 0, which re-seeded the sheet
@@ -261,8 +296,33 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
   /// Snap targets shared between the drag-handle tap and the sticky-region
   /// drag forwarder below. Mirrors the [DraggableScrollableSheet.snapSizes]
   /// passed to the sheet's builder.
+  double get _snapPeek => TripBottomSheet.peekSizeFor(context);
   double get _snapCollapsed => TripBottomSheet.collapsedSizeFor(context);
   static const double _snapExpanded = 0.85;
+
+  /// The three rests as ONE list while they stay the same. The sheet
+  /// compares snapSizes by identity: a fresh list on every rebuild made it
+  /// schedule a snap that cancelled a running settle animation, leaving
+  /// the sheet stuck between two rests.
+  List<double>? _restsCache;
+  List<double> get _rests {
+    final next = [_snapPeek, _snapCollapsed, _snapExpanded];
+    final cached = _restsCache;
+    if (cached != null && listEquals(cached, next)) return cached;
+    return _restsCache = next;
+  }
+
+  /// Moves the sheet to [target] and, once it is there, tells the map.
+  Future<void> _settleAt(double target) async {
+    final ctrl = sheetController;
+    if (ctrl == null || !ctrl.isAttached) return;
+    await ctrl.animateTo(
+      target,
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOut,
+    );
+    if (mounted) widget.onUserSettle?.call(target);
+  }
 
   /// The sheet rests at (or near) its collapsed size: the header shows the
   /// day's strip and buttons, and the pulled-up-only rows stay hidden so
@@ -289,8 +349,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     final screenH = MediaQuery.of(context).size.height;
     if (screenH <= 0) return;
     // Drag up (negative dy) → sheet grows; drag down → sheet shrinks.
-    final newSize =
-        (ctrl.size - dy / screenH).clamp(_snapCollapsed, _snapExpanded);
+    final newSize = (ctrl.size - dy / screenH).clamp(_snapPeek, _snapExpanded);
     ctrl.jumpTo(newSize);
   }
 
@@ -301,35 +360,30 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     final ctrl = sheetController;
     if (ctrl == null || !ctrl.isAttached) return;
     final cur = ctrl.size;
-    double target;
-    if (velocityPxPerSec.abs() > 300) {
-      target = velocityPxPerSec < 0 ? _snapExpanded : _snapCollapsed;
-    } else {
-      target = (cur - _snapCollapsed).abs() < (cur - _snapExpanded).abs()
-          ? _snapCollapsed
-          : _snapExpanded;
-    }
-    ctrl.animateTo(
-      target,
-      duration: const Duration(milliseconds: 250),
-      curve: Curves.easeOut,
-    );
+    final target = TripBottomSheet.restAfterDrag(cur, velocityPxPerSec, _rests);
+    _settleAt(target);
   }
 
   /// The tab shell shrinks the map for the keyboard of a sheet above it
   /// (Add a place), squeezing this sheet below its resting height and its
   /// fixed header into a bottom overflow. Then lay it out at the resting
   /// height and clip what the keyboard hides anyway.
+  ///
+  /// The same widgets at every height: switching between the plain child
+  /// and the clipped one as the sheet crossed its strip height rebuilt the
+  /// drag handle under the finger, and the drag was dropped without an end
+  /// (the sheet stuck between two rests, the map never re-framed).
   Widget _squeezeSafe(Widget child) => LayoutBuilder(builder: (context, c) {
         final floor = TripBottomSheet.collapsedSizeFor(context) *
                 MediaQuery.of(context).size.height -
             2; // the sheet's border
-        if (!c.hasBoundedHeight || c.maxHeight >= floor) return child;
+        final height =
+            c.hasBoundedHeight && c.maxHeight >= floor ? c.maxHeight : floor;
         return ClipRect(
           child: OverflowBox(
             alignment: Alignment.topCenter,
-            minHeight: floor,
-            maxHeight: floor,
+            minHeight: height,
+            maxHeight: height,
             child: child,
           ),
         );
@@ -358,9 +412,9 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
       snap: true,
       // Must match _snapCollapsed/_snapExpanded and stay within
       // [minChildSize, maxChildSize] or DraggableScrollableSheet asserts.
-      snapSizes: [_snapCollapsed, _snapExpanded],
+      snapSizes: _rests,
       initialChildSize: _snapCollapsed, // Start collapsed
-      minChildSize: _snapCollapsed, // The day, its strip and its buttons
+      minChildSize: _snapPeek, // Lowest: just the day's title bar
       maxChildSize: 0.85, // Expanded state leaves search bar visible
       builder: (context, frameworkScrollController) {
         // Use a private controller for the visible ListView so list
@@ -446,13 +500,14 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                   onTap: () {
                     if (sheetController != null) {
                       final currentSize = sheetController!.size;
-                      final targetSize =
-                          currentSize < 0.5 ? _snapExpanded : _snapCollapsed;
-                      sheetController!.animateTo(
-                        targetSize,
-                        duration: const Duration(milliseconds: 300),
-                        curve: Curves.easeInOut,
-                      );
+                      // Lowest → the day's strip; strip → pulled up;
+                      // pulled up → the strip.
+                      final targetSize = currentSize < _snapCollapsed - 0.01
+                          ? _snapCollapsed
+                          : currentSize < 0.5
+                              ? _snapExpanded
+                              : _snapCollapsed;
+                      _settleAt(targetSize);
                       // When expanding, scroll to the top.
                       scrollController.animateTo(
                         0,

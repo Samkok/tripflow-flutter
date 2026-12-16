@@ -1807,11 +1807,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
               viewInsets: EdgeInsets.zero,
               viewPadding: MediaQuery.of(context).padding,
             ),
-            child: MapWidget(
-              onMapCreated: _onMapCreated,
-              onMapLongPress: _onMapLongPress,
-              onMarkerTap: _onMarkerTapped,
-              onCameraIdle: _onCameraIdle,
+            // A finger on the map means the framing is the user's now:
+            // pulling the sheet up or down must not re-frame it.
+            child: Listener(
+              onPointerDown: (_) => _fitStillShown = false,
+              child: MapWidget(
+                onMapCreated: _onMapCreated,
+                onMapLongPress: _onMapLongPress,
+                onMarkerTap: _onMarkerTapped,
+                onCameraIdle: _onCameraIdle,
+              ),
             ),
           ),
 
@@ -1969,14 +1974,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
             builder: (context) {
               final view = View.of(context);
               final screenH = view.physicalSize.height / view.devicePixelRatio;
-              return Positioned(
-                // Anchored on the collapsed sheet's real top edge, plus a
-                // clear gap. (It was 0.23 + 16 px, left over from when the
-                // sheet rested at 0.23: once that became 0.25 the lowest
-                // button, now Clear route, sat ~1 px above the sheet.)
-                bottom:
-                    screenH * TripBottomSheet.collapsedSizeFor(context) + 28,
-                right: 16,
+              // Anchored on the sheet's real top edge, plus a clear gap,
+              // riding down with it when it is pulled below its strip.
+              return AnimatedBuilder(
+                animation:
+                    _sheetController ?? const AlwaysStoppedAnimation(0.0),
+                builder: (context, column) => Positioned(
+                  bottom: screenH * _sheetFloorFraction() + 28,
+                  right: 16,
+                  child: column!,
+                ),
                 child: AnimatedBuilder(
                   // Fade the FAB column as the plan sheet expands over its
                   // zone — half-visible buttons ghosting through the glass
@@ -2064,6 +2071,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
           // FocusNode on this screen to unfocus.)
           TripBottomSheet(
             sheetController: _sheetController,
+            onUserSettle: _onSheetSettledByUser,
             onLocationTap: _zoomToLocation,
             // onGoToCurrentLocation is now handled by the FAB
             // onZoomToFitTrip is now handled by the FAB
@@ -2785,6 +2793,48 @@ class _MapScreenState extends ConsumerState<MapScreen>
         searchBarHeight;
   }
 
+  /// Where the sheet's top edge rests, as a fraction of the screen: the
+  /// lowest rest (just the day's title bar) or the day's strip. A sheet
+  /// pulled up over the map still counts as the strip, the height it
+  /// drops back to.
+  double _sheetFloorFraction() {
+    final collapsed = TripBottomSheet.collapsedSizeFor(context);
+    final ctrl = _sheetController;
+    if (ctrl == null || !ctrl.isAttached) return collapsed;
+    return math.min(ctrl.size, collapsed);
+  }
+
+  /// The last fit made for the browsing window, so it can be made again
+  /// when the sheet's resting height changes the window.
+  ({
+    List<LatLng> orientStops,
+    List<LatLng> extents,
+    double zoom
+  })? _lastBrowsingFit;
+
+  /// False once a finger has touched the map after that fit.
+  bool _fitStillShown = false;
+
+  /// The sheet came to rest after a drag or a handle tap: if the map still
+  /// shows the last fit, fit the same stops into the room the map has now
+  /// (more when the sheet went down, less when it came back up).
+  Future<void> _onSheetSettledByUser(double size) async {
+    if (size >= 0.5) return; // pulled up over the map
+    final fit = _lastBrowsingFit;
+    final controller = _mapController;
+    if (fit == null || !_fitStillShown || controller == null) return;
+    // A camera move made by code since (a place's map button, my location)
+    // changed the zoom: that framing is not ours to undo.
+    final zoom = await controller.getZoomLevel();
+    if (!mounted || (zoom - fit.zoom).abs() > 0.05) return;
+    _fitPointsLeadingVector(
+      orientStops: fit.orientStops,
+      extents: fit.extents,
+      window: _browsingFitWindow(),
+      instant: false,
+    );
+  }
+
   Rect _browsingFitWindow() {
     final size = MediaQuery.of(context).size;
     const buffer = 20.0;
@@ -2797,9 +2847,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // buffer so pins never kiss the sheet's rounded corner, plus the room
     // the pin's name label needs under the point.
     final bottom = size.height -
-        (size.height * TripBottomSheet.collapsedSizeFor(context) +
-            buffer +
-            8.0) -
+        (size.height * _sheetFloorFraction() + buffer + 8.0) -
         MarkerUtils.pinBelowAnchorPx;
     const left = 16.0 + buffer;
     final right = size.width - (40.0 + 16.0 + 40.0); // FAB + margin + buffer
@@ -2955,6 +3003,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
       _mapController!.moveCamera(CameraUpdate.newCameraPosition(camera));
     } else {
       _mapController!.animateCamera(CameraUpdate.newCameraPosition(camera));
+      final browsing = window == _browsingFitWindow();
+      _lastBrowsingFit = browsing
+          ? (orientStops: orientStops, extents: extents, zoom: zoom)
+          : null;
+      _fitStillShown = browsing;
     }
   }
 
