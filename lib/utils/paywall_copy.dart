@@ -14,13 +14,22 @@ library;
 import 'package:intl/intl.dart';
 import 'package:purchases_flutter/purchases_flutter.dart' show PeriodUnit;
 
-/// The plans on the paywall, in the order the cards stand.
+/// The plans on the paywall, in the order the cards stand, which is the
+/// order that sells best (reports/Travel app paywall design 2026.md):
+/// Yearly first and picked (the top card and the default are kept by
+/// most buyers), Monthly right under it so the saving can be checked,
+/// the trip pass for a single trip, and Lifetime last, never picked
+/// first.
 enum PaywallPlan {
+  yearly,
+  monthly,
+
   /// The store's weekly plan, sold as the trip pass. It is an
   /// auto-renewing subscription today, and the words say so.
   tripPass,
-  yearly,
-  monthly,
+
+  /// A one-time purchase: nothing renews.
+  lifetime,
 }
 
 /// A free trial's length as the store states it: "1 week", "3 days".
@@ -88,12 +97,14 @@ String _per(PaywallPlan plan) => switch (plan) {
       PaywallPlan.tripPass => 'a week',
       PaywallPlan.yearly => 'a year',
       PaywallPlan.monthly => 'a month',
+      PaywallPlan.lifetime => 'once',
     };
 
 String _every(PaywallPlan plan) => switch (plan) {
       PaywallPlan.tripPass => 'week',
       PaywallPlan.yearly => 'year',
       PaywallPlan.monthly => 'month',
+      PaywallPlan.lifetime => '',
     };
 
 /// The card for [plan]. [trial] only when it can be claimed. For the
@@ -143,6 +154,16 @@ PlanCopy planCopy(
           'Renews monthly, cancel any time',
         ],
       );
+    case PaywallPlan.lifetime:
+      return PlanCopy(
+        kind: 'Pay once',
+        name: 'Lifetime',
+        per: _per(plan),
+        lines: const [
+          'Every Pro feature, for good',
+          'No subscription, nothing to cancel',
+        ],
+      );
   }
 }
 
@@ -152,6 +173,7 @@ String paywallButtonLabel(
   required String price,
   TrialLength? trial,
 }) {
+  if (plan == PaywallPlan.lifetime) return 'Buy once for $price';
   if (trial != null) return 'Start ${trial.adjective} free trial';
   return switch (plan) {
     PaywallPlan.tripPass => 'Get the trip pass for $price',
@@ -167,6 +189,9 @@ String paywallSmallPrint(
   TrialLength? trial,
   required DateTime now,
 }) {
+  if (plan == PaywallPlan.lifetime) {
+    return '$price charged once. Nothing renews.';
+  }
   if (trial != null) {
     final date = DateFormat('d MMM').format(trial.chargeDate(now));
     return '${trial.phrase} free, then $price ${_per(plan)}, charged on '

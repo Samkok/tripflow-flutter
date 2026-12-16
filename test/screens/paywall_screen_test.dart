@@ -26,12 +26,15 @@ Package _pkg(String id, PackageType type, double price, String priceString,
       _ctx,
     );
 
-final _yearly = _pkg('premium.yearly', PackageType.annual, 79.99, r'$79.99',
+// The live US prices on 2026-12-16 for Yearly and Monthly.
+final _yearly = _pkg('premium.yearly', PackageType.annual, 39.99, r'$39.99',
     intro: const IntroductoryPrice(0, r'$0.00', 'P1W', 1, PeriodUnit.week, 1));
-final _monthly = _pkg('premium.monthly', PackageType.monthly, 9.99, r'$9.99');
+final _monthly = _pkg('premium.monthly', PackageType.monthly, 5.99, r'$5.99');
 final _pass = _pkg('premium.weekly', PackageType.weekly, 4.99, r'$4.99');
+final _lifetime =
+    _pkg('premium.lifetime', PackageType.lifetime, 99.99, r'$99.99');
 
-/// The store side as the tests need it: the three plans, and whether this
+/// The store side as the tests need it: the four plans, and whether this
 /// person can still claim the yearly trial ([trialUsed] null = still
 /// finding out).
 List<Override> _store({Future<bool>? trialUsed}) => [
@@ -40,6 +43,7 @@ List<Override> _store({Future<bool>? trialUsed}) => [
       yearlyPackageProvider.overrideWith((ref) async => _yearly),
       monthlyPackageProvider.overrideWith((ref) async => _monthly),
       weeklyPackageProvider.overrideWith((ref) async => _pass),
+      lifetimePackageProvider.overrideWith((ref) async => _lifetime),
       introEligibilityProvider.overrideWith((ref) async => {
             'premium.yearly':
                 IntroEligibilityStatus.introEligibilityStatusEligible,
@@ -92,17 +96,18 @@ void main() {
     expect(find.text('Buddies add places without a limit'), findsOneWidget);
     expect(find.text('HOW OFTEN DO YOU TRAVEL?'), findsOneWidget);
 
-    // The cards stand trip pass, yearly, monthly.
+    // The cards stand yearly, monthly, trip pass, lifetime.
     final ys = [
-      for (final k in ['tripPass', 'yearly', 'monthly'])
+      for (final k in ['yearly', 'monthly', 'tripPass', 'lifetime'])
         tester.getTopLeft(find.byKey(ValueKey('paywall-plan-$k'))).dy,
     ];
     expect(ys, orderedEquals([...ys]..sort()));
     expect(find.text('FOR ONE TRIP'), findsOneWidget);
     expect(find.text('FOR A FEW TRIPS A YEAR'), findsOneWidget);
     expect(find.text('MONTH BY MONTH'), findsOneWidget);
+    expect(find.text('PAY ONCE'), findsOneWidget);
     expect(find.text('BEST VALUE'), findsOneWidget);
-    expect(find.text(r'$6.67 a month · save 33%'), findsOneWidget);
+    expect(find.text(r'$3.33 a month · save 44%'), findsOneWidget);
     expect(find.text('Renews weekly until you cancel'), findsOneWidget);
     expect(find.text('Nothing renews'), findsNothing,
         reason: 'the store pass renews; the card must not say otherwise');
@@ -112,7 +117,7 @@ void main() {
     final charge =
         DateFormat('d MMM').format(DateTime.now().add(const Duration(days: 7)));
     expect(_small(tester),
-        '7 days free, then \$79.99 a year, charged on $charge unless you cancel.');
+        '7 days free, then \$39.99 a year, charged on $charge unless you cancel.');
 
     if (const bool.fromEnvironment('SHOTS')) {
       await exportShot(tester, boundary, 'build/shots/paywall_yearly.png');
@@ -126,9 +131,19 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('paywall-plan-monthly')));
     await tester.pumpAndSettle();
-    expect(_button(tester), r'SUBSCRIBE FOR $9.99 A MONTH');
+    expect(_button(tester), r'SUBSCRIBE FOR $5.99 A MONTH');
     expect(_small(tester),
-        r'$9.99 charged today, then every month until you cancel.');
+        r'$5.99 charged today, then every month until you cancel.');
+    expect(find.text('3 days free first'), findsNothing,
+        reason: 'Monthly has no trial in either store');
+
+    await tester
+        .ensureVisible(find.byKey(const ValueKey('paywall-plan-lifetime')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('paywall-plan-lifetime')));
+    await tester.pumpAndSettle();
+    expect(_button(tester), r'BUY ONCE FOR $99.99');
+    expect(_small(tester), r'$99.99 charged once. Nothing renews.');
 
     await tester.tap(find.byKey(const ValueKey('paywall-plan-tripPass')));
     await tester.pumpAndSettle();
@@ -144,13 +159,13 @@ void main() {
   testWidgets('no trial is promised while it is unsure, or once it is used',
       (tester) async {
     await _open(tester, _store(trialUsed: Completer<bool>().future));
-    expect(_button(tester), r'SUBSCRIBE FOR $79.99 A YEAR');
+    expect(_button(tester), r'SUBSCRIBE FOR $39.99 A YEAR');
     expect(find.text('7 days free first'), findsNothing);
 
     await _open(tester, _store(trialUsed: Future.value(true)));
-    expect(_button(tester), r'SUBSCRIBE FOR $79.99 A YEAR');
+    expect(_button(tester), r'SUBSCRIBE FOR $39.99 A YEAR');
     expect(_small(tester),
-        r'$79.99 charged today, then every year until you cancel.');
+        r'$39.99 charged today, then every year until you cancel.');
   });
 
   testWidgets('on a small phone the plans scroll and the button stays',
@@ -162,9 +177,9 @@ void main() {
     expect(tester.getBottomLeft(find.byKey(const ValueKey('paywall-buy'))).dy,
         lessThan(screen.height));
     await tester.drag(
-        find.text('HOW OFTEN DO YOU TRAVEL?'), const Offset(0, -400));
+        find.text('HOW OFTEN DO YOU TRAVEL?'), const Offset(0, -600));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('paywall-plan-monthly')).hitTestable(),
+    expect(find.byKey(const ValueKey('paywall-plan-lifetime')).hitTestable(),
         findsOneWidget);
     if (const bool.fromEnvironment('SHOTS')) {
       await exportShot(tester, boundary, 'build/shots/paywall_small.png');

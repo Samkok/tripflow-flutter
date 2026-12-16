@@ -263,47 +263,62 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        PaywallHeader(
-                          onClose: () => Navigator.of(context).pop(),
+                  child: Stack(
+                    children: [
+                      SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            PaywallHeader(
+                              onClose: () => Navigator.of(context).pop(),
+                            ),
+                            Padding(
+                              padding:
+                                  const EdgeInsets.fromLTRB(20, 16, 20, 12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  // A sign-up referral code that never got
+                                  // redeemed: they may not need to pay at all,
+                                  // so say so before the prices.
+                                  _buildPendingCodeBanner(context),
+                                  if (offerOpen) ...[
+                                    Text(
+                                      'HOW OFTEN DO YOU TRAVEL?',
+                                      style: LinesType.heading(p.ink, size: 20),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    _buildPlans(context),
+                                  ] else
+                                    // Code redeemed on this visit: the way on
+                                    // is "use your free month", not "pay".
+                                    _buildPromoAppliedCard(context),
+                                  _buildHaveCodeEntry(context),
+                                  if (subscriptionState.errorMessage !=
+                                      null) ...[
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      subscriptionState.errorMessage!,
+                                      textAlign: TextAlign.center,
+                                      style: LinesType.body(p.error, size: 14),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              // A sign-up referral code that never got
-                              // redeemed: they may not need to pay at all,
-                              // so say so before the prices.
-                              _buildPendingCodeBanner(context),
-                              if (offerOpen) ...[
-                                Text(
-                                  'HOW OFTEN DO YOU TRAVEL?',
-                                  style: LinesType.heading(p.ink, size: 20),
-                                ),
-                                const SizedBox(height: 10),
-                                _buildPlans(context),
-                              ] else
-                                // Code redeemed on this visit: the way on
-                                // is "use your free month", not "pay".
-                                _buildPromoAppliedCard(context),
-                              _buildHaveCodeEntry(context),
-                              if (subscriptionState.errorMessage != null) ...[
-                                const SizedBox(height: 12),
-                                Text(
-                                  subscriptionState.errorMessage!,
-                                  textAlign: TextAlign.center,
-                                  style: LinesType.body(p.error, size: 14),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                      // A strip in the header's colour behind the clock, so
+                      // the plans never scroll under the status bar.
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        height: MediaQuery.paddingOf(context).top,
+                        child: ColoredBox(color: p.pale),
+                      ),
+                    ],
                   ),
                 ),
                 // The button and the words under it stay in view while
@@ -379,6 +394,7 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   PaywallPlan _planOf(Package package) => switch (package.packageType) {
         PackageType.weekly => PaywallPlan.tripPass,
         PackageType.monthly => PaywallPlan.monthly,
+        PackageType.lifetime => PaywallPlan.lifetime,
         _ => PaywallPlan.yearly,
       };
 
@@ -440,15 +456,18 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   bool _packageHasEligibleTrial(Package? package) =>
       _trialOfferFor(package) == TrialOffer.available;
 
-  /// The plan cards in board order: the trip pass, Yearly, Monthly. A plan
-  /// the store does not carry is left out. Yearly is picked first.
+  /// The plan cards in the order that sells best (see [PaywallPlan]):
+  /// Yearly, Monthly, the trip pass, Lifetime. A plan the store does not
+  /// carry is left out. Yearly is picked first; Lifetime never is.
   Widget _buildPlans(BuildContext context) {
     final p = LinesPalette.of(context);
     final offerings = ref.watch(offeringsProvider);
     final yearly = ref.watch(yearlyPackageProvider).asData?.value;
     final monthly = ref.watch(monthlyPackageProvider).asData?.value;
     final pass = ref.watch(weeklyPackageProvider).asData?.value;
-    final packages = [pass, yearly, monthly].whereType<Package>().toList();
+    final lifetime = ref.watch(lifetimePackageProvider).asData?.value;
+    final packages =
+        [yearly, monthly, pass, lifetime].whereType<Package>().toList();
 
     final preselect = yearly ?? monthly ?? pass;
     if (_selectedPackage == null && preselect != null) {

@@ -95,5 +95,30 @@ void main() {
               price: r'$4.99', now: wed16Dec),
           r'$4.99 charged today, then every week until you cancel.');
     });
+
+    test('lifetime: paid once, never a trial, nothing renews', () {
+      const week = TrialLength(1, PeriodUnit.week);
+      final c = planCopy(PaywallPlan.lifetime);
+      expect(c.kind, 'Pay once');
+      expect(c.per, 'once');
+      expect(c.lines, contains('No subscription, nothing to cancel'));
+      expect(
+          paywallButtonLabel(PaywallPlan.lifetime,
+              price: r'$99.99', trial: week),
+          r'Buy once for $99.99');
+      expect(
+          paywallSmallPrint(PaywallPlan.lifetime,
+              price: r'$99.99', trial: week, now: wed16Dec),
+          r'$99.99 charged once. Nothing renews.');
+    });
+  });
+
+  test('the cards stand in the order that sells best', () {
+    expect(PaywallPlan.values, [
+      PaywallPlan.yearly,
+      PaywallPlan.monthly,
+      PaywallPlan.tripPass,
+      PaywallPlan.lifetime,
+    ]);
   });
 }
