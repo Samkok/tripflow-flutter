@@ -16,6 +16,7 @@ import '../services/day_distribution/distribution_models.dart';
 import '../services/leg_mode_prefs.dart';
 import '../services/trip_day_service.dart';
 import '../screens/paywall_screen.dart';
+import '../utils/paywall_copy.dart';
 import 'app_toast.dart';
 import 'trip_times_sheet.dart';
 import '../utils/trip_dates.dart';
@@ -454,8 +455,17 @@ class _AutoPlanPanelState extends ConsumerState<AutoPlanPanel> {
       // the plan they're already looking at.
       if (!ref.read(isProProvider)) {
         AnalyticsService.instance.paywallViewed('auto_plan');
-        final upgraded =
-            await showPaywall(context, trigger: PaywallTrigger.autoPlan);
+        final placed = [for (final d in plan.perDay) ...d.stopIds];
+        final upgraded = await showPaywall(
+          context,
+          trigger: PaywallTrigger.autoPlan,
+          moment: placed.isEmpty
+              ? null
+              : SortIntoDaysMoment(
+                  places: placed.toSet().length,
+                  days: plan.perDay.where((d) => d.stopIds.isNotEmpty).length,
+                ),
+        );
         if (!upgraded || !mounted) return;
       }
 

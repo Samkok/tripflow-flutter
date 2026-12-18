@@ -20,6 +20,7 @@ import 'package:voyza/widgets/nearby_places_picker_sheet.dart';
 
 import '../helpers/fakes.dart';
 import '../helpers/pump.dart';
+import '../helpers/shots.dart';
 
 class _Repo extends Fake implements LocationRepository {
   final added = <SavedLocation>[];
@@ -112,6 +113,8 @@ Future<_H> _open(
   int? freeLeft,
   bool firstTrip = false,
   void Function(DateTime day)? onSeeOnMap,
+  bool fromDayLine = false,
+  GlobalKey? boundaryKey,
 }) async {
   await useMockPrefs();
   final repo = _Repo();
@@ -127,7 +130,8 @@ Future<_H> _open(
               day: toSort ? null : _day,
               initial: initial,
               nearbyCenter: nearbyCenter,
-              onSeeOnMap: onSeeOnMap),
+              onSeeOnMap: onSeeOnMap,
+              fromDayLine: fromDayLine),
           child: const Text('open'),
         ),
       ),
@@ -150,6 +154,7 @@ Future<_H> _open(
       userTripsProvider.overrideWith((ref) async => [_trip]),
       realtimeActiveTripProvider.overrideWith((ref) => Stream.value(null)),
     ],
+    boundaryKey: boundaryKey,
   );
   // The app keeps the saved-locations stream alive from the first frame;
   // the sheet's duplicate rule reads it synchronously.
@@ -198,8 +203,8 @@ void main() {
     expect(find.text('ADDED'), findsOneWidget,
         reason: 'the result stays and says it was added');
     expect(find.text('Din Tai Fung added to Day\u00A02'), findsOneWidget);
-    expect(find.text('Change'), findsOneWidget);
-    expect(find.text('Undo'), findsOneWidget);
+    expect(find.text('CHANGE'), findsOneWidget);
+    expect(find.text('UNDO'), findsOneWidget);
     expect(h.google.log, contains('details:p-101'));
 
     // A tap on an added row does nothing.
@@ -209,10 +214,39 @@ void main() {
     await _settleToasts(tester);
   });
 
+  testWidgets(
+      'from a day\'s line: the day is the title, the field is at the '
+      'bottom (board UX-6c)', (tester) async {
+    final shot = GlobalKey();
+    if (const bool.fromEnvironment('SHOTS')) await tester.runAsync(loadAppFonts);
+    final h = await _open(tester, fromDayLine: true, boundaryKey: shot);
+    expect(find.text('ADD A PLACE'), findsNothing);
+    expect(find.text('ADDING TO'), findsOneWidget);
+    expect(_where(tester), startsWith('DAY 2 · '),
+        reason: 'the day and its weekday');
+    final field =
+        tester.getTopLeft(find.byKey(const ValueKey('add-place-search')));
+    final ways =
+        tester.getTopLeft(find.byKey(const ValueKey('add-place-way-nearby')));
+    expect(field.dy, greaterThan(ways.dy + 100),
+        reason: 'the field sits under the results, not at the top');
+
+    if (const bool.fromEnvironment('SHOTS')) {
+      await tester.enterText(
+          find.byKey(const ValueKey('add-place-search')), 'din');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      await exportShot(tester, shot, 'build/shots/add_from_day_line.png');
+    }
+    await _searchAndTap(tester, 'din', 'Din Tai Fung');
+    expect(h.repo.added.single.scheduledDate, _day);
+    await _settleToasts(tester);
+  });
+
   testWidgets('Undo on the toast removes the place again', (tester) async {
     final h = await _open(tester);
     await _searchAndTap(tester, 'din', 'Din Tai Fung');
-    await tester.tap(find.text('Undo'));
+    await tester.tap(find.text('UNDO'));
     await tester.pumpAndSettle();
 
     expect(h.repo.deleted, [h.repo.added.single.id]);
@@ -225,7 +259,7 @@ void main() {
       (tester) async {
     final h = await _open(tester);
     await _searchAndTap(tester, 'din', 'Din Tai Fung');
-    await tester.tap(find.text('Change'));
+    await tester.tap(find.text('CHANGE'));
     await tester.pumpAndSettle();
     expect(find.text('MOVE DIN TAI FUNG TO'), findsOneWidget);
     expect(find.text('To sort'), findsOneWidget);

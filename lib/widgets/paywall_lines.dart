@@ -4,14 +4,16 @@ import '../core/lines.dart';
 import '../utils/paywall_copy.dart';
 
 /// The paywall's sky header (board PW-3g): the PRO chip and the close
-/// button, "PRO FOR THE WAY YOU TRAVEL", and what Pro adds, one line per
-/// day colour. Nothing in it names a trip or a place.
+/// button, the headline ("PRO FOR THE WAY YOU TRAVEL", or what just
+/// happened at the door, boards UX-2b and UX-2c) with an optional line
+/// under it, and what Pro adds, one line per day colour.
 class PaywallHeader extends StatelessWidget {
   const PaywallHeader({
     super.key,
     required this.onClose,
     this.chip = 'Pro',
     this.title = 'Pro for the way you travel',
+    this.line,
   });
 
   final VoidCallback onClose;
@@ -22,6 +24,9 @@ class PaywallHeader extends StatelessWidget {
 
   /// In sentence case; written in capitals.
   final String title;
+
+  /// Under the headline: what Pro changes about what just happened.
+  final String? line;
 
   @override
   Widget build(BuildContext context) {
@@ -54,6 +59,18 @@ class PaywallHeader extends StatelessWidget {
               style: LinesType.title(p.ink, size: 34).copyWith(height: 0.95),
             ),
           ),
+          if (line != null) ...[
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.only(right: 14),
+              child: Text(
+                line!,
+                key: const ValueKey('paywall-line'),
+                style:
+                    LinesType.body(p.ink, size: 15).copyWith(height: 20 / 15),
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           const PaywallPerks(),
         ],

@@ -82,6 +82,46 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('with onAdd the line ends in a + stop (board UX-6b)',
+      (tester) async {
+    var adds = 0;
+    await _pump(
+      tester,
+      DayStrip(
+        color: Colors.red,
+        routed: true,
+        onAdd: () => adds++,
+        stops: const [
+          DayStripStop(id: 'a', name: 'Kiyomizu', number: 1),
+          DayStripStop(id: 'b', name: 'Gion', number: 2),
+        ],
+      ),
+    );
+    expect(find.text('Add'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Add a place to this day')),
+        findsOneWidget);
+    // After the last stop.
+    expect(
+        tester.getCenter(find.byKey(const ValueKey('day-strip-add'))).dx,
+        greaterThan(tester
+            .getCenter(find.byKey(const ValueKey('day-strip-stop-b')))
+            .dx));
+    await tester.tap(find.byKey(const ValueKey('day-strip-add')));
+    expect(adds, 1);
+  });
+
+  testWidgets('without onAdd there is no + stop', (tester) async {
+    await _pump(
+      tester,
+      const DayStrip(
+        color: Colors.red,
+        routed: true,
+        stops: [DayStripStop(id: 'a', name: 'Kiyomizu', number: 1)],
+      ),
+    );
+    expect(find.byKey(const ValueKey('day-strip-add')), findsNothing);
+  });
+
   test('short names', () {
     expect(shortStopName('Bukchon Hanok Village'), 'Bukchon');
     expect(shortStopName('Pontochō'), 'Pontochō');

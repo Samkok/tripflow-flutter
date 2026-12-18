@@ -139,6 +139,80 @@ void main() {
     expect(p.finishedLine, 'Finished · 2 of 3 visited');
   });
 
+  group('the moment after an Optimize (boards UX-1b, UX-1c)', () {
+    // Two days of two places each.
+    final places = [
+      _place('a', day: d(1)),
+      _place('b', day: d(1)),
+      _place('c', day: d(2)),
+      _place('d', day: d(2)),
+    ];
+
+    test('every day in order: the ready sheet, and its tracker agrees', () {
+      final p = tripProgressOf(
+          trip,
+          places,
+          {
+            dayPlanKey(d(1)): _routed(d(1), ['a', 'b']),
+            dayPlanKey(d(2)): _routed(d(2), ['c', 'd']),
+          },
+          _now);
+      expect(tripReadyMomentOf(p), TripReadyMoment.ready);
+      expect(p.ready, isTrue);
+    });
+
+    test('a day optimized once but given a place since is not ready', () {
+      // The old rule (every day optimized once) said READY here while the
+      // tracker said Order 1/2, Ready: not yet.
+      final p = tripProgressOf(
+          trip,
+          [...places, _place('e', day: d(2))],
+          {
+            dayPlanKey(d(1)): _routed(d(1), ['a', 'b']),
+            dayPlanKey(d(2)): _routed(d(2), ['c', 'd']),
+          },
+          _now);
+      expect(p.ready, isFalse);
+      expect(tripReadyMomentOf(p), TripReadyMoment.almost);
+      expect(p.firstUnordered, d(2));
+    });
+
+    test('two days left is neither', () {
+      final p = tripProgressOf(trip, places, const {}, _now);
+      expect(tripReadyMomentOf(p), isNull);
+    });
+
+    test('a place still to sort is neither', () {
+      final p = tripProgressOf(
+          trip,
+          [...places, _place('e')],
+          {
+            dayPlanKey(d(1)): _routed(d(1), ['a', 'b']),
+            dayPlanKey(d(2)): _routed(d(2), ['c', 'd']),
+          },
+          _now);
+      expect(tripReadyMomentOf(p), isNull);
+    });
+
+    test('a single day left on a one-day trip is not "almost"', () {
+      final p = tripProgressOf(trip,
+          [_place('a', day: d(1)), _place('b', day: d(1))], const {}, _now);
+      expect(tripReadyMomentOf(p), isNull);
+    });
+
+    test('an ended trip has no moment', () {
+      final p = tripProgressOf(
+          trip,
+          places,
+          {
+            dayPlanKey(d(1)): _routed(d(1), ['a', 'b']),
+            dayPlanKey(d(2)): _routed(d(2), ['c', 'd']),
+          },
+          DateTime(2027, 1, 5));
+      expect(tripReadyMomentOf(p), isNull);
+    });
+  });
+
   group('the card block', () {
     Future<void> pump(WidgetTester tester, List<SavedLocation> places,
         Map<String, DayPlan> plans,

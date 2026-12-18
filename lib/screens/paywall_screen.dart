@@ -19,6 +19,7 @@ import '../services/supabase_service.dart';
 import '../utils/plan_pricing.dart';
 import '../utils/paywall_copy.dart';
 import '../utils/pro_status_copy.dart';
+import '../widgets/purchase_progress_panel.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/paywall_lines.dart';
 import '../widgets/pro_member_panel.dart';
@@ -67,14 +68,17 @@ final paywallVisibleProvider = StateProvider<bool>((_) => false);
 /// country named. Three plans by how often people travel; the button and
 /// the small print follow the picked one.
 class PaywallScreen extends ConsumerStatefulWidget {
-  /// What triggered this paywall presentation. Drives the headline copy so
-  /// users coming from an expired trial see "Your free trial has ended"
-  /// instead of the generic upsell.
+  /// What triggered this paywall presentation (analytics).
   final PaywallTrigger trigger;
+
+  /// What just happened at the door, for the headline (boards UX-2b,
+  /// UX-2c); null keeps "Pro for the way you travel".
+  final PaywallMoment? moment;
 
   const PaywallScreen({
     super.key,
     this.trigger = PaywallTrigger.upgradePrompt,
+    this.moment,
   });
 
   @override
@@ -82,13 +86,19 @@ class PaywallScreen extends ConsumerStatefulWidget {
 }
 
 class _PaywallScreenState extends ConsumerState<PaywallScreen> {
-  bool _isLoading = false;
+  /// A purchase or restore under way: what it is and where it is. The
+  /// paywall shows [PurchaseProgressPanel] instead of the plans meanwhile.
+  PurchaseKind _kind = PurchaseKind.subscribe;
+  PurchaseStep? _step;
   Package? _selectedPackage;
 
   /// Opened by someone who already has Pro (a trial included): the screen
   /// shows their plan and how to manage it instead of the plans. Fixed
   /// when the screen opens, so a purchase made here does not flip it.
   late final bool _member = ref.read(proStatusProvider).tier != ProTier.free;
+
+  late final PaywallHeadline _headline = paywallHeadline(widget.moment,
+      freePlaces: SubscriptionLimitService.freePlaceAllowance);
 
   // Analytics: how this paywall ended.
   final _openedAt = DateTime.now();
@@ -269,92 +279,104 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
     final subscriptionState = ref.watch(subscriptionProvider);
     final p = LinesPalette.of(context);
     if (!_member) _logIntroOfferDiagnostic();
-    final busy = _isLoading || subscriptionState.isLoading;
+    final busy = subscriptionState.isLoading;
     final offerOpen = _promoExpiresAt == null;
     final status = ref.watch(proStatusProvider);
 
-    return Scaffold(
-      backgroundColor: p.surface,
-      body: busy
-          ? Center(child: CircularProgressIndicator(color: p.action))
-          : Stack(
-              children: [
-                Positioned.fill(
-                  child: SingleChildScrollView(
-                    padding: EdgeInsets.only(
-                        bottom:
-                            _boxHeight + MediaQuery.paddingOf(context).bottom),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        PaywallHeader(
-                          onClose: () => Navigator.of(context).pop(),
-                          chip: status.tier == ProTier.trial ? 'Trial' : 'Pro',
-                          title: !_member
-                              ? 'Pro for the way you travel'
-                              : status.tier == ProTier.trial
-                                  ? 'Your Pro trial'
-                                  : 'You have Pro',
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
-                          child: _member
-                              ? const ProMemberPanel()
-                              : Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    // A sign-up referral code that never got
-                                    // redeemed: they may not need to pay at
-                                    // all, so say so before the prices.
-                                    _buildPendingCodeBanner(context),
-                                    if (offerOpen) ...[
-                                      Text(
-                                        'HOW OFTEN DO YOU TRAVEL?',
-                                        style:
-                                            LinesType.heading(p.ink, size: 20),
+    final step = _step;
+    return PopScope(
+      // Not closed mid-purchase: it would leave the payment unexplained.
+      canPop: step == null,
+      child: Scaffold(
+        backgroundColor: p.surface,
+        body: step != null
+            ? PurchaseProgressPanel(kind: _kind, step: step)
+            : busy
+                ? Center(child: CircularProgressIndicator(color: p.action))
+                : Stack(
+                    children: [
+                      Positioned.fill(
+                        child: SingleChildScrollView(
+                          padding: EdgeInsets.only(
+                              bottom: _boxHeight +
+                                  MediaQuery.paddingOf(context).bottom),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              PaywallHeader(
+                                onClose: () => Navigator.of(context).pop(),
+                                chip: status.tier == ProTier.trial
+                                    ? 'Trial'
+                                    : 'Pro',
+                                title: !_member
+                                    ? _headline.title
+                                    : status.tier == ProTier.trial
+                                        ? 'Your Pro trial'
+                                        : 'You have Pro',
+                                line: _member ? null : _headline.line,
+                              ),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(20, 14, 20, 12),
+                                child: _member
+                                    ? const ProMemberPanel()
+                                    : Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          // A sign-up referral code that never got
+                                          // redeemed: they may not need to pay at
+                                          // all, so say so before the prices.
+                                          _buildPendingCodeBanner(context),
+                                          if (offerOpen) ...[
+                                            Text(
+                                              'HOW OFTEN DO YOU TRAVEL?',
+                                              style: LinesType.heading(p.ink,
+                                                  size: 20),
+                                            ),
+                                            const SizedBox(height: 10),
+                                            _buildPlans(context),
+                                          ] else
+                                            // Code redeemed on this visit: the way
+                                            // on is "use your free month", not
+                                            // "pay".
+                                            _buildPromoAppliedCard(context),
+                                          _buildHaveCodeEntry(context),
+                                        ],
                                       ),
-                                      const SizedBox(height: 10),
-                                      _buildPlans(context),
-                                    ] else
-                                      // Code redeemed on this visit: the way
-                                      // on is "use your free month", not
-                                      // "pay".
-                                      _buildPromoAppliedCard(context),
-                                    _buildHaveCodeEntry(context),
-                                  ],
+                              ),
+                              if (subscriptionState.errorMessage != null)
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                                  child: Text(
+                                    subscriptionState.errorMessage!,
+                                    textAlign: TextAlign.center,
+                                    style: LinesType.body(p.error, size: 14),
+                                  ),
                                 ),
-                        ),
-                        if (subscriptionState.errorMessage != null)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                            child: Text(
-                              subscriptionState.errorMessage!,
-                              textAlign: TextAlign.center,
-                              style: LinesType.body(p.error, size: 14),
-                            ),
+                            ],
                           ),
-                      ],
-                    ),
+                        ),
+                      ),
+                      // A strip in the header's colour behind the clock, so the
+                      // plans never scroll under the status bar.
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        height: MediaQuery.paddingOf(context).top,
+                        child: ColoredBox(color: p.pale),
+                      ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: _buildBottomBox(context, offerOpen: offerOpen),
+                      ),
+                    ],
                   ),
-                ),
-                // A strip in the header's colour behind the clock, so the
-                // plans never scroll under the status bar.
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  height: MediaQuery.paddingOf(context).top,
-                  child: ColoredBox(color: p.pale),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: _buildBottomBox(context, offerOpen: offerOpen),
-                ),
-              ],
-            ),
+      ),
     );
   }
 
@@ -889,9 +911,12 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   Future<void> _purchaseSelectedPackage() async {
     if (_selectedPackage == null) return;
 
-    setState(() => _isLoading = true);
-
     final pkg = _selectedPackage!;
+    final trial = _packageHasEligibleTrial(pkg);
+    setState(() {
+      _kind = trial ? PurchaseKind.trial : PurchaseKind.subscribe;
+      _step = PurchaseStep.store;
+    });
     debugPrint(
       '[Paywall diag] purchasing: id=${pkg.storeProduct.identifier} '
       'introductoryPrice=${pkg.storeProduct.introductoryPrice == null ? "null" : "present"}',
@@ -912,7 +937,11 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
       'expires=${entAfter?.expirationDate}',
     );
 
-    setState(() => _isLoading = false);
+    // Confirmed: on to turning Pro on. Cancelled or failed: back to the
+    // plans (a failure says why under them).
+    if (mounted) {
+      setState(() => _step = success ? PurchaseStep.unlocking : null);
+    }
 
     if (success) {
       _bought = true;
@@ -988,8 +1017,9 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
       debugPrint('PaywallScreen: Invalidating customer info provider');
       ref.invalidate(customerInfoProvider);
 
-      // Small delay to ensure state propagates
-      await Future.delayed(const Duration(milliseconds: 300));
+      // "YOU'RE PRO" for a moment (it also lets the state settle).
+      if (mounted) setState(() => _step = PurchaseStep.done);
+      await Future.delayed(const Duration(milliseconds: 900));
 
       debugPrint(
           'PaywallScreen: Current isPro state: ${ref.read(isProProvider)}');
@@ -1011,12 +1041,19 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   }
 
   Future<void> _restorePurchases() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _kind = PurchaseKind.restore;
+      _step = PurchaseStep.store;
+    });
 
     final success =
         await ref.read(subscriptionProvider.notifier).restorePurchases();
 
-    setState(() => _isLoading = false);
+    if (success && mounted) {
+      setState(() => _step = PurchaseStep.done);
+      await Future.delayed(const Duration(milliseconds: 900));
+    }
+    if (mounted) setState(() => _step = null);
 
     if (success) _bought = true;
     if (mounted) {
@@ -1045,6 +1082,7 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
 Future<bool?> showCustomPaywall(
   BuildContext context, {
   PaywallTrigger trigger = PaywallTrigger.upgradePrompt,
+  PaywallMoment? moment,
 }) async {
   final container = ProviderScope.containerOf(context, listen: false);
   if (container.read(paywallVisibleProvider)) {
@@ -1056,7 +1094,7 @@ Future<bool?> showCustomPaywall(
     return await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         fullscreenDialog: true,
-        builder: (context) => PaywallScreen(trigger: trigger),
+        builder: (context) => PaywallScreen(trigger: trigger, moment: moment),
       ),
     );
   } finally {
@@ -1065,11 +1103,14 @@ Future<bool?> showCustomPaywall(
 }
 
 /// The one paywall entry: the custom paywall, never stacked twice.
+/// [moment] gives the headline what just happened (boards UX-2b, UX-2c).
 Future<bool> showPaywall(
   BuildContext context, {
   PaywallTrigger trigger = PaywallTrigger.upgradePrompt,
+  PaywallMoment? moment,
 }) async {
-  return await showCustomPaywall(context, trigger: trigger) ?? false;
+  return await showCustomPaywall(context, trigger: trigger, moment: moment) ??
+      false;
 }
 
 /// The store's own page of the person's subscriptions: where a plan is

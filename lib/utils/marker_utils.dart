@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../core/lines.dart';
+import '../widgets/warning_diamond.dart';
 import 'pin_closing_status.dart';
 import 'transit_line_style.dart';
 
@@ -212,6 +213,11 @@ class MarkerUtils {
   /// (the day's colour) centred on the place, the stop number inside, the
   /// name under it and the hours status as a small chip on its right
   /// ("CLOSES IN 25 MIN"). The anchor is the ring's centre.
+  ///
+  /// An hours problem (boards UX-4b, UX-4d) leaves the ring as it is and
+  /// adds a dark-edged diamond on its top right, red for closed and yellow
+  /// for closing, with the same diamond in front of the chip's text. Only
+  /// a visited stop is a filled ring, so the two never look alike.
   static Future<MarkerBitmapResult> getCustomMarkerBitmap({
     required int number,
     required String name,
@@ -226,9 +232,8 @@ class MarkerUtils {
     // Optional caution in the chip (e.g. "Might be closed this day").
     String? warningLine,
     // Opening-hours status (see pin_closing_status.dart): [statusLine] goes
-    // in the chip, which takes [statusColor] (red = closed, yellow =
-    // closing); the ring fills yellow for closing, red for closed. Null =
-    // no status. [nameColor] is no longer used: the chip carries it.
+    // in the chip and [statusColor] picks the diamond (red = closed,
+    // yellow = closing). Null = no status. [nameColor] is no longer used.
     Color? nameColor,
     String? statusLine,
     Color? statusColor,
@@ -265,17 +270,21 @@ class MarkerUtils {
             : null);
     final bool closed = hasStatus &&
         statusColor?.toARGB32() == PinClosingStatus.closedRed.toARGB32();
-    final Color chipFill = closed ? palette.error : ink;
-    final Color chipInk = closed ? Colors.white : palette.closingFill;
+    // The chip is ink in both cases; closed reads white (the surface on a
+    // dark map), closing reads yellow.
+    final Color chipFill = ink;
+    final Color chipInk = closed ? surface : palette.closingFill;
+    // The diamond on the ring and in the chip: a status on a stop still to
+    // visit.
+    final WarningDiamondKind? badge = hasStatus && !isDone && !skipped
+        ? (closed ? WarningDiamondKind.closed : WarningDiamondKind.closing)
+        : null;
 
     // Ring fill and what sits in it.
     Color ringFill = surface;
     Color ringColor = skipped ? palette.quiet : dayColor;
     Color glyphColor = ringColor;
-    if (hasStatus && !isDone && !skipped) {
-      ringFill = closed ? palette.error : palette.closingFill;
-      glyphColor = closed ? Colors.white : palette.closingText;
-    } else if (isDone) {
+    if (isDone) {
       ringFill = dayColor;
       glyphColor = palette.onDay(dayColor);
     }
@@ -371,6 +380,9 @@ class MarkerUtils {
 
     TextPainter? chipPainter;
     const double chipPadX = 5, chipPadY = 2.5, chipGap = 4;
+    // The chip's own small diamond: its side, and the room it takes.
+    const double leadSide = 7.5, leadGap = 4;
+    final double leadW = badge == null ? 0 : leadSide * math.sqrt2 + leadGap;
     if (chipText != null) {
       chipPainter = TextPainter(
           textDirection: TextDirection.ltr, maxLines: 2, ellipsis: '…')
@@ -391,20 +403,28 @@ class MarkerUtils {
     // --- Geometry: the ring's centre is the anchor ---
     final double r = size / 2;
     const double pad = pinShadowPad;
+    // The ring's diamond: centred on its top-right edge.
+    final double badgeSide = size * 0.46;
+    final double badgeHalf = badgeSide * math.sqrt2 / 2;
+    final double badgeOff = r * 0.74;
+    final double badgeTop =
+        badge == null ? 0 : math.max(0, badgeOff + badgeHalf + 1 - (r + pad));
     const double labelGap = pinLabelGap;
     const double holdGap = 1;
     final double chipW =
-        chipPainter == null ? 0 : chipPainter.width + chipPadX * 2;
+        chipPainter == null ? 0 : chipPainter.width + chipPadX * 2 + leadW;
     final double chipH =
         chipPainter == null ? 0 : chipPainter.height + chipPadY * 2;
     final double labelHalf =
         math.max(namePainter.width / 2, (holdPainter?.width ?? 0) / 2);
     final double leftExtent = math.max(r + pad, labelHalf);
-    final double rightExtent = math.max(math.max(r + pad, labelHalf),
+    final double rightExtent = math.max(
+        math.max(math.max(r + pad, labelHalf),
+            badge == null ? 0 : badgeOff + badgeHalf + 1),
         chipPainter == null ? 0 : r + chipGap + chipW + 1);
     final double totalWidth = leftExtent + rightExtent;
     final double cx = leftExtent;
-    final double cy = pad + r;
+    final double cy = pad + r + badgeTop;
     final double labelTop = cy + r + labelGap;
     final double holdHeight =
         holdPainter == null ? 0 : holdPainter.height + holdGap;
@@ -438,8 +458,30 @@ class MarkerUtils {
           Rect.fromLTWH(cx + r + chipGap, cy - chipH / 2, chipW, chipH);
       canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(2)),
           Paint()..color = chipFill);
+      if (badge != null) {
+        paintWarningDiamond(
+          canvas,
+          Offset(rect.left + chipPadX + leadSide * math.sqrt2 / 2,
+              rect.top + chipPadY + math.min(chipPainter.height, 14) / 2),
+          leadSide,
+          badge,
+          edge: surface,
+          edgeWidth: 1,
+        );
+      }
       chipPainter.paint(
-          canvas, Offset(rect.left + chipPadX, rect.top + chipPadY));
+          canvas, Offset(rect.left + chipPadX + leadW, rect.top + chipPadY));
+    }
+
+    // The ring's diamond, over the ring's top-right edge.
+    if (badge != null) {
+      paintWarningDiamond(
+        canvas,
+        Offset(cx + badgeOff, cy - badgeOff),
+        badgeSide,
+        badge,
+        edgeWidth: 1.6,
+      );
     }
 
     namePainter.paint(canvas, Offset(cx - namePainter.width / 2, labelTop));

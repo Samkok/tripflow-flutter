@@ -137,14 +137,19 @@ void main() {
       var copies = 0;
       await pump(tester, _state({}),
           noTrips: true, onAction: tapped.add, onCopy: () => copies++);
-      expect(find.text('Trips'), findsOneWidget);
-      expect(find.text('Plan your first day in four steps.'), findsOneWidget);
-      expect(find.text('0 of 4'), findsOneWidget);
+      expect(find.text('TRIPS'), findsOneWidget);
+      expect(
+          find.text('You’ve started. Four steps to your first day in order.'),
+          findsOneWidget);
+      expect(find.text('1 OF 5'), findsOneWidget);
+      // Get the app is already ticked.
+      expect(find.text('GET THE APP'), findsOneWidget);
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
       for (final title in [
-        'Create a trip',
-        'Add your places',
-        'Open it on the map',
-        'Optimize the route',
+        'CREATE A TRIP',
+        'ADD YOUR PLACES',
+        'OPEN IT ON THE MAP',
+        'OPTIMIZE THE ROUTE',
       ]) {
         expect(find.text(title), findsWidgets);
       }
@@ -165,8 +170,8 @@ void main() {
       final tapped = <ChecklistStep>[];
       await pump(tester, _state({ChecklistStep.createTrip}, locCount: 1),
           onAction: tapped.add);
-      expect(find.text('Trips'), findsNothing); // not the first visit
-      expect(find.text('1 of 4'), findsOneWidget);
+      expect(find.text('TRIPS'), findsNothing); // not the first visit
+      expect(find.text('2 OF 5'), findsOneWidget);
       expect(
           find.text('1 of 2 added. One more to plan a route.'), findsOneWidget);
       expect(find.byKey(const Key('getting-started-copy')), findsNothing);
@@ -184,7 +189,7 @@ void main() {
             ChecklistStep.activateTrip,
           }),
           onAction: tapped.add);
-      expect(find.text('3 of 4'), findsOneWidget);
+      expect(find.text('4 OF 5'), findsOneWidget);
       await tester.tap(find.byKey(const Key('getting-started-optimizeRoute')));
       expect(tapped, [ChecklistStep.optimizeRoute]);
     });
@@ -201,10 +206,13 @@ void main() {
       ]) {
         await pump(tester, saved, noTrips: true, onAction: tapped.add);
         expect(find.byKey(const Key('getting-started-card')), findsOneWidget);
-        expect(find.text('Plan your next trip in four steps.'), findsOneWidget);
-        expect(find.text('Your next trip'), findsOneWidget);
-        expect(find.text('0 of 4'), findsOneWidget);
-        expect(find.byIcon(Icons.check_rounded), findsNothing);
+        expect(
+            find.text('Welcome back. Four steps to your next trip in order.'),
+            findsOneWidget);
+        expect(find.text('YOUR NEXT TRIP'), findsOneWidget);
+        expect(find.text('1 OF 5'), findsOneWidget);
+        // Only Get the app is ticked.
+        expect(find.byIcon(Icons.check_rounded), findsOneWidget);
         expect(find.byKey(const Key('getting-started-hide')), findsNothing);
         expect(find.byKey(const Key('getting-started-createTrip')),
             findsOneWidget);

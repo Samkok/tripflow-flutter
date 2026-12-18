@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,8 @@ import 'package:voyza/core/theme.dart';
 import 'package:voyza/providers/subscription_provider.dart';
 import 'package:voyza/providers/trial_offer_provider.dart';
 import 'package:voyza/screens/paywall_screen.dart';
+import 'package:voyza/utils/paywall_copy.dart';
+import 'package:voyza/widgets/purchase_progress_panel.dart';
 
 import '../helpers/fakes.dart';
 import '../helpers/pump.dart';
@@ -66,11 +69,12 @@ Future<void> _open(WidgetTester tester, List<Override> overrides,
     {ThemeData? theme,
     GlobalKey? boundary,
     Size size = const Size(1170, 2532),
-    double ratio = 3}) async {
+    double ratio = 3,
+    PaywallMoment? moment}) async {
   await useMockPrefs();
   await pumpVoyza(
     tester,
-    const PaywallScreen(trigger: PaywallTrigger.placeLimit),
+    PaywallScreen(trigger: PaywallTrigger.placeLimit, moment: moment),
     overrides: overrides,
     theme: theme ?? AppTheme.lightTheme,
     scaffold: false,
@@ -121,6 +125,42 @@ void main() {
 
     if (const bool.fromEnvironment('SHOTS')) {
       await exportShot(tester, boundary, 'build/shots/paywall_yearly.png');
+    }
+  });
+
+  testWidgets('the headline speaks to the door it was opened from',
+      (tester) async {
+    final boundary = GlobalKey();
+    await _open(tester, _store(),
+        boundary: boundary,
+        moment: const OptimizedDayMoment(
+            saved: Duration(minutes: 40), dayNumber: 1));
+    expect(
+        find.text('YOU JUST SAVED 40 MIN ON\u00a0DAY\u00a01'), findsOneWidget);
+    expect(
+        find.text('Free plans stop at 5 places. Pro takes every place the '
+            'trip needs and sorts them into days.'),
+        findsOneWidget);
+    // Everything under the headline stays as built.
+    expect(find.text('HOW OFTEN DO YOU TRAVEL?'), findsOneWidget);
+    expect(_button(tester), 'START 7-DAY FREE TRIAL');
+    if (const bool.fromEnvironment('SHOTS')) {
+      await exportShot(tester, boundary, 'build/shots/paywall_optimize.png');
+    }
+  });
+
+  testWidgets('at the 6th place the headline names it', (tester) async {
+    final boundary = GlobalKey();
+    await _open(tester, _store(),
+        boundary: boundary,
+        moment: const PlaceWaitingMoment(nth: 6, name: 'Fushimi Inari'));
+    expect(find.text('YOUR 6TH PLACE IS WAITING'), findsOneWidget);
+    expect(
+        find.text('Free plans stop at 5. Pick a plan and Fushimi Inari is '
+            'added straight away.'),
+        findsOneWidget);
+    if (const bool.fromEnvironment('SHOTS')) {
+      await exportShot(tester, boundary, 'build/shots/paywall_place6.png');
     }
   });
 
@@ -242,4 +282,93 @@ void main() {
           reason: close);
     }
   });
+
+  testWidgets('while buying, the panel says it is being processed',
+      (tester) async {
+    // Sam, 2026-12-18: tell people the payment is being processed.
+    final store = Completer<bool>();
+    await _open(tester, [
+      ..._store(),
+      subscriptionProvider.overrideWith((ref) => _Buying(store.future)),
+    ]);
+    expect(_button(tester), 'START 7-DAY FREE TRIAL');
+
+    await tester.tap(find.byKey(const ValueKey('paywall-buy')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('purchase-progress')), findsOneWidget);
+    expect(find.text('STARTING YOUR FREE TRIAL'), findsOneWidget);
+    expect(find.text('Waiting for the $purchaseStoreName'), findsOneWidget);
+    expect(find.text('Turning on your trial'), findsOneWidget);
+    expect(
+        find.text('Finish in the $purchaseStoreName window. '
+            'Keep the app open.'),
+        findsOneWidget);
+    expect(find.text('PRO FOR THE WAY YOU TRAVEL'), findsNothing,
+        reason: 'the plans are covered, so nothing is tapped twice');
+
+    // Cancelled in the store's window: back to the plans.
+    store.complete(false);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('purchase-progress')), findsNothing);
+    expect(find.text('PRO FOR THE WAY YOU TRAVEL'), findsOneWidget);
+  });
+
+  for (final dark in [false, true]) {
+    testWidgets('the panel ticks the steps off (${dark ? 'dark' : 'light'})',
+        (tester) async {
+      final boundary = GlobalKey();
+      final step = ValueNotifier(PurchaseStep.store);
+      await pumpVoyza(
+        tester,
+        ValueListenableBuilder<PurchaseStep>(
+          valueListenable: step,
+          builder: (_, s, __) => PurchaseProgressPanel(
+              kind: PurchaseKind.subscribe, step: s, store: 'App Store'),
+        ),
+        theme: dark ? AppTheme.darkTheme : AppTheme.lightTheme,
+        boundaryKey: boundary,
+      );
+      final out = Platform.environment['VOYZA_UX_SHOTS_OUT'];
+      Future<void> shot(String name) async {
+        if (out == null) return;
+        await exportShot(tester, boundary,
+            '$out/purchase_${name}_${dark ? 'dark' : 'light'}.png');
+      }
+
+      await tester.pump();
+      expect(find.text('PROCESSING YOUR PAYMENT'), findsOneWidget);
+      expect(find.text('Waiting for the App Store'), findsOneWidget);
+      await shot('1_store');
+
+      step.value = PurchaseStep.unlocking;
+      await tester.pump();
+      expect(find.text('Confirmed by the App Store'), findsOneWidget);
+      expect(find.text('Turning on Pro'), findsOneWidget);
+      expect(
+          find.byKey(const ValueKey('purchase-progress-note')), findsOneWidget);
+      await shot('2_unlocking');
+
+      step.value = PurchaseStep.done;
+      await tester.pump();
+      expect(find.text("YOU'RE PRO"), findsOneWidget);
+      expect(find.text('Pro is on'), findsOneWidget);
+      expect(
+          find.byKey(const ValueKey('purchase-progress-note')), findsNothing);
+      await shot('3_done');
+    });
+  }
+}
+
+/// A store whose answer the test gives: [answer] is what the purchase
+/// returns (false = cancelled in the store's window).
+class _Buying extends FakeSubscriptionNotifier {
+  _Buying(this.answer);
+
+  final Future<bool> answer;
+
+  @override
+  String? get lastPurchaseErrorCode => null;
+
+  @override
+  Future<bool> purchasePackage(Package package) => answer;
 }

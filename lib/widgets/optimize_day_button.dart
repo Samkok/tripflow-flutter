@@ -5,6 +5,7 @@ import '../core/lines.dart';
 import '../providers/map_ui_state_provider.dart';
 import '../providers/trip_provider.dart';
 import '../utils/trip_dates.dart';
+import 'optimize_wait_panel.dart';
 
 /// "OPTIMIZE DAY 3" under a day's stops, on the trip page and the map
 /// sheet alike (flow plan, step 3). A day that is not a route yet gets the
@@ -85,9 +86,17 @@ class OptimizeDayButton extends ConsumerWidget {
     final mine =
         generating && dayKey(ref.watch(selectedDateProvider)) == dayKey(day);
     final onTap = generating ? null : onPressed;
+    // A wait longer than a blink shows the real steps (board UX-7b).
+    Widget waiting(Widget button) => OptimizeWaitPanel(
+          day: day,
+          dayLabel: dayLabel,
+          color: fill,
+          margin: margin,
+          fallback: button,
+        );
     if (routed) {
-      return _reoptimizeChip(theme, p,
-          mine: mine, onTap: onTap, onClear: generating ? null : onClear);
+      return waiting(_reoptimizeChip(theme, p,
+          mine: mine, onTap: onTap, onClear: generating ? null : onClear));
     }
     final label = (mine ? 'Optimizing…' : 'Optimize $dayLabel').toUpperCase();
     final icon = mine
@@ -97,7 +106,7 @@ class OptimizeDayButton extends ConsumerWidget {
             child: CircularProgressIndicator(strokeWidth: 2.2, color: onFill),
           )
         : const Icon(Icons.route_rounded, size: 20);
-    return Padding(
+    return waiting(Padding(
       padding: margin,
       child: SizedBox(
         width: double.infinity,
@@ -117,7 +126,7 @@ class OptimizeDayButton extends ConsumerWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 
   /// Lines: a small square-cornered chip. Quiet (a thin rule, ink text)

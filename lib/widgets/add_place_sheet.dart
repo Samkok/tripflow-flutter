@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:intl/intl.dart';
 
 import '../core/haptics.dart';
 import '../core/lines.dart';
@@ -53,6 +54,7 @@ Future<void> showAddPlaceSheet(
   String? nearbyCenterLabel,
   double? nearbyRadius,
   void Function(DateTime day)? onSeeOnMap,
+  bool fromDayLine = false,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -65,6 +67,7 @@ Future<void> showAddPlaceSheet(
       nearbyCenterLabel: nearbyCenterLabel,
       nearbyRadius: nearbyRadius,
       onSeeOnMap: onSeeOnMap,
+      fromDayLine: fromDayLine,
     ),
   );
 }
@@ -87,6 +90,7 @@ class AddPlaceSheet extends ConsumerStatefulWidget {
     this.nearbyCenterLabel,
     this.nearbyRadius,
     this.onSeeOnMap,
+    this.fromDayLine = false,
   });
 
   final Trip? trip;
@@ -107,6 +111,11 @@ class AddPlaceSheet extends ConsumerStatefulWidget {
 
   /// "See them on the map", with the day the last place went to.
   final void Function(DateTime day)? onSeeOnMap;
+
+  /// Opened from the "+" at the end of a day's line (boards UX-6b, UX-6c):
+  /// the day is the title ("Adding to · Day 1 · Monday") and the search
+  /// field sits at the bottom, by the keyboard and the thumb.
+  final bool fromDayLine;
 
   @override
   ConsumerState<AddPlaceSheet> createState() => _AddPlaceSheetState();
@@ -610,8 +619,10 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
   Future<void> _addNearby(List<NearbyPlace> picked) async {
     if (_busy != null || picked.isEmpty) return;
     // ONE decision — and at most one paywall — for the batch.
-    final allowed = await SubscriptionLimitService(ref)
-        .canAddPlaces(context, picked.length, tripId: _trip?.id);
+    final allowed = await SubscriptionLimitService(ref).canAddPlaces(
+        context, picked.length,
+        tripId: _trip?.id,
+        placeName: picked.length == 1 ? picked.first.name : null);
     if (!mounted || allowed == 0) return;
     setState(() => _busy =
         picked.length == 1 ? 'Adding…' : 'Adding ${picked.length} places…');
@@ -671,8 +682,9 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-                _header(lines),
-                if (_segment == AddPlaceSegment.search) _searchField(lines),
+                widget.fromDayLine ? _dayHeader(lines) : _header(lines),
+                if (_segment == AddPlaceSegment.search && !widget.fromDayLine)
+                  _searchField(lines),
                 _waysRow(lines),
                 Expanded(
                   // The segments keep their state while hidden; the
@@ -689,6 +701,21 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
                     ],
                   ),
                 ),
+                // From a day's line the field is at the bottom: over the
+                // keyboard while one is open, else over the home bar.
+                if (widget.fromDayLine && _segment == AddPlaceSegment.search)
+                  SafeArea(
+                    top: false,
+                    bottom: !showMapButton,
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                          top: 8,
+                          bottom: showMapButton
+                              ? 0
+                              : MediaQuery.viewInsetsOf(context).bottom),
+                      child: _searchField(lines),
+                    ),
+                  ),
                 if (showMapButton)
                   SafeArea(
                     top: false,
@@ -739,6 +766,91 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
           ),
           const SizedBox(width: 8),
           _targetChip(lines),
+          IconButton(
+            tooltip: 'Close',
+            icon: const Icon(Icons.close),
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The header from a day's line (board UX-6c): "ADDING TO", then the
+  /// day's square and "DAY 1 · MONDAY" as the title. A trip's title opens
+  /// the same choices as the chip.
+  Widget _dayHeader(LinesPalette lines) {
+    final trip = _trip;
+    final day = _day;
+    final n = trip != null && day != null ? _dayNumber(trip, day) : null;
+    var title = _where;
+    if (n != null && trip != null && !trip.isUndated) {
+      title = '$title · ${DateFormat.EEEE().format(day!)}';
+    }
+    Widget heading = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (n != null) ...[
+          Container(
+            width: 26,
+            height: 26,
+            alignment: Alignment.center,
+            color: lines.day(n - 1),
+            child: Text('$n',
+                style:
+                    LinesType.heading(lines.onDay(lines.day(n - 1)), size: 17)),
+          ),
+          const SizedBox(width: 8),
+        ],
+        Flexible(
+          child: Text(
+            title.toUpperCase(),
+            key: const ValueKey('add-place-where'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: LinesType.title(lines.ink, size: 22),
+          ),
+        ),
+        if (widget.trip != null)
+          Icon(Icons.expand_more, size: 20, color: lines.ink),
+      ],
+    );
+    if (widget.trip != null) {
+      heading = PopupMenuButton<AddPlaceTarget>(
+        key: const ValueKey('add-place-target'),
+        tooltip: 'Where the place goes',
+        position: PopupMenuPosition.under,
+        onSelected: _setTarget,
+        itemBuilder: (_) => [
+          for (final c in _choices())
+            CheckedPopupMenuItem<AddPlaceTarget>(
+              value: c,
+              checked: c.trip?.id == _trip?.id &&
+                  (c.day == null ? _day == null : _day == dayKey(c.day!)),
+              child: Text(_choiceLabel(c),
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        child: heading,
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('ADDING TO',
+                    style: LinesType.eyebrow(lines.quiet, size: 12)),
+                const SizedBox(height: 4),
+                heading,
+                _freePlacesLine(lines),
+              ],
+            ),
+          ),
           IconButton(
             tooltip: 'Close',
             icon: const Icon(Icons.close),
@@ -1020,12 +1132,29 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
         }
         return false;
       },
-      child: ListView(
-        controller: scrollController,
-        padding: EdgeInsets.zero,
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        children: children,
-      ),
+      // From a day's line the results stand on the field at the bottom
+      // (board UX-6c), so a short list is next to the thumb.
+      child: widget.fromDayLine
+          ? CustomScrollView(
+              controller: scrollController,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: children,
+                  ),
+                ),
+              ],
+            )
+          : ListView(
+              controller: scrollController,
+              padding: EdgeInsets.zero,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              children: children,
+            ),
     );
   }
 

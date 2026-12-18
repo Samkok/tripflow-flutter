@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'dart:ui';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 import '../widgets/stamp_sheet.dart';
@@ -61,6 +60,7 @@ import '../providers/arrival_radius_provider.dart';
 import '../providers/zoom_fit_settings_provider.dart';
 import '../utils/countries.dart';
 import '../widgets/app_toast.dart';
+import '../widgets/lines_kit.dart';
 import '../models/saved_location.dart';
 import '../utils/trip_progress.dart';
 import '../widgets/trip_ready_sheet.dart';
@@ -1397,6 +1397,111 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
   }
 
+  /// The trip-ready sheet or "Almost ready" for the map trip, if it has
+  /// earned one it has not had yet (see the listener in build).
+  Future<void> _showTripReadyMoment() async {
+    if (!mounted) return;
+    final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
+    if (trip == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final readyKey = 'plan_card_shown_${trip.id}';
+    final almostKey = 'trip_almost_shown_${trip.id}';
+    if (prefs.getBool(readyKey) ?? false) return;
+    if (!mounted || !context.mounted) return;
+
+    final rows =
+        ref.read(savedLocationsProvider).valueOrNull ?? const <SavedLocation>[];
+    // The repository's copy: it holds the order Optimize just saved even
+    // before the plans stream delivers it.
+    final plans = ref.read(dayPlanRepositoryProvider).current(trip.id);
+    final progress = tripProgressOf(trip, rows, plans, DateTime.now());
+    final moment = tripReadyMomentOf(progress);
+    if (moment == null) return;
+
+    final pinned = ref.read(tripProvider).pinnedLocations;
+    final places =
+        pinned.where((l) => l.scheduledDate != null && !l.isSkipped).toList();
+    if (places.length < 3) return;
+    final saved = await TimeSavedLedgerService.instance.totalForTrip(trip.id);
+    final celebrate = await CelebrationsPrefs.isOn();
+    if (!mounted || !context.mounted) return;
+
+    if (moment == TripReadyMoment.almost) {
+      if (prefs.getBool(almostKey) ?? false) return;
+      final day = progress.firstUnordered!;
+      final n = progress.dayNumbers[day] ?? 1;
+      final plan = plans[dayPlanKey(day)];
+      await prefs.setBool(almostKey, true);
+      AnalyticsService.instance.tripAlmostReadyShown();
+      if (!mounted || !context.mounted) return;
+      void putInOrder() {
+        AnalyticsService.instance.tripAlmostReadyGo();
+        ref.read(allDaysModeProvider.notifier).state = false;
+        ref.read(selectedDateProvider.notifier).state = day;
+        showPlanSheet(context, initial: PlanScope.day);
+      }
+
+      if (!celebrate) {
+        AppToast.info(
+          context,
+          tripAlmostReadyToast(n),
+          duration: const Duration(seconds: 8),
+          actionLabel: 'Day $n',
+          onAction: putInOrder,
+        );
+        return;
+      }
+      final go = await showTripAlmostReadySheet(
+        context,
+        progress: progress,
+        day: day,
+        addedSince: plan != null && plan.routed,
+        dated: !trip.datesTbd,
+        saved: saved,
+      );
+      if (go && mounted && context.mounted) putInOrder();
+      return;
+    }
+
+    final days = places
+        .map((l) {
+          final d = l.scheduledDate!;
+          return DateTime(d.year, d.month, d.day);
+        })
+        .toSet()
+        .length;
+    await prefs.setBool(readyKey, true);
+    if (!mounted || !context.mounted) return;
+    AnalyticsService.instance.planCardShown();
+    // Celebrations off: the moment is one quiet line.
+    if (!celebrate) {
+      AppToast.success(context, tripReadyToast(trip.name));
+      return;
+    }
+    final door = await showTripReadySheet(
+      context,
+      tripName: trip.name,
+      progress: progress,
+      saved: saved,
+    );
+    if (door == null || !mounted || !context.mounted) return;
+    AnalyticsService.instance.tripReadyDoor(door.name);
+    switch (door) {
+      case TripReadyDoor.sharePlan:
+        // The realistic map card (real route + markers) with the plan's
+        // headline.
+        await _shareRouteMapImage(
+          archetype: RouteShareCardService.instance.planArchetype(places, days),
+        );
+      case TripReadyDoor.planTogether:
+        await openPlanTogether(context, ref, trip);
+      case TripReadyDoor.export:
+        await Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => TripDetailsScreen(trip: trip, openExport: true),
+        ));
+    }
+  }
+
   /// Plan for the checklist's Optimize step, on a day that can be
   /// optimized: the day on screen when it holds two places or more, else
   /// the first day that does. Opening it on a day with fewer was a dead end
@@ -1620,82 +1725,21 @@ class _MapScreenState extends ConsumerState<MapScreen>
       }
     });
 
-    // Plan Card: the active trip's plan just became fully optimized — the
-    // pre-trip "my plan is ready" social-currency moment. Shown once per
-    // trip; this listener owns the shown flag (celebration pattern). It
-    // waits for the route's free slot: after a route comes one thing at a
-    // time (flow plan 4.3), and a privacy question or the paywall takes
-    // the slot (MainScreen._runAfterRoute).
-    ref.listen<int>(planCardReadyTrigger, (previous, next) {
+    // Trip ready (flow plan step 8): after an Optimize, the trip-ready
+    // sheet when every day is in order, or "Almost ready" when one day is
+    // left. Decided when the route's free slot comes (after a route comes
+    // one thing at a time, flow plan 4.3; a privacy question or the
+    // paywall takes the slot, MainScreen._runAfterRoute), by the tracker's
+    // own test, so the sheet never contradicts its tracker. Each is shown
+    // once per trip; this listener owns the shown flags.
+    ref.listen<int>(tripReadyCheckTrigger, (previous, next) {
       if (next <= (previous ?? 0)) return;
       _planCardWaiting = true;
     });
     ref.listen<int>(afterRouteSlotProvider, (previous, next) {
       if (next <= (previous ?? 0) || !_planCardWaiting) return;
       _planCardWaiting = false;
-      Future.delayed(const Duration(milliseconds: 300), () async {
-        if (!mounted) return;
-        final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
-        if (trip == null) return;
-        final prefs = await SharedPreferences.getInstance();
-        final shownKey = 'plan_card_shown_${trip.id}';
-        if (prefs.getBool(shownKey) ?? false) return;
-        if (!mounted || !context.mounted) return;
-
-        final pinned = ref.read(tripProvider).pinnedLocations;
-        final places = pinned
-            .where((l) => l.scheduledDate != null && !l.isSkipped)
-            .toList();
-        if (places.length < 3) return;
-        final days = places
-            .map((l) {
-              final d = l.scheduledDate!;
-              return DateTime(d.year, d.month, d.day);
-            })
-            .toSet()
-            .length;
-        final saved =
-            await TimeSavedLedgerService.instance.totalForTrip(trip.id);
-        final rows = ref.read(savedLocationsProvider).valueOrNull ??
-            const <SavedLocation>[];
-        final plans = ref.read(dayPlansProvider(trip.id)).valueOrNull ??
-            const <String, DayPlan>{};
-        final progress = tripProgressOf(trip, rows, plans, DateTime.now());
-
-        await prefs.setBool(shownKey, true);
-        if (!mounted || !context.mounted) return;
-        AnalyticsService.instance.planCardShown();
-        // Celebrations off: the moment is one quiet line.
-        if (!await CelebrationsPrefs.isOn()) {
-          if (!mounted || !context.mounted) return;
-          AppToast.success(context, tripReadyToast(trip.name));
-          return;
-        }
-        if (!mounted || !context.mounted) return;
-        final door = await showTripReadySheet(
-          context,
-          tripName: trip.name,
-          progress: progress,
-          saved: saved,
-        );
-        if (door == null || !mounted || !context.mounted) return;
-        AnalyticsService.instance.tripReadyDoor(door.name);
-        switch (door) {
-          case TripReadyDoor.sharePlan:
-            // The realistic map card (real route + markers) with the
-            // plan's headline.
-            await _shareRouteMapImage(
-              archetype:
-                  RouteShareCardService.instance.planArchetype(places, days),
-            );
-          case TripReadyDoor.planTogether:
-            await openPlanTogether(context, ref, trip);
-          case TripReadyDoor.export:
-            await Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => TripDetailsScreen(trip: trip, openExport: true),
-            ));
-        }
-      });
+      Future.delayed(const Duration(milliseconds: 300), _showTripReadyMoment);
     });
 
     // Share-route requests from outside this screen (the bottom-sheet summary
@@ -1943,7 +1987,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             // Board App-19: one bar for the day on the
                             // map (tap for the day picker) and the layers
                             // button beside it.
-                            _MapDayBar(onLayers: () => _openMapLayers(context)),
+                            _MapDayBar(
+                                onLayers: () => _openMapLayers(context),
+                                onHideTrip: _hideTripFromMap),
                             const SizedBox(height: 12),
                             child!,
                           ],
@@ -2026,6 +2072,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     ],
                   ),
                 ),
+                // Toasts shown on the map hang here, under the bars,
+                // never on them (Sam, 2026-12-18).
+                const ToastAnchor(),
               ],
             ),
           ),
@@ -2750,56 +2799,139 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// can't host custom actions, so ONLY there each row keeps a download
   /// button that saves the card straight to the gallery. Returns null when
   /// dismissed.
-  Future<({ShareCardFormat format, bool save, bool asIs})?> _pickShareFormat() {
-    final androidSaveButton = defaultTargetPlatform == TargetPlatform.android;
-    Widget option(BuildContext ctx, ShareCardFormat format, IconData icon,
-        String title, String subtitle,
-        {bool asIs = false}) {
-      return ListTile(
-        leading: Icon(icon),
-        title: Text(title),
-        subtitle: Text(subtitle),
-        onTap: () =>
-            Navigator.of(ctx).pop((format: format, save: false, asIs: asIs)),
-        trailing: androidSaveButton
-            ? IconButton(
-                icon: const Icon(Icons.download_rounded),
-                tooltip: 'Save to gallery',
-                onPressed: () => Navigator.of(ctx)
-                    .pop((format: format, save: true, asIs: asIs)),
-              )
-            : null,
-      );
-    }
+  /// The ✕ on the day bar: the map shows no trip (the places saved
+  /// without one), with Undo to put the trip and its day back. Lives here,
+  /// not in the bar: the bar is gone once the trip is.
+  Future<void> _hideTripFromMap() async {
+    final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
+    if (trip == null) return;
+    final day = ref.read(selectedDateProvider);
+    AppHaptics.tick();
+    await showNoTripOnMap(ref);
+    if (!mounted) return;
+    AppToast.info(
+      context,
+      '${trip.name.trim()} is off the map.',
+      actionLabel: 'Undo',
+      onAction: () {
+        if (!mounted) return;
+        openTripOnMap(ref, trip, source: 'undo_hide_trip', day: day);
+      },
+    );
+  }
 
-    return showModalBottomSheet<
-        ({ShareCardFormat format, bool save, bool asIs})>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
+  Future<({ShareCardFormat format, bool save, bool asIs})?>
+      _pickShareFormat() async {
+    final androidSaveButton = defaultTargetPlatform == TargetPlatform.android;
+    // Lines: the eyebrow names what is shared, one row per shape.
+    final allDays = ref.read(allDaysModeProvider);
+    final String eyebrow;
+    if (allDays) {
+      eyebrow = 'All days';
+    } else {
+      final day = ref.read(selectedDateProvider);
+      final axis = ref.read(activeTripDayAxisProvider);
+      final i = axis.indexWhere((d) => DateUtils.isSameDay(d, day));
+      eyebrow = i >= 0 ? 'Day ${i + 1}' : 'This day';
+    }
+    final picked = await showLinesSheet<(_ShareShape, bool)>(
+      context,
+      eyebrow: eyebrow,
+      title: 'Share the route',
+      titleSize: 30,
+      builder: (ctx) {
+        final p = LinesPalette.of(ctx);
+        Widget row(
+            _ShareShape shape, IconData icon, String title, String subtitle) {
+          return InkWell(
+            key: Key('share-shape-${shape.name}'),
+            onTap: () {
+              AppHaptics.tick();
+              Navigator.of(ctx).pop((shape, false));
+            },
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 64),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    Icon(icon, size: 22, color: p.ink),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(title.toUpperCase(),
+                              style: LinesType.heading(p.ink, size: 19)),
+                          Text(subtitle,
+                              style: LinesType.body(p.quiet, size: 13)
+                                  .copyWith(height: 18 / 13)),
+                        ],
+                      ),
+                    ),
+                    // Android's share sheet has no "Save image", so the
+                    // row keeps its own.
+                    if (androidSaveButton)
+                      IconButton(
+                        key: Key('share-save-${shape.name}'),
+                        icon: Icon(Icons.download_rounded, color: p.ink),
+                        tooltip: 'Save to gallery',
+                        onPressed: () => Navigator.of(ctx).pop((shape, true)),
+                      )
+                    else
+                      Icon(Icons.chevron_right_rounded,
+                          size: 22, color: p.quiet),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        final rule = Divider(height: 1, thickness: 1, color: p.rule);
+        return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-              child: Text('Share your route as…',
-                  style: Theme.of(ctx).textTheme.titleMedium),
-            ),
-            option(ctx, ShareCardFormat.story, Icons.smartphone, 'Story',
-                '9:16 full screen — Instagram/Facebook Stories, WhatsApp status'),
-            option(ctx, ShareCardFormat.post, Icons.grid_on, 'Post',
-                '4:5 — fits Instagram & Facebook feed posts without cropping'),
-            // As-framed: no auto zoom — the card captures the map exactly
-            // as the user has panned/zoomed it right now.
-            option(ctx, ShareCardFormat.story, Icons.crop_free_rounded,
-                'Screenshot', 'Captures the map exactly as you framed it',
-                asIs: true),
-            const SizedBox(height: 8),
+            rule,
+            row(
+                _ShareShape.story,
+                Icons.smartphone_rounded,
+                'Story',
+                'Full screen, 9:16. For Instagram and Facebook Stories '
+                    'and WhatsApp status.'),
+            rule,
+            row(_ShareShape.post, Icons.grid_on_rounded, 'Post',
+                '4:5. Fits an Instagram or Facebook post without cropping.'),
+            rule,
+            // As framed: no auto zoom, the map exactly as it is now.
+            row(_ShareShape.screenshot, Icons.crop_free_rounded, 'Screenshot',
+                'The map exactly as you framed it.'),
+            rule,
           ],
-        ),
-      ),
+        );
+      },
     );
+    if (picked == null) return null;
+    final (shape, save) = picked;
+    return switch (shape) {
+      _ShareShape.story => (
+          format: ShareCardFormat.story,
+          save: save,
+          asIs: false
+        ),
+      _ShareShape.post => (
+          format: ShareCardFormat.post,
+          save: save,
+          asIs: false
+        ),
+      _ShareShape.screenshot => (
+          format: ShareCardFormat.story,
+          save: save,
+          asIs: true
+        ),
+    };
   }
 
   /// The on-screen region fitted content should occupy while BROWSING:
@@ -3572,46 +3704,54 @@ class _ShowDayButton extends ConsumerWidget {
   }
 }
 
-/// Where the trip banner sits when nothing is on the map yet: one tap
-/// opens the switch sheet (which points to the Trips tab when there is no
-/// trip to pick).
+/// Where the day bar sits when no trip is on the map (Lines, like
+/// [_MapDayBar]): "NO TRIP ON THE MAP / PICK A TRIP" in the same outlined
+/// box. One tap opens the switch sheet (which points to the Trips tab when
+/// there is no trip to pick).
 class _PickTripPill extends StatelessWidget {
   const _PickTripPill();
 
   @override
   Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 15.0, sigmaY: 15.0),
-          child: Material(
-            color: primary.withValues(alpha: 0.92),
-            child: InkWell(
-              onTap: () => showSwitchTripSheet(context),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.swap_horiz_rounded,
-                        color: Theme.of(context).colorScheme.onPrimary,
-                        size: 18),
-                    const SizedBox(width: 8),
-                    Text(
-                      'No trip on the map',
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onPrimary,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
+    final p = LinesPalette.of(context);
+    return Material(
+      color: p.surface,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: p.ink, width: 2),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: InkWell(
+        key: const ValueKey('map-pick-trip'),
+        borderRadius: BorderRadius.circular(4),
+        onTap: () => showSwitchTripSheet(context),
+        child: SizedBox(
+          height: 52,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: [
+                Icon(Icons.work_outline_rounded, size: 22, color: p.ink),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('NO TRIP ON THE MAP',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: LinesType.eyebrow(p.quiet, size: 11)),
+                      Text('PICK A TRIP',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: LinesType.heading(p.ink, size: 18)
+                              .copyWith(height: 1.1)),
+                    ],
+                  ),
                 ),
-              ),
+                Icon(Icons.keyboard_arrow_down_rounded,
+                    color: p.ink, semanticLabel: 'Pick a trip'),
+              ],
             ),
           ),
         ),
@@ -3631,9 +3771,12 @@ class _PickTripPill extends StatelessWidget {
 /// Board App-19: "[1] SEOUL · FRI 18 DEC ⌄", the day on the map (tap for
 /// the day picker), with the layers button beside it.
 class _MapDayBar extends ConsumerWidget {
-  const _MapDayBar({required this.onLayers});
+  const _MapDayBar({required this.onLayers, required this.onHideTrip});
 
   final VoidCallback onLayers;
+
+  /// The ✕ at the bar's end: no trip on the map, just the map.
+  final VoidCallback onHideTrip;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -3669,37 +3812,61 @@ class _MapDayBar extends ConsumerWidget {
         Expanded(
           child: Material(
             color: p.surface,
+            clipBehavior: Clip.antiAlias,
             shape: RoundedRectangleBorder(
               side: BorderSide(color: p.ink, width: 2),
               borderRadius: BorderRadius.circular(4),
             ),
-            child: InkWell(
-              key: const ValueKey('map-day-bar'),
-              borderRadius: BorderRadius.circular(4),
-              onTap: () => _DayPickerSheet.show(context),
-              child: SizedBox(
-                height: 52,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Row(
-                    children: [
-                      if (!allDays && dayIndex >= 0) ...[
-                        DayNumberSquare(number: dayIndex + 1, color: color),
-                        const SizedBox(width: 10),
-                      ],
-                      Expanded(
-                        child: Text(
-                          name.isEmpty ? day : '$name · $day',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: LinesType.heading(p.ink, size: 18),
+            child: SizedBox(
+              height: 52,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      key: const ValueKey('map-day-bar'),
+                      onTap: () => _DayPickerSheet.show(context),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Row(
+                          children: [
+                            if (!allDays && dayIndex >= 0) ...[
+                              DayNumberSquare(
+                                  number: dayIndex + 1, color: color),
+                              const SizedBox(width: 10),
+                            ],
+                            Expanded(
+                              child: Text(
+                                name.isEmpty ? day : '$name · $day',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: LinesType.heading(p.ink, size: 18),
+                              ),
+                            ),
+                            Icon(Icons.keyboard_arrow_down_rounded,
+                                color: p.ink, semanticLabel: 'Pick a day'),
+                          ],
                         ),
                       ),
-                      Icon(Icons.keyboard_arrow_down_rounded,
-                          color: p.ink, semanticLabel: 'Pick a day'),
-                    ],
+                    ),
                   ),
-                ),
+                  // Its own cell, ruled off like a segment, so it is never
+                  // the day picker's tap.
+                  Container(width: 2, color: p.ink),
+                  Tooltip(
+                    message: 'Take the trip off the map',
+                    child: InkWell(
+                      key: const ValueKey('map-hide-trip'),
+                      onTap: onHideTrip,
+                      child: SizedBox(
+                        width: 48,
+                        height: 52,
+                        child: Icon(Icons.close_rounded,
+                            color: p.ink,
+                            semanticLabel: 'Take the trip off the map'),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -4180,3 +4347,6 @@ class _MapNearbyButton extends StatelessWidget {
     );
   }
 }
+
+/// The three shapes of the route picture ([_MapScreenState._pickShareFormat]).
+enum _ShareShape { story, post, screenshot }
