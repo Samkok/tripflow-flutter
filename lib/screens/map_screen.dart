@@ -1987,7 +1987,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             // Board App-19: one bar for the day on the
                             // map (tap for the day picker) and the layers
                             // button beside it.
-                            _MapDayBar(onLayers: () => _openMapLayers(context)),
+                            _MapDayBar(
+                                onLayers: () => _openMapLayers(context),
+                                onHideTrip: _hideTripFromMap),
                             const SizedBox(height: 12),
                             child!,
                           ],
@@ -2794,6 +2796,27 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// can't host custom actions, so ONLY there each row keeps a download
   /// button that saves the card straight to the gallery. Returns null when
   /// dismissed.
+  /// The ✕ on the day bar: the map shows no trip (the places saved
+  /// without one), with Undo to put the trip and its day back. Lives here,
+  /// not in the bar: the bar is gone once the trip is.
+  Future<void> _hideTripFromMap() async {
+    final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
+    if (trip == null) return;
+    final day = ref.read(selectedDateProvider);
+    AppHaptics.tick();
+    await showNoTripOnMap(ref);
+    if (!mounted) return;
+    AppToast.info(
+      context,
+      '${trip.name.trim()} is off the map.',
+      actionLabel: 'Undo',
+      onAction: () {
+        if (!mounted) return;
+        openTripOnMap(ref, trip, source: 'undo_hide_trip', day: day);
+      },
+    );
+  }
+
   Future<({ShareCardFormat format, bool save, bool asIs})?>
       _pickShareFormat() async {
     final androidSaveButton = defaultTargetPlatform == TargetPlatform.android;
@@ -3745,9 +3768,12 @@ class _PickTripPill extends StatelessWidget {
 /// Board App-19: "[1] SEOUL · FRI 18 DEC ⌄", the day on the map (tap for
 /// the day picker), with the layers button beside it.
 class _MapDayBar extends ConsumerWidget {
-  const _MapDayBar({required this.onLayers});
+  const _MapDayBar({required this.onLayers, required this.onHideTrip});
 
   final VoidCallback onLayers;
+
+  /// The ✕ at the bar's end: no trip on the map, just the map.
+  final VoidCallback onHideTrip;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -3783,37 +3809,61 @@ class _MapDayBar extends ConsumerWidget {
         Expanded(
           child: Material(
             color: p.surface,
+            clipBehavior: Clip.antiAlias,
             shape: RoundedRectangleBorder(
               side: BorderSide(color: p.ink, width: 2),
               borderRadius: BorderRadius.circular(4),
             ),
-            child: InkWell(
-              key: const ValueKey('map-day-bar'),
-              borderRadius: BorderRadius.circular(4),
-              onTap: () => _DayPickerSheet.show(context),
-              child: SizedBox(
-                height: 52,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Row(
-                    children: [
-                      if (!allDays && dayIndex >= 0) ...[
-                        DayNumberSquare(number: dayIndex + 1, color: color),
-                        const SizedBox(width: 10),
-                      ],
-                      Expanded(
-                        child: Text(
-                          name.isEmpty ? day : '$name · $day',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: LinesType.heading(p.ink, size: 18),
+            child: SizedBox(
+              height: 52,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      key: const ValueKey('map-day-bar'),
+                      onTap: () => _DayPickerSheet.show(context),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Row(
+                          children: [
+                            if (!allDays && dayIndex >= 0) ...[
+                              DayNumberSquare(
+                                  number: dayIndex + 1, color: color),
+                              const SizedBox(width: 10),
+                            ],
+                            Expanded(
+                              child: Text(
+                                name.isEmpty ? day : '$name · $day',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: LinesType.heading(p.ink, size: 18),
+                              ),
+                            ),
+                            Icon(Icons.keyboard_arrow_down_rounded,
+                                color: p.ink, semanticLabel: 'Pick a day'),
+                          ],
                         ),
                       ),
-                      Icon(Icons.keyboard_arrow_down_rounded,
-                          color: p.ink, semanticLabel: 'Pick a day'),
-                    ],
+                    ),
                   ),
-                ),
+                  // Its own cell, ruled off like a segment, so it is never
+                  // the day picker's tap.
+                  Container(width: 2, color: p.ink),
+                  Tooltip(
+                    message: 'Take the trip off the map',
+                    child: InkWell(
+                      key: const ValueKey('map-hide-trip'),
+                      onTap: onHideTrip,
+                      child: SizedBox(
+                        width: 48,
+                        height: 52,
+                        child: Icon(Icons.close_rounded,
+                            color: p.ink,
+                            semanticLabel: 'Take the trip off the map'),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
