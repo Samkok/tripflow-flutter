@@ -696,6 +696,12 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                         // Query is resolved OUTSIDE the Consumer so every
                         // ref.watch below runs in the Consumer's own build.
                         return Consumer(builder: (context, ref, _) {
+                          // All days lists every day's stops, by day (not
+                          // the day that was open before).
+                          if (ref.watch(allDaysModeProvider)) {
+                            return _buildAllDaysList(
+                                context, ref, scrollController, query);
+                          }
                           final searching = query.trim().isNotEmpty;
                           // .select keeps the common path rebuilding only
                           // when emptiness actually flips. An ended trip's
@@ -765,6 +771,188 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           ),
         );
       },
+    );
+  }
+
+  /// The list while All days is on: every day that has stops, in trip
+  /// order, each under its own header ("[2] DAY 2 · SATURDAY   3 STOPS ›",
+  /// a tap opens that day) with its stops on a line in the day's colour, in
+  /// the day's saved order. No visit numbers: the map numbers only the day
+  /// that is open. The search filters every day.
+  Widget _buildAllDaysList(BuildContext context, WidgetRef ref,
+      ScrollController scrollController, String query) {
+    final p = LinesPalette.of(context);
+    final axis = ref.watch(activeTripDayAxisProvider);
+    final byDay = ref.watch(allDayStopsProvider);
+    final plans = ref.watch(mapTripDayPlansProvider);
+    final colors = ref.watch(tripDayColorsProvider);
+    final tbd = ref.watch(activeTripDayLabelerProvider).tbd;
+    final searching = query.trim().isNotEmpty;
+
+    final days = <({int index, DateTime day, List<LocationModel> stops})>[];
+    for (var i = 0; i < axis.length; i++) {
+      final stops = byDay[axis[i]];
+      if (stops == null || stops.isEmpty) continue;
+      final ordered = orderByPlan(stops,
+          id: (l) => l.id,
+          addedAt: (l) => l.addedAt,
+          plan: plans[dayPlanKey(axis[i])]);
+      final shown = searching
+          ? ordered.where((l) => _matchesQuery(l, query)).toList()
+          : ordered;
+      if (shown.isNotEmpty) days.add((index: i, day: axis[i], stops: shown));
+    }
+
+    if (days.isEmpty) {
+      return CustomScrollView(
+        controller: scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(32, 8, 32, 32),
+              child: Center(
+                child: searching
+                    ? _buildNoSearchMatches(context, ref, query)
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.map_outlined, size: 48, color: p.quiet),
+                          const SizedBox(height: 14),
+                          Text('NO PLACES ON A DAY YET',
+                              key: const ValueKey('sheet-all-days-empty'),
+                              style: LinesType.heading(p.ink, size: 20),
+                              textAlign: TextAlign.center),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Add a place from the search above, then put '
+                            'it on a day.',
+                            style: LinesType.body(p.quiet, size: 14),
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    final total = {
+      for (final d in days)
+        for (final l in d.stops) l.id
+    }.length;
+    final widgets = <Widget>[
+      Padding(
+        padding: const EdgeInsets.only(top: 8, bottom: 4, left: 4, right: 4),
+        child: Row(
+          children: [
+            Text('STOPS · $total',
+                key: const ValueKey('sheet-stops-heading'),
+                style: LinesType.eyebrow(p.ink, size: 13)),
+            const Spacer(),
+            Text('BY DAY', style: LinesType.eyebrow(p.quiet, size: 12)),
+            if (_canShareRoute(ref)) ...[
+              const SizedBox(width: 6),
+              TextButton.icon(
+                key: const ValueKey('sheet-share-route'),
+                onPressed: () =>
+                    ref.read(mapShareRouteRequestProvider.notifier).state++,
+                style: TextButton.styleFrom(
+                  foregroundColor: p.ink,
+                  minimumSize: const Size(44, 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                ),
+                icon: const Icon(Icons.ios_share_rounded, size: 16),
+                label: Text('SHARE', style: LinesType.button(p.ink, size: 14)),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ];
+
+    for (final (:index, :day, :stops) in days) {
+      final color = colors[day] ?? p.day(index);
+      final plan = plans[dayPlanKey(day)];
+      final routed = plan?.routed ?? false;
+      final holds = holdsOf(plan);
+      final title = tbd
+          ? 'DAY ${index + 1}'
+          : 'DAY ${index + 1} · ${DateFormat('EEEE').format(day).toUpperCase()}';
+      widgets.add(Semantics(
+        button: true,
+        label: 'Open day ${index + 1}',
+        child: InkWell(
+          key: ValueKey('all-days-day-${index + 1}'),
+          borderRadius: BorderRadius.circular(4),
+          onTap: () {
+            AppHaptics.tick();
+            ref.read(allDaysModeProvider.notifier).state = false;
+            ref.read(selectedDateProvider.notifier).state =
+                DateTime(day.year, day.month, day.day);
+          },
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(4, 14, 0, 8),
+            child: Row(
+              children: [
+                DayNumberSquare(number: index + 1, color: color),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: LinesType.heading(p.ink, size: 18)),
+                ),
+                Text('${stops.length} ${stops.length == 1 ? 'STOP' : 'STOPS'}',
+                    style: LinesType.eyebrow(p.quiet, size: 12)),
+                Icon(Icons.chevron_right_rounded, size: 22, color: p.quiet),
+              ],
+            ),
+          ),
+        ),
+      ));
+      for (var k = 0; k < stops.length; k++) {
+        final l = stops[k];
+        widgets.add(OptimizedLocationCard(
+          key: ValueKey('all_${dayPlanKey(day)}_${l.id}'),
+          location: l,
+          number: l.isDone ? -2 : k + 1,
+          showNumber: false,
+          scrollController: scrollController,
+          sheetController: sheetController,
+          onLocationTap: onLocationTap,
+          tripId: _mapTripId,
+          day: day,
+          selectable: false,
+          siblings: stops,
+          hold: holds[l.id],
+          line: StopLine(
+            color: color,
+            routed: routed,
+            first: k == 0,
+            last: k == stops.length - 1,
+            pastAbove: k > 0 && stops[k - 1].isDone,
+            pastBelow: l.isDone,
+          ),
+        ));
+      }
+    }
+
+    return ListView(
+      controller: scrollController,
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: widgets,
+        ),
+        const SizedBox(height: 130),
+      ],
     );
   }
 
