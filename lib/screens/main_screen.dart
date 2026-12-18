@@ -547,12 +547,17 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       // tab keeps the whole app rendering at vsync (measured: a single
       // hidden spinner held every tab at ~45 fps / ~50 % CPU). Gating here
       // makes that class of bug impossible rather than fixing it per widget.
-      body: IndexedStack(
-        index: _selectedIndex,
-        children: [
-          for (var i = 0; i < _widgetOptions.length; i++)
-            TickerMode(enabled: i == _selectedIndex, child: _widgetOptions[i]),
-        ],
+      // Toasts from the tabs sit above the tab bar, not on it.
+      body: ToastClearance(
+        bottom: _barHeight,
+        child: IndexedStack(
+          index: _selectedIndex,
+          children: [
+            for (var i = 0; i < _widgetOptions.length; i++)
+              TickerMode(
+                  enabled: i == _selectedIndex, child: _widgetOptions[i]),
+          ],
+        ),
       ),
       bottomNavigationBar: _buildCustomBottomNavBar(),
     );

@@ -2072,6 +2072,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     ],
                   ),
                 ),
+                // Toasts shown on the map hang here, under the bars,
+                // never on them (Sam, 2026-12-18).
+                const ToastAnchor(),
               ],
             ),
           ),

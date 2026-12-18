@@ -203,8 +203,8 @@ void main() {
     expect(find.text('ADDED'), findsOneWidget,
         reason: 'the result stays and says it was added');
     expect(find.text('Din Tai Fung added to Day\u00A02'), findsOneWidget);
-    expect(find.text('Change'), findsOneWidget);
-    expect(find.text('Undo'), findsOneWidget);
+    expect(find.text('CHANGE'), findsOneWidget);
+    expect(find.text('UNDO'), findsOneWidget);
     expect(h.google.log, contains('details:p-101'));
 
     // A tap on an added row does nothing.
@@ -246,7 +246,7 @@ void main() {
   testWidgets('Undo on the toast removes the place again', (tester) async {
     final h = await _open(tester);
     await _searchAndTap(tester, 'din', 'Din Tai Fung');
-    await tester.tap(find.text('Undo'));
+    await tester.tap(find.text('UNDO'));
     await tester.pumpAndSettle();
 
     expect(h.repo.deleted, [h.repo.added.single.id]);
@@ -259,7 +259,7 @@ void main() {
       (tester) async {
     final h = await _open(tester);
     await _searchAndTap(tester, 'din', 'Din Tai Fung');
-    await tester.tap(find.text('Change'));
+    await tester.tap(find.text('CHANGE'));
     await tester.pumpAndSettle();
     expect(find.text('MOVE DIN TAI FUNG TO'), findsOneWidget);
     expect(find.text('To sort'), findsOneWidget);

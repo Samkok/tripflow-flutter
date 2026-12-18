@@ -172,7 +172,7 @@ void main() {
     await tester.pump();
     expect(c.read(optimizeResultProvider), isNull);
     expect(find.text('Route kept'), findsOneWidget);
-    expect(find.text('Undo'), findsOneWidget);
+    expect(find.text('UNDO'), findsOneWidget);
     await tester.pumpAndSettle(const Duration(seconds: 7));
   });
 
