@@ -33,6 +33,7 @@ import '../screens/trip_details_screen.dart';
 import 'plan_sheet.dart';
 import '../providers/day_distribution_provider.dart';
 import 'timing_warnings_sheet.dart';
+import 'warning_diamond.dart';
 import '../core/lines.dart';
 import '../core/haptics.dart';
 import '../core/theme.dart';
@@ -1353,31 +1354,34 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
             Text('OPTIMIZING…', style: LinesType.button(p.ink, size: 14)),
           ],
         ),
+      // White with an ink edge and the yellow diamond (board UX-4d): a
+      // yellow band read as a day's colour on Day 4.
       if (hasRoute && issueCount > 0)
         Material(
-          color: p.closingFill,
-          borderRadius: BorderRadius.circular(4),
+          color: p.surface,
+          shape: RoundedRectangleBorder(
+            side: BorderSide(color: p.ink, width: 2),
+            borderRadius: BorderRadius.circular(4),
+          ),
           child: InkWell(
             key: const ValueKey('sheet-timing-issues'),
             borderRadius: BorderRadius.circular(4),
             onTap: () => TimingWarningsSheet.show(context),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+              padding: const EdgeInsets.fromLTRB(12, 9, 6, 9),
               child: Row(
                 children: [
-                  Icon(Icons.schedule_rounded, size: 18, color: p.closingText),
+                  const WarningDiamond(WarningDiamondKind.closing, size: 11),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       '$issueCount TIMING '
                       '${issueCount == 1 ? 'ISSUE' : 'ISSUES'}',
-                      style: LinesType.button(p.closingText, size: 14),
+                      style: LinesType.button(p.ink, size: 14),
                     ),
                   ),
-                  Text('REVIEW',
-                      style: LinesType.button(p.closingText, size: 14)),
-                  Icon(Icons.chevron_right_rounded,
-                      size: 20, color: p.closingText),
+                  Text('REVIEW', style: LinesType.button(p.ink, size: 14)),
+                  Icon(Icons.chevron_right_rounded, size: 20, color: p.ink),
                 ],
               ),
             ),

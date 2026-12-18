@@ -9,6 +9,7 @@ import '../providers/trip_simulation_provider.dart';
 import '../services/timing_fixes.dart';
 import '../services/timing_simulation.dart';
 import 'app_toast.dart';
+import 'warning_diamond.dart';
 
 /// Timing-issues sheet, opened ON DEMAND from the Route Summary's amber
 /// chip (never auto-popped — the route is already committed by then).
@@ -262,8 +263,11 @@ class _TimingWarningsSheetState extends ConsumerState<TimingWarningsSheet> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.warning_amber_rounded,
-                        color: Colors.orange.shade700, size: 26),
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child:
+                          WarningDiamond(WarningDiamondKind.closing, size: 15),
+                    ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
