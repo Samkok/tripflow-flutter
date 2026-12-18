@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'dart:ui';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 import '../widgets/stamp_sheet.dart';
@@ -61,6 +60,7 @@ import '../providers/arrival_radius_provider.dart';
 import '../providers/zoom_fit_settings_provider.dart';
 import '../utils/countries.dart';
 import '../widgets/app_toast.dart';
+import '../widgets/lines_kit.dart';
 import '../models/saved_location.dart';
 import '../utils/trip_progress.dart';
 import '../widgets/trip_ready_sheet.dart';
@@ -2794,56 +2794,118 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// can't host custom actions, so ONLY there each row keeps a download
   /// button that saves the card straight to the gallery. Returns null when
   /// dismissed.
-  Future<({ShareCardFormat format, bool save, bool asIs})?> _pickShareFormat() {
+  Future<({ShareCardFormat format, bool save, bool asIs})?>
+      _pickShareFormat() async {
     final androidSaveButton = defaultTargetPlatform == TargetPlatform.android;
-    Widget option(BuildContext ctx, ShareCardFormat format, IconData icon,
-        String title, String subtitle,
-        {bool asIs = false}) {
-      return ListTile(
-        leading: Icon(icon),
-        title: Text(title),
-        subtitle: Text(subtitle),
-        onTap: () =>
-            Navigator.of(ctx).pop((format: format, save: false, asIs: asIs)),
-        trailing: androidSaveButton
-            ? IconButton(
-                icon: const Icon(Icons.download_rounded),
-                tooltip: 'Save to gallery',
-                onPressed: () => Navigator.of(ctx)
-                    .pop((format: format, save: true, asIs: asIs)),
-              )
-            : null,
-      );
+    // Lines: the eyebrow names what is shared, one row per shape.
+    final allDays = ref.read(allDaysModeProvider);
+    final String eyebrow;
+    if (allDays) {
+      eyebrow = 'All days';
+    } else {
+      final day = ref.read(selectedDateProvider);
+      final axis = ref.read(activeTripDayAxisProvider);
+      final i = axis.indexWhere((d) => DateUtils.isSameDay(d, day));
+      eyebrow = i >= 0 ? 'Day ${i + 1}' : 'This day';
     }
+    final picked = await showLinesSheet<(_ShareShape, bool)>(
+      context,
+      eyebrow: eyebrow,
+      title: 'Share the route',
+      titleSize: 30,
+      builder: (ctx) {
+        final p = LinesPalette.of(ctx);
+        Widget row(
+            _ShareShape shape, IconData icon, String title, String subtitle) {
+          return InkWell(
+            key: Key('share-shape-${shape.name}'),
+            onTap: () {
+              AppHaptics.tick();
+              Navigator.of(ctx).pop((shape, false));
+            },
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 64),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    Icon(icon, size: 22, color: p.ink),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(title.toUpperCase(),
+                              style: LinesType.heading(p.ink, size: 19)),
+                          Text(subtitle,
+                              style: LinesType.body(p.quiet, size: 13)
+                                  .copyWith(height: 18 / 13)),
+                        ],
+                      ),
+                    ),
+                    // Android's share sheet has no "Save image", so the
+                    // row keeps its own.
+                    if (androidSaveButton)
+                      IconButton(
+                        key: Key('share-save-${shape.name}'),
+                        icon: Icon(Icons.download_rounded, color: p.ink),
+                        tooltip: 'Save to gallery',
+                        onPressed: () => Navigator.of(ctx).pop((shape, true)),
+                      )
+                    else
+                      Icon(Icons.chevron_right_rounded,
+                          size: 22, color: p.quiet),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
 
-    return showModalBottomSheet<
-        ({ShareCardFormat format, bool save, bool asIs})>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
+        final rule = Divider(height: 1, thickness: 1, color: p.rule);
+        return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-              child: Text('Share your route as…',
-                  style: Theme.of(ctx).textTheme.titleMedium),
-            ),
-            option(ctx, ShareCardFormat.story, Icons.smartphone, 'Story',
-                '9:16 full screen — Instagram/Facebook Stories, WhatsApp status'),
-            option(ctx, ShareCardFormat.post, Icons.grid_on, 'Post',
-                '4:5 — fits Instagram & Facebook feed posts without cropping'),
-            // As-framed: no auto zoom — the card captures the map exactly
-            // as the user has panned/zoomed it right now.
-            option(ctx, ShareCardFormat.story, Icons.crop_free_rounded,
-                'Screenshot', 'Captures the map exactly as you framed it',
-                asIs: true),
-            const SizedBox(height: 8),
+            rule,
+            row(
+                _ShareShape.story,
+                Icons.smartphone_rounded,
+                'Story',
+                'Full screen, 9:16. For Instagram and Facebook Stories '
+                    'and WhatsApp status.'),
+            rule,
+            row(_ShareShape.post, Icons.grid_on_rounded, 'Post',
+                '4:5. Fits an Instagram or Facebook post without cropping.'),
+            rule,
+            // As framed: no auto zoom, the map exactly as it is now.
+            row(_ShareShape.screenshot, Icons.crop_free_rounded, 'Screenshot',
+                'The map exactly as you framed it.'),
+            rule,
           ],
-        ),
-      ),
+        );
+      },
     );
+    if (picked == null) return null;
+    final (shape, save) = picked;
+    return switch (shape) {
+      _ShareShape.story => (
+          format: ShareCardFormat.story,
+          save: save,
+          asIs: false
+        ),
+      _ShareShape.post => (
+          format: ShareCardFormat.post,
+          save: save,
+          asIs: false
+        ),
+      _ShareShape.screenshot => (
+          format: ShareCardFormat.story,
+          save: save,
+          asIs: true
+        ),
+    };
   }
 
   /// The on-screen region fitted content should occupy while BROWSING:
@@ -3616,46 +3678,54 @@ class _ShowDayButton extends ConsumerWidget {
   }
 }
 
-/// Where the trip banner sits when nothing is on the map yet: one tap
-/// opens the switch sheet (which points to the Trips tab when there is no
-/// trip to pick).
+/// Where the day bar sits when no trip is on the map (Lines, like
+/// [_MapDayBar]): "NO TRIP ON THE MAP / PICK A TRIP" in the same outlined
+/// box. One tap opens the switch sheet (which points to the Trips tab when
+/// there is no trip to pick).
 class _PickTripPill extends StatelessWidget {
   const _PickTripPill();
 
   @override
   Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 15.0, sigmaY: 15.0),
-          child: Material(
-            color: primary.withValues(alpha: 0.92),
-            child: InkWell(
-              onTap: () => showSwitchTripSheet(context),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.swap_horiz_rounded,
-                        color: Theme.of(context).colorScheme.onPrimary,
-                        size: 18),
-                    const SizedBox(width: 8),
-                    Text(
-                      'No trip on the map',
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onPrimary,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
+    final p = LinesPalette.of(context);
+    return Material(
+      color: p.surface,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: p.ink, width: 2),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: InkWell(
+        key: const ValueKey('map-pick-trip'),
+        borderRadius: BorderRadius.circular(4),
+        onTap: () => showSwitchTripSheet(context),
+        child: SizedBox(
+          height: 52,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: [
+                Icon(Icons.work_outline_rounded, size: 22, color: p.ink),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('NO TRIP ON THE MAP',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: LinesType.eyebrow(p.quiet, size: 11)),
+                      Text('PICK A TRIP',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: LinesType.heading(p.ink, size: 18)
+                              .copyWith(height: 1.1)),
+                    ],
+                  ),
                 ),
-              ),
+                Icon(Icons.keyboard_arrow_down_rounded,
+                    color: p.ink, semanticLabel: 'Pick a trip'),
+              ],
             ),
           ),
         ),
@@ -4224,3 +4294,6 @@ class _MapNearbyButton extends StatelessWidget {
     );
   }
 }
+
+/// The three shapes of the route picture ([_MapScreenState._pickShareFormat]).
+enum _ShareShape { story, post, screenshot }
