@@ -33,6 +33,7 @@ import '../screens/trip_details_screen.dart';
 import 'plan_sheet.dart';
 import '../providers/day_distribution_provider.dart';
 import 'add_place_sheet.dart';
+import 'optimize_wait_panel.dart';
 import 'timing_warnings_sheet.dart';
 import 'warning_diamond.dart';
 import '../core/lines.dart';
@@ -1296,15 +1297,22 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                 : null,
           ),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              if (primary != null) ...[
-                Expanded(child: primary),
-                const SizedBox(width: 10),
-                list,
-              ] else
-                Expanded(child: list),
-            ],
+          // While this day is optimized past a blink, the row says which
+          // step it is on (board UX-7b), at the buttons' own height.
+          OptimizeWaitPanel(
+            day: day,
+            color: color,
+            compact: true,
+            fallback: Row(
+              children: [
+                if (primary != null) ...[
+                  Expanded(child: primary),
+                  const SizedBox(width: 10),
+                  list,
+                ] else
+                  Expanded(child: list),
+              ],
+            ),
           ),
         ],
       ),

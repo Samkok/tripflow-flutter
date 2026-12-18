@@ -16,6 +16,7 @@ import '../models/day_route_summary.dart';
 import '../models/optimize_result.dart';
 import '../repositories/day_route_summary_store.dart';
 import 'day_plan_provider.dart';
+import 'optimize_progress_provider.dart';
 import '../utils/routing_place_id.dart';
 import '../models/trip_model.dart';
 import '../models/trip.dart';
@@ -2387,6 +2388,9 @@ class TripNotifier extends StateNotifier<TripState> {
     // read as the button doing nothing. The early-return paths below reset
     // the flag, and the real run's finally block always clears it.
     _ref.read(isGeneratingRouteProvider.notifier).state = true;
+    // The wait panel (board UX-7b) counts from the tap too.
+    _ref.read(optimizeProgressProvider.notifier).state =
+        OptimizeProgress(day: dayKey(selectedDate), startedAt: DateTime.now());
 
     // OPTIMIZATION: Debounce the route generation by 500ms to prevent excessive API calls
     // when user is rapidly changing dates or locations
@@ -2420,6 +2424,7 @@ class TripNotifier extends StateNotifier<TripState> {
 
     if (locationsForDate.isEmpty) {
       _ref.read(isGeneratingRouteProvider.notifier).state = false;
+      _ref.read(optimizeProgressProvider.notifier).state = null;
       return;
     }
 
@@ -2499,6 +2504,20 @@ class TripNotifier extends StateNotifier<TripState> {
         _ref.read(isGeneratingRouteProvider.notifier).state = false;
         return;
       }
+      final startStop = allLocations
+          .where((l) => l.id == effectiveStartLocationId)
+          .firstOrNull;
+      _advanceOptimize(
+        OptimizeStep.read,
+        stops: locationsForDate.length,
+        startLabel: effectiveStartLocationId == 'current_location'
+            ? 'where you are'
+            : startStop == null
+                ? null
+                : startStop.isAccommodation
+                    ? 'your stay'
+                    : startStop.name,
+      );
 
       // How the day is routed: read once, used by both routes below.
       final routingTripId = locationsForDate.first.tripId ?? 'no_trip';
@@ -2592,6 +2611,7 @@ class TripNotifier extends StateNotifier<TripState> {
       const proximityThreshold = kDefaultAreaDistanceMeters;
       final clusterResult = await IsolateUtils.clusterLocationsIsolate(
           locationsToOptimize, proximityThreshold);
+      _advanceOptimize(OptimizeStep.group);
 
       // OPTIMIZATION: Reconstruct clusters from isolate result
       final List<List<LocationModel>> clusters = [];
@@ -2716,6 +2736,7 @@ class TripNotifier extends StateNotifier<TripState> {
         },
       );
 
+      _advanceOptimize(OptimizeStep.route);
       final routePoints = routeResult['routePoints'] as List<LatLng>;
       final legDetails =
           routeResult['legDetails'] as List<Map<String, dynamic>>;
@@ -2806,6 +2827,7 @@ class TripNotifier extends StateNotifier<TripState> {
       final yourLegs = sameOrder || !yoursKeepsHolds
           ? const <Map<String, dynamic>>[]
           : await yourLegsFuture;
+      _advanceOptimize(OptimizeStep.compare);
       final yourSummary =
           yourLegs.isEmpty ? null : DayRouteSummary.fromLegs('', yourLegs);
       var timeSaved = Duration.zero;
@@ -2937,7 +2959,16 @@ class TripNotifier extends StateNotifier<TripState> {
       log('Error generating route: $e');
     } finally {
       _ref.read(isGeneratingRouteProvider.notifier).state = false;
+      _ref.read(optimizeProgressProvider.notifier).state = null;
     }
+  }
+
+  /// Ticks off [step] on the wait panel (board UX-7b), with what it found.
+  void _advanceOptimize(OptimizeStep step, {int? stops, String? startLabel}) {
+    final now = _ref.read(optimizeProgressProvider);
+    if (now == null) return;
+    _ref.read(optimizeProgressProvider.notifier).state = now.copyWith(
+        done: step.index + 1, stops: stops, startLabel: startLabel);
   }
 
   /// Trip-ready check (flow plan step 8; guests too, through their local

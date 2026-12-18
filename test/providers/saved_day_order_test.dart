@@ -14,6 +14,7 @@ import 'package:voyza/models/optimize_result.dart';
 import 'package:voyza/repositories/day_route_summary_store.dart';
 import 'package:voyza/services/day_order_actions.dart';
 import 'package:voyza/models/saved_location.dart';
+import 'package:voyza/providers/optimize_progress_provider.dart';
 import 'package:voyza/providers/day_plan_provider.dart';
 import 'package:voyza/models/trip.dart';
 import 'package:voyza/providers/trip_collaborator_provider.dart';
@@ -286,9 +287,15 @@ void main() {
         DayPlan(tripId: 'kyoto', day: _day, stopOrder: const ['c', 'a', 'b']));
     h.rows.add([_row('a', 9), _row('b', 10), _row('c', 11)]);
     await h.settle();
+    final steps = <int?>[];
+    h.container.listen<OptimizeProgress?>(
+        optimizeProgressProvider, (_, next) => steps.add(next?.done));
 
     final r = await optimize(h, start: 'a');
     await h.settle();
+    expect(steps, [0, 1, 2, 3, 4, null],
+        reason: 'the wait panel ticks the real steps in order (UX-7b), '
+            'then the run clears it');
     final saved = await h.repo.get('kyoto', _day);
     expect(saved?.routed, isTrue);
     expect(r.savedOrder, saved?.stopOrder);
