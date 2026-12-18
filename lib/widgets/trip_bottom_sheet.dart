@@ -32,6 +32,7 @@ import '../utils/date_picker_utils.dart';
 import '../screens/trip_details_screen.dart';
 import 'plan_sheet.dart';
 import '../providers/day_distribution_provider.dart';
+import 'add_place_sheet.dart';
 import 'timing_warnings_sheet.dart';
 import 'warning_diamond.dart';
 import '../core/lines.dart';
@@ -1280,6 +1281,19 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                         stops.indexWhere((s) => s.id == id) + 1);
               }
             },
+            // The line ends in "+": add to this day where the thumb is
+            // (boards UX-6b, UX-6c). Not on a day already past.
+            onAdd: canWrite && !isPast
+                ? () {
+                    AppHaptics.tick();
+                    showAddPlaceSheet(
+                      context,
+                      trip: ref.read(realtimeActiveTripProvider).valueOrNull,
+                      day: day,
+                      fromDayLine: true,
+                    );
+                  }
+                : null,
           ),
           const SizedBox(height: 12),
           Row(

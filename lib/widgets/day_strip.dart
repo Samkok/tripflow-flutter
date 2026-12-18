@@ -28,11 +28,15 @@ class DayStripStop {
 /// Board App-19: the day as one horizontal line of stops, under the map.
 /// The travel time sits over each gap and a short name under each circle.
 /// Up to six stops share the width; more scroll sideways.
+///
+/// With [onAdd] the line ends in a dashed "+" stop labelled Add (board
+/// UX-6b): adding to this day sits where the thumb already is.
 class DayStrip extends StatelessWidget {
   final List<DayStripStop> stops;
   final Color color;
   final bool routed;
   final ValueChanged<String>? onStopTap;
+  final VoidCallback? onAdd;
 
   const DayStrip({
     super.key,
@@ -40,6 +44,7 @@ class DayStrip extends StatelessWidget {
     required this.color,
     required this.routed,
     this.onStopTap,
+    this.onAdd,
   });
 
   static const double height = 66;
@@ -51,11 +56,12 @@ class DayStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (stops.isEmpty) return const SizedBox.shrink();
+    final cells = stops.length + (onAdd == null ? 0 : 1);
     return LayoutBuilder(builder: (context, box) {
-      final fits = stops.length <= 6;
-      final cell = fits ? box.maxWidth / stops.length : _cell;
+      final fits = cells <= 6;
+      final cell = fits ? box.maxWidth / cells : _cell;
       final strip = SizedBox(
-        width: cell * stops.length,
+        width: cell * cells,
         height: height,
         child: _strip(context, cell),
       );
@@ -129,8 +135,57 @@ class DayStrip extends StatelessWidget {
             ),
           ),
         ],
+        if (onAdd != null) ..._addStop(context, cell, centre),
       ],
     );
+  }
+
+  /// The "+" stop after the last one: a dashed link, a dashed ring, "Add".
+  List<Widget> _addStop(
+      BuildContext context, double cell, double Function(int) centre) {
+    final p = LinesPalette.of(context);
+    final i = stops.length;
+    const lineY = _circleTop + kStopCircleSize / 2;
+    return [
+      Positioned(
+        left: centre(i - 1) + kStopCircleSize / 2,
+        width: cell - kStopCircleSize,
+        top: lineY - 1,
+        height: 2,
+        child: CustomPaint(painter: _DashPainter(p.ink)),
+      ),
+      Positioned(
+        left: centre(i) - cell / 2,
+        width: cell,
+        top: _circleTop - 10,
+        height: height - _circleTop + 10,
+        child: Semantics(
+          button: true,
+          label: 'Add a place to this day',
+          child: InkWell(
+            key: const ValueKey('day-strip-add'),
+            onTap: onAdd,
+            borderRadius: BorderRadius.circular(6),
+            child: Column(
+              children: [
+                const SizedBox(height: 10),
+                CustomPaint(
+                  painter: _DashedRingPainter(p.ink),
+                  child: SizedBox.square(
+                    dimension: kStopCircleSize,
+                    child: Icon(Icons.add_rounded, size: 16, color: p.ink),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text('Add',
+                    style: LinesType.body(p.ink,
+                        size: 12, weight: FontWeight.w600)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ];
   }
 
   static String _minutes(Duration d) {
@@ -150,4 +205,49 @@ String shortStopName(String name) {
   final words = head.split(RegExp(r'\s+'));
   if (words.first.length >= 4) return words.first;
   return words.take(2).join(' ');
+}
+
+/// A dashed horizontal line across the painter's width.
+class _DashPainter extends CustomPainter {
+  _DashPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2;
+    const dash = 4.0, gap = 4.0;
+    final y = size.height / 2;
+    for (var x = 4.0; x < size.width - 4; x += dash + gap) {
+      canvas.drawLine(Offset(x, y),
+          Offset((x + dash).clamp(0, size.width - 4).toDouble(), y), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashPainter old) => old.color != color;
+}
+
+/// A dashed ring filling the painter's square.
+class _DashedRingPainter extends CustomPainter {
+  _DashedRingPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    final rect = Offset.zero & size;
+    const n = 12;
+    const sweep = 2 * 3.141592653589793 / n;
+    for (var k = 0; k < n; k++) {
+      canvas.drawArc(rect.deflate(1), k * sweep, sweep * 0.6, false, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedRingPainter old) => old.color != color;
 }
