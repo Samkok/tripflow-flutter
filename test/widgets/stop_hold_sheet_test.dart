@@ -108,9 +108,9 @@ void main() {
       (tester) async {
     await pump(tester);
     await openHoldSheet(tester, 'Hold in place');
-    expect(find.text('HOLD IN PLACE'), findsOneWidget);
-    expect(find.text('Let it move'), findsNothing,
-        reason: 'nothing to let go yet');
+    expect(find.text('HOLD THIS STOP'), findsOneWidget);
+    // Free is the choice now; the four are always listed (board UX-5c).
+    expect(find.byKey(const Key('hold-free')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('hold-last')));
     await tester.pumpAndSettle();
@@ -150,7 +150,7 @@ void main() {
         day: _day,
         holds: {'l1': const StopHold.first().toJson()}));
     await openHoldSheet(tester, 'Held: First stop');
-    await tester.tap(find.byKey(const Key('hold-none')));
+    await tester.tap(find.byKey(const Key('hold-free')));
     await tester.pumpAndSettle();
     expect(await saved(), isEmpty);
     expect(find.textContaining('can move again'), findsOneWidget);

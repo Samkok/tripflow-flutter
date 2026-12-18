@@ -96,9 +96,11 @@ void main() {
     expect(tester.widget<Text>(find.byKey(const Key('stay-value'))).data,
         '1 H 30');
     expect(find.byKey(const Key('place-row-tag')), findsOneWidget);
-    expect(find.text('HOLD THIS STOP'), findsOneWidget);
+    // Hold is one row that says its value (board UX-5b).
+    expect(find.byKey(const Key('place-row-hold')), findsOneWidget);
+    expect(find.text('Hold this stop'), findsOneWidget);
     expect(find.text('FREE'), findsOneWidget);
-    expect(find.text('AT A TIME'), findsOneWidget);
+    expect(find.text('AT A TIME'), findsNothing, reason: 'in its own sheet');
     expect(find.text('DETAILS'), findsOneWidget);
     expect(find.text('Set as accommodation'), findsNothing, reason: 'folded');
     expect(find.text('DELETE'), findsOneWidget, reason: 'once, at the end');
@@ -106,7 +108,20 @@ void main() {
     // An editor can change the stay and the hold.
     expect(_ink(tester, 'stay-plus').onTap, isNotNull);
     expect(_ink(tester, 'stay-minus').onTap, isNotNull);
-    expect(_ink(tester, 'hold-first').onTap, isNotNull);
+    expect(_ink(tester, 'place-row-hold').onTap, isNotNull);
+  });
+
+  testWidgets('the Hold row opens the four choices (board UX-5c)',
+      (tester) async {
+    await _pump(tester);
+    await tester.ensureVisible(find.byKey(const Key('place-row-hold')));
+    await tester.tap(find.byKey(const Key('place-row-hold')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('hold-sheet-title')), findsOneWidget);
+    for (final k in ['hold-free', 'hold-first', 'hold-last', 'hold-time']) {
+      expect(find.byKey(Key(k)), findsOneWidget, reason: k);
+    }
+    expect(find.text('Optimize puts it where it fits best.'), findsOneWidget);
   });
 
   testWidgets('"You arrive" stays hidden until the map has timed the day',
@@ -153,7 +168,7 @@ void main() {
     expect(done.onPressed, isNull);
     expect(find.text('DIRECTIONS'), findsOneWidget);
     expect(_ink(tester, 'stay-plus').onTap, isNull);
-    expect(_ink(tester, 'hold-first').onTap, isNull);
+    expect(_ink(tester, 'place-row-hold').onTap, isNull);
   });
 
   testWidgets('Directions opens its sheet with the maps buttons',

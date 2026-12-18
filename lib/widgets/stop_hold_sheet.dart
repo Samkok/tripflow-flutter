@@ -9,10 +9,11 @@ import '../services/day_order_actions.dart';
 import '../utils/trip_times.dart';
 import 'app_toast.dart';
 
-enum _HoldChoice { first, last, time, none }
+enum _HoldChoice { free, first, last, time }
 
-/// "Hold in place" from a stop's Options (flow plan, step 4): first stop,
-/// last stop or at a set time, or let it move again. Saved in the day's
+/// Hold this stop (flow plan, step 4; board UX-5c): free, first stop,
+/// last stop or at a set time, opened from the place sheet's Hold row and
+/// from a stop's Options. Saved in the day's
 /// plan for everyone on the trip; Optimize then arranges the other stops
 /// around it. [routed]: the day is already a route, so the toast says the
 /// hold applies at the next Optimize. [screen] = trip_page or map.
@@ -50,14 +51,13 @@ Future<void> showStopHoldSheet(
       _HoldChoice.first => HoldKind.first,
       _HoldChoice.last => HoldKind.last,
       _HoldChoice.time => HoldKind.time,
-      _HoldChoice.none => null,
+      _HoldChoice.free => null,
     },
   );
 }
 
 /// Holds a stop as [kind] (null: free to move again) and says so; a set
-/// time asks for the time first. Used by the hold sheet above and by the
-/// place sheet's FREE / FIRST / LAST / AT A TIME strip (board App-05).
+/// time asks for the time first. Used by the hold sheet above.
 Future<void> setStopHold(
   BuildContext context,
   WidgetRef ref, {
@@ -132,89 +132,151 @@ class _StopHoldSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = LinesPalette.of(context);
-    String clock(int m) => formatMinuteOfDay(context, m);
-    Widget row(_HoldChoice choice, IconData icon, String title,
-        {String? subtitle, bool selected = false}) {
-      return InkWell(
-        key: Key('hold-${choice.name}'),
-        onTap: () => Navigator.of(context).pop(choice),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          child: Row(
-            children: [
-              Icon(icon, size: 22, color: p.ink),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title,
-                        style: LinesType.body(p.ink,
-                            size: 16, weight: FontWeight.w600)),
-                    if (subtitle != null)
-                      Text(subtitle, style: LinesType.body(p.quiet, size: 13)),
-                  ],
+    final kind = current?.kind;
+    Widget row(_HoldChoice choice, String title, String subtitle,
+        {required bool selected, bool more = false}) {
+      return Semantics(
+        selected: selected,
+        button: true,
+        child: InkWell(
+          key: Key('hold-${choice.name}'),
+          onTap: () => Navigator.of(context).pop(choice),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 58),
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: p.rule))),
+            child: Row(
+              children: [
+                _Radio(on: selected),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title.toUpperCase(),
+                          style: LinesType.heading(p.ink, size: 19)),
+                      Text(subtitle,
+                          style: LinesType.body(p.quiet, size: 14)
+                              .copyWith(height: 18 / 14)),
+                    ],
+                  ),
                 ),
-              ),
-              if (selected) Icon(Icons.check_rounded, size: 22, color: p.ink),
-            ],
+                if (more)
+                  Icon(Icons.chevron_right_rounded, size: 22, color: p.quiet),
+              ],
+            ),
           ),
         ),
       );
     }
 
-    final kind = current?.kind;
     return SafeArea(
       top: false,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Center(
-            child: Container(
-              margin: const EdgeInsets.only(top: 10),
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                  color: p.rule, borderRadius: BorderRadius.circular(2)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 10, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                margin: const EdgeInsets.only(top: 8, bottom: 8),
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                    color: p.rule, borderRadius: BorderRadius.circular(2)),
+              ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
-            child: Text('HOLD IN PLACE', style: LinesType.eyebrow(p.quiet)),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-            child: Text(placeName.toUpperCase(),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: LinesType.heading(p.ink)),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Text(
-              'Optimize keeps it there and puts the other stops around it.',
-              style: LinesType.body(p.quiet, size: 14),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(placeName.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: LinesType.eyebrow(p.action, size: 12)),
+                      const SizedBox(height: 2),
+                      Text('HOLD THIS STOP',
+                          key: const Key('hold-sheet-title'),
+                          style: LinesType.title(p.ink, size: 26)),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  key: const Key('hold-sheet-close'),
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: Icon(Icons.close_rounded, color: p.ink, size: 24),
+                ),
+              ],
             ),
-          ),
-          row(_HoldChoice.first, Icons.vertical_align_top_rounded, 'First stop',
-              subtitle: 'Visited first, after where the day starts',
-              selected: kind == HoldKind.first),
-          row(_HoldChoice.last, Icons.vertical_align_bottom_rounded,
-              'Last stop',
-              subtitle: 'Visited last, before where the day ends',
-              selected: kind == HoldKind.last),
-          row(_HoldChoice.time, Icons.schedule_rounded, 'At a set time',
-              subtitle: kind == HoldKind.time
-                  ? 'At ${clock(current!.minute!)} · tap to change'
-                  : 'A booked table, a timed ticket',
-              selected: kind == HoldKind.time),
-          if (current != null)
-            row(_HoldChoice.none, Icons.open_with_rounded, 'Let it move',
-                subtitle: 'Optimize places it freely again'),
-          const SizedBox(height: 8),
-        ],
+            Padding(
+              padding: const EdgeInsets.fromLTRB(0, 6, 10, 8),
+              child: Text(
+                'Optimize keeps a held stop where you put it and fits the '
+                'rest around it.',
+                style: LinesType.body(p.quiet, size: 14),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: Column(
+                children: [
+                  row(_HoldChoice.free, 'Free',
+                      'Optimize puts it where it fits best.',
+                      selected: kind == null),
+                  row(_HoldChoice.first, 'First', 'It starts the day.',
+                      selected: kind == HoldKind.first),
+                  row(_HoldChoice.last, 'Last', 'It ends the day.',
+                      selected: kind == HoldKind.last),
+                  row(
+                    _HoldChoice.time,
+                    kind == HoldKind.time
+                        ? 'At ${formatMinuteOfDay(context, current!.minute!)}'
+                        : 'At a time',
+                    kind == HoldKind.time
+                        ? 'Tap to pick another time.'
+                        : 'You pick when you arrive.',
+                    selected: kind == HoldKind.time,
+                    more: true,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
+    );
+  }
+}
+
+class _Radio extends StatelessWidget {
+  const _Radio({required this.on});
+
+  final bool on;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LinesPalette.of(context);
+    return Container(
+      width: 22,
+      height: 22,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: on ? p.action : p.quiet, width: 2),
+      ),
+      child: on
+          ? Container(
+              width: 12,
+              height: 12,
+              decoration:
+                  BoxDecoration(shape: BoxShape.circle, color: p.action))
+          : null,
     );
   }
 }

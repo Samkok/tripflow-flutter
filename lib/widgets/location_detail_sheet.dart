@@ -1084,6 +1084,46 @@ class LocationDetailSheet extends ConsumerWidget {
               ),
               key: const Key('place-row-stay'),
             ),
+          // Hold this stop: one row that says its value; the four choices
+          // open from it (boards UX-5b, UX-5c).
+          if (canHold)
+            row(
+              'Hold this stop',
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: value(switch (hold?.kind) {
+                      null => 'FREE',
+                      HoldKind.first => 'FIRST',
+                      HoldKind.last => 'LAST',
+                      HoldKind.time =>
+                        'AT ${formatMinuteOfDay(context, hold!.minute!)}',
+                    }),
+                  ),
+                  if (canEdit)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 2),
+                      child: Icon(Icons.chevron_right_rounded,
+                          size: 20, color: p.quiet),
+                    ),
+                ],
+              ),
+              key: const Key('place-row-hold'),
+              onTap: canEdit
+                  ? () => showStopHoldSheet(
+                        context,
+                        ref,
+                        tripId: tripKey,
+                        day: day,
+                        locationId: loc.id,
+                        placeName: loc.name,
+                        current: hold,
+                        routed: plan?.routed ?? false,
+                        screen: tripId != null ? 'trip_page' : 'map',
+                      )
+                  : null,
+            ),
           row(
             'Tag',
             value(tag == null
@@ -1097,44 +1137,6 @@ class LocationDetailSheet extends ConsumerWidget {
           if (addedBy != null)
             row('Added by', value(addedBy),
                 key: const Key('place-row-added-by')),
-          if (canHold) ...[
-            const SizedBox(height: 18),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text('HOLD THIS STOP',
-                  style: LinesType.eyebrow(p.quiet, size: 12)),
-            ),
-            const SizedBox(height: 8),
-            _HoldStrip(
-              current: hold?.kind,
-              timeLabel: hold?.kind == HoldKind.time
-                  ? formatMinuteOfDay(context, hold!.minute!)
-                  : null,
-              onPick: canEdit
-                  ? (kind) => setStopHold(
-                        context,
-                        ref,
-                        tripId: tripKey,
-                        day: day,
-                        locationId: loc.id,
-                        placeName: loc.name,
-                        current: hold,
-                        routed: plan?.routed ?? false,
-                        screen: tripId != null ? 'trip_page' : 'map',
-                        kind: kind,
-                      )
-                  : null,
-            ),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Optimize keeps a held stop where you put it and fits the '
-                'rest around it.',
-                style: LinesType.body(p.quiet, size: 13),
-              ),
-            ),
-          ],
         ],
       ),
     );
@@ -3015,76 +3017,6 @@ class _PlaceMark extends StatelessWidget {
         border: Border.all(color: ring, width: 3),
       ),
       child: mark,
-    );
-  }
-}
-
-/// FREE · FIRST · LAST · AT A TIME (board App-05): where Optimize keeps
-/// this stop. [onPick] null = read-only.
-class _HoldStrip extends StatelessWidget {
-  const _HoldStrip({
-    required this.current,
-    required this.timeLabel,
-    required this.onPick,
-  });
-
-  final HoldKind? current;
-  final String? timeLabel;
-  final void Function(HoldKind?)? onPick;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = LinesPalette.of(context);
-    Widget cell(HoldKind? kind, String label, String key, {bool last = false}) {
-      final on = current == kind;
-      return Expanded(
-        child: Semantics(
-          selected: on,
-          button: true,
-          child: InkWell(
-            key: Key(key),
-            onTap: onPick == null ? null : () => onPick!(kind),
-            child: Container(
-              height: 44,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: on ? p.action : p.surface,
-                border: last
-                    ? null
-                    : Border(right: BorderSide(color: p.ink, width: 1.5)),
-              ),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Text(label,
-                      maxLines: 1,
-                      style:
-                          LinesType.button(on ? p.onAction : p.ink, size: 15)),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: p.ink, width: 1.5),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Row(
-        children: [
-          cell(null, 'FREE', 'hold-free'),
-          cell(HoldKind.first, 'FIRST', 'hold-first'),
-          cell(HoldKind.last, 'LAST', 'hold-last'),
-          cell(HoldKind.time, timeLabel == null ? 'AT A TIME' : 'AT $timeLabel',
-              'hold-time',
-              last: true),
-        ],
-      ),
     );
   }
 }
