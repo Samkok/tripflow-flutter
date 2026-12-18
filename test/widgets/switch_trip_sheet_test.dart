@@ -86,19 +86,19 @@ void main() {
     addTearDown(() => AnalyticsService.debugOnFire = null);
     final h = await _open(tester, trips: [a, b], onMap: 'a');
 
-    expect(find.text('Taipei'), findsOneWidget);
-    expect(find.text('Tokyo'), findsOneWidget);
-    expect(find.text('On the map'), findsOneWidget);
-    expect(find.text('Create a trip'), findsOneWidget,
+    expect(find.text('TAIPEI'), findsOneWidget);
+    expect(find.text('TOKYO'), findsOneWidget);
+    expect(find.text('ON THE MAP'), findsOneWidget);
+    expect(find.text('CREATE A TRIP'), findsOneWidget,
         reason: 'offered with trips too');
 
-    await tester.tap(find.text('Tokyo'));
+    await tester.tap(find.text('TOKYO'));
     await tester.pumpAndSettle();
 
     expect(h.mapTrip.state, 'b');
     expect(switched, ['switch_sheet'], reason: 'map_trip_switched says so');
     expect(h.container.read(mainTabRequestProvider), mapTabIndex);
-    expect(find.text('Show on the map'), findsNothing,
+    expect(find.text('PICK A TRIP'), findsNothing,
         reason: 'the sheet closes after the switch');
   });
 
@@ -112,7 +112,7 @@ void main() {
     final h = await _open(tester, trips: const []);
     expect(find.textContaining('No trips yet'), findsOneWidget);
 
-    await tester.tap(find.text('Create a trip'));
+    await tester.tap(find.text('CREATE A TRIP'));
     // The form's globe background never settles: pump past the transitions.
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
@@ -147,16 +147,16 @@ void main() {
     final h = await _open(tester,
         trips: [a], onMap: 'a', rows: [loose('x'), loose('y')]);
 
-    expect(find.text('No trip'), findsOneWidget);
+    expect(find.text('NO TRIP'), findsOneWidget);
     expect(find.text('2 places saved without a trip'), findsOneWidget);
 
-    await tester.tap(find.text('No trip'));
+    await tester.tap(find.text('NO TRIP'));
     await tester.pumpAndSettle();
 
     expect(h.mapTrip.state, isNull);
     expect(h.mapTrip.log, contains('deactivate'));
     expect(h.container.read(selectedDateProvider), dayKey(DateTime.now()));
-    expect(find.text('Show on the map'), findsNothing,
+    expect(find.text('PICK A TRIP'), findsNothing,
         reason: 'the sheet closes after the switch');
   });
 
@@ -166,11 +166,11 @@ void main() {
     final h = await _open(tester, trips: [a]);
 
     final row = find.byKey(const ValueKey('switch-trip-no-trip'));
-    expect(find.descendant(of: row, matching: find.text('On the map')),
+    expect(find.descendant(of: row, matching: find.text('ON THE MAP')),
         findsOneWidget);
     expect(find.text('Places you save without a trip'), findsOneWidget);
 
-    await tester.tap(find.text('No trip'));
+    await tester.tap(find.text('NO TRIP'));
     await tester.pumpAndSettle();
     expect(h.mapTrip.log, isEmpty, reason: 'nothing to clear');
   });
