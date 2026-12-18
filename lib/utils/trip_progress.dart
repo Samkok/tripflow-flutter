@@ -62,6 +62,14 @@ class TripProgress {
   bool get orderDone => placesDone && daysInOrder.length == days.length;
   bool get ready => placesDone && daysDone && orderDone;
 
+  /// Every place on a day, more than one day, and exactly one of them
+  /// still waiting to be put in order: one Optimize from ready.
+  bool get oneDayToGo =>
+      placesDone &&
+      toSort == 0 &&
+      days.length > 1 &&
+      days.length - daysInOrder.length == 1;
+
   /// The first day still waiting to be put in order.
   DateTime? get firstUnordered {
     for (final d in days) {
@@ -118,6 +126,20 @@ class TripProgress {
   /// "Finished · 21 of 24 visited".
   String get finishedLine =>
       planned == 0 ? 'Finished' : 'Finished · $visited of $planned visited';
+}
+
+/// What the map shows after an Optimize (flow plan step 8; board UX-1b,
+/// UX-1c): the trip-ready sheet or "Almost ready".
+enum TripReadyMoment { ready, almost }
+
+/// The moment [p] earns, by the tracker's own test, so the sheet can never
+/// say READY while its tracker says "Not yet". Null for a trip that has
+/// ended or has nothing left to visit.
+TripReadyMoment? tripReadyMomentOf(TripProgress p) {
+  if (p.ended || p.days.isEmpty) return null;
+  if (p.ready) return TripReadyMoment.ready;
+  if (p.oneDayToGo) return TripReadyMoment.almost;
+  return null;
 }
 
 DateTime _d(DateTime x) => DateTime(x.year, x.month, x.day);

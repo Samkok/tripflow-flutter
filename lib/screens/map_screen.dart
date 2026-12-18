@@ -1397,6 +1397,111 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
   }
 
+  /// The trip-ready sheet or "Almost ready" for the map trip, if it has
+  /// earned one it has not had yet (see the listener in build).
+  Future<void> _showTripReadyMoment() async {
+    if (!mounted) return;
+    final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
+    if (trip == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final readyKey = 'plan_card_shown_${trip.id}';
+    final almostKey = 'trip_almost_shown_${trip.id}';
+    if (prefs.getBool(readyKey) ?? false) return;
+    if (!mounted || !context.mounted) return;
+
+    final rows =
+        ref.read(savedLocationsProvider).valueOrNull ?? const <SavedLocation>[];
+    // The repository's copy: it holds the order Optimize just saved even
+    // before the plans stream delivers it.
+    final plans = ref.read(dayPlanRepositoryProvider).current(trip.id);
+    final progress = tripProgressOf(trip, rows, plans, DateTime.now());
+    final moment = tripReadyMomentOf(progress);
+    if (moment == null) return;
+
+    final pinned = ref.read(tripProvider).pinnedLocations;
+    final places =
+        pinned.where((l) => l.scheduledDate != null && !l.isSkipped).toList();
+    if (places.length < 3) return;
+    final saved = await TimeSavedLedgerService.instance.totalForTrip(trip.id);
+    final celebrate = await CelebrationsPrefs.isOn();
+    if (!mounted || !context.mounted) return;
+
+    if (moment == TripReadyMoment.almost) {
+      if (prefs.getBool(almostKey) ?? false) return;
+      final day = progress.firstUnordered!;
+      final n = progress.dayNumbers[day] ?? 1;
+      final plan = plans[dayPlanKey(day)];
+      await prefs.setBool(almostKey, true);
+      AnalyticsService.instance.tripAlmostReadyShown();
+      if (!mounted || !context.mounted) return;
+      void putInOrder() {
+        AnalyticsService.instance.tripAlmostReadyGo();
+        ref.read(allDaysModeProvider.notifier).state = false;
+        ref.read(selectedDateProvider.notifier).state = day;
+        showPlanSheet(context, initial: PlanScope.day);
+      }
+
+      if (!celebrate) {
+        AppToast.info(
+          context,
+          tripAlmostReadyToast(n),
+          duration: const Duration(seconds: 8),
+          actionLabel: 'Day $n',
+          onAction: putInOrder,
+        );
+        return;
+      }
+      final go = await showTripAlmostReadySheet(
+        context,
+        progress: progress,
+        day: day,
+        addedSince: plan != null && plan.routed,
+        dated: !trip.datesTbd,
+        saved: saved,
+      );
+      if (go && mounted && context.mounted) putInOrder();
+      return;
+    }
+
+    final days = places
+        .map((l) {
+          final d = l.scheduledDate!;
+          return DateTime(d.year, d.month, d.day);
+        })
+        .toSet()
+        .length;
+    await prefs.setBool(readyKey, true);
+    if (!mounted || !context.mounted) return;
+    AnalyticsService.instance.planCardShown();
+    // Celebrations off: the moment is one quiet line.
+    if (!celebrate) {
+      AppToast.success(context, tripReadyToast(trip.name));
+      return;
+    }
+    final door = await showTripReadySheet(
+      context,
+      tripName: trip.name,
+      progress: progress,
+      saved: saved,
+    );
+    if (door == null || !mounted || !context.mounted) return;
+    AnalyticsService.instance.tripReadyDoor(door.name);
+    switch (door) {
+      case TripReadyDoor.sharePlan:
+        // The realistic map card (real route + markers) with the plan's
+        // headline.
+        await _shareRouteMapImage(
+          archetype: RouteShareCardService.instance.planArchetype(places, days),
+        );
+      case TripReadyDoor.planTogether:
+        await openPlanTogether(context, ref, trip);
+      case TripReadyDoor.export:
+        await Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => TripDetailsScreen(trip: trip, openExport: true),
+        ));
+    }
+  }
+
   /// Plan for the checklist's Optimize step, on a day that can be
   /// optimized: the day on screen when it holds two places or more, else
   /// the first day that does. Opening it on a day with fewer was a dead end
@@ -1620,82 +1725,21 @@ class _MapScreenState extends ConsumerState<MapScreen>
       }
     });
 
-    // Plan Card: the active trip's plan just became fully optimized — the
-    // pre-trip "my plan is ready" social-currency moment. Shown once per
-    // trip; this listener owns the shown flag (celebration pattern). It
-    // waits for the route's free slot: after a route comes one thing at a
-    // time (flow plan 4.3), and a privacy question or the paywall takes
-    // the slot (MainScreen._runAfterRoute).
-    ref.listen<int>(planCardReadyTrigger, (previous, next) {
+    // Trip ready (flow plan step 8): after an Optimize, the trip-ready
+    // sheet when every day is in order, or "Almost ready" when one day is
+    // left. Decided when the route's free slot comes (after a route comes
+    // one thing at a time, flow plan 4.3; a privacy question or the
+    // paywall takes the slot, MainScreen._runAfterRoute), by the tracker's
+    // own test, so the sheet never contradicts its tracker. Each is shown
+    // once per trip; this listener owns the shown flags.
+    ref.listen<int>(tripReadyCheckTrigger, (previous, next) {
       if (next <= (previous ?? 0)) return;
       _planCardWaiting = true;
     });
     ref.listen<int>(afterRouteSlotProvider, (previous, next) {
       if (next <= (previous ?? 0) || !_planCardWaiting) return;
       _planCardWaiting = false;
-      Future.delayed(const Duration(milliseconds: 300), () async {
-        if (!mounted) return;
-        final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
-        if (trip == null) return;
-        final prefs = await SharedPreferences.getInstance();
-        final shownKey = 'plan_card_shown_${trip.id}';
-        if (prefs.getBool(shownKey) ?? false) return;
-        if (!mounted || !context.mounted) return;
-
-        final pinned = ref.read(tripProvider).pinnedLocations;
-        final places = pinned
-            .where((l) => l.scheduledDate != null && !l.isSkipped)
-            .toList();
-        if (places.length < 3) return;
-        final days = places
-            .map((l) {
-              final d = l.scheduledDate!;
-              return DateTime(d.year, d.month, d.day);
-            })
-            .toSet()
-            .length;
-        final saved =
-            await TimeSavedLedgerService.instance.totalForTrip(trip.id);
-        final rows = ref.read(savedLocationsProvider).valueOrNull ??
-            const <SavedLocation>[];
-        final plans = ref.read(dayPlansProvider(trip.id)).valueOrNull ??
-            const <String, DayPlan>{};
-        final progress = tripProgressOf(trip, rows, plans, DateTime.now());
-
-        await prefs.setBool(shownKey, true);
-        if (!mounted || !context.mounted) return;
-        AnalyticsService.instance.planCardShown();
-        // Celebrations off: the moment is one quiet line.
-        if (!await CelebrationsPrefs.isOn()) {
-          if (!mounted || !context.mounted) return;
-          AppToast.success(context, tripReadyToast(trip.name));
-          return;
-        }
-        if (!mounted || !context.mounted) return;
-        final door = await showTripReadySheet(
-          context,
-          tripName: trip.name,
-          progress: progress,
-          saved: saved,
-        );
-        if (door == null || !mounted || !context.mounted) return;
-        AnalyticsService.instance.tripReadyDoor(door.name);
-        switch (door) {
-          case TripReadyDoor.sharePlan:
-            // The realistic map card (real route + markers) with the
-            // plan's headline.
-            await _shareRouteMapImage(
-              archetype:
-                  RouteShareCardService.instance.planArchetype(places, days),
-            );
-          case TripReadyDoor.planTogether:
-            await openPlanTogether(context, ref, trip);
-          case TripReadyDoor.export:
-            await Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => TripDetailsScreen(trip: trip, openExport: true),
-            ));
-        }
-      });
+      Future.delayed(const Duration(milliseconds: 300), _showTripReadyMoment);
     });
 
     // Share-route requests from outside this screen (the bottom-sheet summary

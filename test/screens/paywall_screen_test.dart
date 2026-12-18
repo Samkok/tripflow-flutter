@@ -9,6 +9,7 @@ import 'package:voyza/core/theme.dart';
 import 'package:voyza/providers/subscription_provider.dart';
 import 'package:voyza/providers/trial_offer_provider.dart';
 import 'package:voyza/screens/paywall_screen.dart';
+import 'package:voyza/utils/paywall_copy.dart';
 
 import '../helpers/fakes.dart';
 import '../helpers/pump.dart';
@@ -66,11 +67,12 @@ Future<void> _open(WidgetTester tester, List<Override> overrides,
     {ThemeData? theme,
     GlobalKey? boundary,
     Size size = const Size(1170, 2532),
-    double ratio = 3}) async {
+    double ratio = 3,
+    PaywallMoment? moment}) async {
   await useMockPrefs();
   await pumpVoyza(
     tester,
-    const PaywallScreen(trigger: PaywallTrigger.placeLimit),
+    PaywallScreen(trigger: PaywallTrigger.placeLimit, moment: moment),
     overrides: overrides,
     theme: theme ?? AppTheme.lightTheme,
     scaffold: false,
@@ -121,6 +123,41 @@ void main() {
 
     if (const bool.fromEnvironment('SHOTS')) {
       await exportShot(tester, boundary, 'build/shots/paywall_yearly.png');
+    }
+  });
+
+  testWidgets('the headline speaks to the door it was opened from',
+      (tester) async {
+    final boundary = GlobalKey();
+    await _open(tester, _store(),
+        boundary: boundary,
+        moment: const OptimizedDayMoment(
+            saved: Duration(minutes: 40), dayNumber: 1));
+    expect(find.text('YOU JUST SAVED 40 MIN ON\u00a0DAY\u00a01'), findsOneWidget);
+    expect(
+        find.text('Free plans stop at 5 places. Pro takes every place the '
+            'trip needs and sorts them into days.'),
+        findsOneWidget);
+    // Everything under the headline stays as built.
+    expect(find.text('HOW OFTEN DO YOU TRAVEL?'), findsOneWidget);
+    expect(_button(tester), 'START 7-DAY FREE TRIAL');
+    if (const bool.fromEnvironment('SHOTS')) {
+      await exportShot(tester, boundary, 'build/shots/paywall_optimize.png');
+    }
+  });
+
+  testWidgets('at the 6th place the headline names it', (tester) async {
+    final boundary = GlobalKey();
+    await _open(tester, _store(),
+        boundary: boundary,
+        moment: const PlaceWaitingMoment(nth: 6, name: 'Fushimi Inari'));
+    expect(find.text('YOUR 6TH PLACE IS WAITING'), findsOneWidget);
+    expect(
+        find.text('Free plans stop at 5. Pick a plan and Fushimi Inari is '
+            'added straight away.'),
+        findsOneWidget);
+    if (const bool.fromEnvironment('SHOTS')) {
+      await exportShot(tester, boundary, 'build/shots/paywall_place6.png');
     }
   });
 

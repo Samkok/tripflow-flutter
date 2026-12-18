@@ -67,14 +67,17 @@ final paywallVisibleProvider = StateProvider<bool>((_) => false);
 /// country named. Three plans by how often people travel; the button and
 /// the small print follow the picked one.
 class PaywallScreen extends ConsumerStatefulWidget {
-  /// What triggered this paywall presentation. Drives the headline copy so
-  /// users coming from an expired trial see "Your free trial has ended"
-  /// instead of the generic upsell.
+  /// What triggered this paywall presentation (analytics).
   final PaywallTrigger trigger;
+
+  /// What just happened at the door, for the headline (boards UX-2b,
+  /// UX-2c); null keeps "Pro for the way you travel".
+  final PaywallMoment? moment;
 
   const PaywallScreen({
     super.key,
     this.trigger = PaywallTrigger.upgradePrompt,
+    this.moment,
   });
 
   @override
@@ -89,6 +92,9 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   /// shows their plan and how to manage it instead of the plans. Fixed
   /// when the screen opens, so a purchase made here does not flip it.
   late final bool _member = ref.read(proStatusProvider).tier != ProTier.free;
+
+  late final PaywallHeadline _headline = paywallHeadline(widget.moment,
+      freePlaces: SubscriptionLimitService.freePlaceAllowance);
 
   // Analytics: how this paywall ended.
   final _openedAt = DateTime.now();
@@ -291,10 +297,11 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
                           onClose: () => Navigator.of(context).pop(),
                           chip: status.tier == ProTier.trial ? 'Trial' : 'Pro',
                           title: !_member
-                              ? 'Pro for the way you travel'
+                              ? _headline.title
                               : status.tier == ProTier.trial
                                   ? 'Your Pro trial'
                                   : 'You have Pro',
+                          line: _member ? null : _headline.line,
                         ),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
@@ -1045,6 +1052,7 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
 Future<bool?> showCustomPaywall(
   BuildContext context, {
   PaywallTrigger trigger = PaywallTrigger.upgradePrompt,
+  PaywallMoment? moment,
 }) async {
   final container = ProviderScope.containerOf(context, listen: false);
   if (container.read(paywallVisibleProvider)) {
@@ -1056,7 +1064,7 @@ Future<bool?> showCustomPaywall(
     return await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         fullscreenDialog: true,
-        builder: (context) => PaywallScreen(trigger: trigger),
+        builder: (context) => PaywallScreen(trigger: trigger, moment: moment),
       ),
     );
   } finally {
@@ -1065,11 +1073,14 @@ Future<bool?> showCustomPaywall(
 }
 
 /// The one paywall entry: the custom paywall, never stacked twice.
+/// [moment] gives the headline what just happened (boards UX-2b, UX-2c).
 Future<bool> showPaywall(
   BuildContext context, {
   PaywallTrigger trigger = PaywallTrigger.upgradePrompt,
+  PaywallMoment? moment,
 }) async {
-  return await showCustomPaywall(context, trigger: trigger) ?? false;
+  return await showCustomPaywall(context, trigger: trigger, moment: moment) ??
+      false;
 }
 
 /// The store's own page of the person's subscriptions: where a plan is

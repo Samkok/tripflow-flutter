@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show TimeOfDay;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'package:voyza/core/haptics.dart';
 import 'package:voyza/providers/map_ui_state_provider.dart';
@@ -2930,11 +2929,9 @@ class TripNotifier extends StateNotifier<TripState> {
         // No review prompt here: flow plan, "the review prompt after a
         // finished day" (_maybePromptForReviewAfterDayCompletion). After a
         // route comes one thing at a time (MainScreen._runAfterRoute).
-        // Plan Card: once EVERY day of the active trip has been optimized,
-        // the plan is "done" — the pre-trip social-currency moment.
-        if (optimizeSucceeded) {
-          await _maybeSignalPlanComplete(selectedDate);
-        }
+        // Trip ready (or one day from it): the map checks at the route's
+        // free slot, with the day's new order saved by then.
+        if (optimizeSucceeded) _signalTripReadyCheck();
       }());
     } catch (e) {
       log('Error generating route: $e');
@@ -2943,47 +2940,14 @@ class TripNotifier extends StateNotifier<TripState> {
     }
   }
 
-  /// Trip-ready detector (flow plan step 8, the trip-ready moment; guests
-  /// too, through their local active trip). Records the just-optimized day
-  /// in a per-trip SharedPrefs set; when the set covers every day with two
-  /// or more places, bumps [planCardReadyTrigger] (map_screen owns the
-  /// shown-once flag and shows the trip-ready sheet).
-  Future<void> _maybeSignalPlanComplete(DateTime selectedDate) async {
-    try {
-      final trip = _ref.read(realtimeActiveTripProvider).valueOrNull;
-      if (trip == null) return;
-      final prefs = await SharedPreferences.getInstance();
-      if (prefs.getBool('plan_card_shown_${trip.id}') ?? false) return;
-
-      final dayIso = selectedDate.toIso8601String().split('T').first;
-      final key = 'plan_days_optimized_${trip.id}';
-      final done = (prefs.getStringList(key) ?? <String>[]).toSet()
-        ..add(dayIso);
-      await prefs.setStringList(key, done.toList());
-
-      // The days that need a route: two or more places to visit. A day
-      // with one place is already in order (the trip card's rule,
-      // tripProgressOf).
-      final perDay = <String, int>{};
-      for (final l in state.pinnedLocations) {
-        if (l.scheduledDate == null || l.isSkipped || l.isAccommodation) {
-          continue;
-        }
-        final d = l.scheduledDate!;
-        final iso =
-            DateTime(d.year, d.month, d.day).toIso8601String().split('T').first;
-        perDay[iso] = (perDay[iso] ?? 0) + 1;
-      }
-      final tripDays = {
-        for (final e in perDay.entries)
-          if (e.value >= 2) e.key
-      };
-      if (tripDays.isEmpty || !done.containsAll(tripDays)) return;
-
-      _ref.read(planCardReadyTrigger.notifier).update((s) => s + 1);
-    } catch (e) {
-      debugPrint('TripNotifier._maybeSignalPlanComplete: $e');
-    }
+  /// Trip-ready check (flow plan step 8; guests too, through their local
+  /// active trip): after an Optimize on the map trip, asks the map to see
+  /// whether the trip is now ready or one day from it. The map decides at
+  /// the route's free slot, by the tracker's own test (tripReadyMomentOf),
+  /// so the sheet and its tracker always agree.
+  void _signalTripReadyCheck() {
+    if (_ref.read(realtimeActiveTripProvider).valueOrNull == null) return;
+    _ref.read(tripReadyCheckTrigger.notifier).update((s) => s + 1);
   }
 
   /// The headline duration of the route on the map. ONE definition for every
@@ -3418,10 +3382,10 @@ final zoomToFitRouteTrigger = StateProvider<int>((ref) => 0);
 /// has already passed, so the listener can show the dialog immediately.
 final reviewPromptTriggerProvider = StateProvider<int>((ref) => 0);
 
-/// Bumped when the active trip's plan becomes fully optimized (every day
-/// with places has a route) — map_screen listens and shows the Plan Card
-/// dialog once per trip.
-final planCardReadyTrigger = StateProvider<int>((ref) => 0);
+/// Bumped after every Optimize on the map trip. map_screen listens and, at
+/// the route's free slot, shows the trip-ready sheet (every day in order)
+/// or "Almost ready" (one day left), each once per trip.
+final tripReadyCheckTrigger = StateProvider<int>((ref) => 0);
 
 /// Bumped by "share this route" affordances that live OUTSIDE map_screen
 /// (the bottom-sheet summary button) — map_screen listens, captures a live

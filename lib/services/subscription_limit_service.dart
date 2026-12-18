@@ -8,6 +8,7 @@ import '../providers/location_provider.dart';
 import '../providers/subscription_provider.dart';
 import '../providers/trip_invite_provider.dart';
 import '../screens/paywall_screen.dart';
+import '../utils/paywall_copy.dart';
 import 'analytics_service.dart';
 import '../models/saved_location.dart';
 
@@ -46,23 +47,32 @@ class SubscriptionLimitService {
   /// The one decision, for doors that only have a context: true when the
   /// person is Pro, adds to [tripId] whose owner has Pro, has room for
   /// [count] more free places, or became Pro at the paywall just now.
+  /// [placeName], for a single place, goes in the paywall's line ("Pick a
+  /// plan and Fushimi Inari is added straight away", board UX-2c).
   static Future<bool> ensureCanAdd(BuildContext context,
-      {int count = 1, String? tripId}) async {
+      {int count = 1, String? tripId, String? placeName}) async {
     final container = ProviderScope.containerOf(context, listen: false);
     if (container.read(isProProvider)) return true;
     final proOwned = await _proOwnerTrips(container);
     if (tripId != null && proOwned.contains(tripId)) return true;
     if (!context.mounted) return false;
-    final left = freePlacesLeft(
-      container.read(savedLocationsProvider).valueOrNull,
-      container.read(currentUserIdProvider),
-      unlimitedTripIds: proOwned,
-    );
+    final rows = container.read(savedLocationsProvider).valueOrNull;
+    final userId = container.read(currentUserIdProvider);
+    final left = freePlacesLeft(rows, userId, unlimitedTripIds: proOwned);
     if (count <= left) return true;
     AnalyticsService.instance.paywallViewed('place_limit');
     final override = paywallOverride;
     if (override != null) return override(context);
-    return await showPaywall(context, trigger: PaywallTrigger.placeLimit);
+    final used = placesCounted(rows, userId, unlimitedTripIds: proOwned);
+    return await showPaywall(
+      context,
+      trigger: PaywallTrigger.placeLimit,
+      moment: PlaceWaitingMoment(
+        nth: used + 1,
+        count: count,
+        name: count == 1 ? placeName : null,
+      ),
+    );
   }
 
   /// The trips with a Pro owner, waiting briefly for the first answer so a
@@ -82,18 +92,20 @@ class SubscriptionLimitService {
   /// True when adding a NEW place to [tripId] may proceed; false when the
   /// free places are used up and the paywall was dismissed without
   /// subscribing.
-  Future<bool> canAddPlace(BuildContext context, {String? tripId}) async =>
-      await canAddPlaces(context, 1, tripId: tripId) == 1;
+  Future<bool> canAddPlace(BuildContext context,
+          {String? tripId, String? placeName}) async =>
+      await canAddPlaces(context, 1, tripId: tripId, placeName: placeName) == 1;
 
   /// Batch variant (nearby picker, duplicate, copy to another day): ONE
   /// decision — and at most one paywall — for the whole selection. Returns
   /// [count] when the adds may proceed, else 0 (all or nothing).
   Future<int> canAddPlaces(BuildContext context, int count,
-      {String? tripId}) async {
+      {String? tripId, String? placeName}) async {
     if (count <= 0) return 0;
     if (_ref.read(isProProvider)) return count;
     if (!context.mounted) return 0;
-    return await ensureCanAdd(context, count: count, tripId: tripId)
+    return await ensureCanAdd(context,
+            count: count, tripId: tripId, placeName: placeName)
         ? count
         : 0;
   }
@@ -102,13 +114,20 @@ class SubscriptionLimitService {
   /// they load: counted as none used). Signed-out guests own every row.
   /// Places in [unlimitedTripIds] (trips whose owner has Pro) don't count.
   static int freePlacesLeft(List<SavedLocation>? rows, String? userId,
+          {Set<String> unlimitedTripIds = const {}}) =>
+      math.max(
+          0,
+          freePlaceAllowance -
+              placesCounted(rows, userId, unlimitedTripIds: unlimitedTripIds));
+
+  /// The places that count against the free ones (see [freePlacesLeft]).
+  static int placesCounted(List<SavedLocation>? rows, String? userId,
       {Set<String> unlimitedTripIds = const {}}) {
     final all = (rows ?? const <SavedLocation>[])
         .where((l) => !unlimitedTripIds.contains(l.tripId));
-    final used = userId == null
+    return userId == null
         ? all.length
         : all.where((l) => countsAsOwnPlace(l, userId)).length;
-    return math.max(0, freePlaceAllowance - used);
   }
 
   /// Live count of places the current user created themselves. Anonymous

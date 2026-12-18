@@ -162,6 +162,11 @@ class AnalyticsService {
   /// with places has an optimized route).
   void planCardShown() => _fire('plan_card_shown');
 
+  /// "Almost ready" after an Optimize left one day out of order (board
+  /// UX-1c), and its button to put that day in order.
+  void tripAlmostReadyShown() => _fire('trip_almost_ready_shown');
+  void tripAlmostReadyGo() => _fire('trip_almost_ready_go');
+
   /// A door on the trip-ready sheet (build step 8): share_plan,
   /// plan_together or export.
   void tripReadyDoor(String door) => _fire('trip_ready_door', {

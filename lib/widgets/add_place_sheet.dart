@@ -610,8 +610,10 @@ class _AddPlaceSheetState extends ConsumerState<AddPlaceSheet> {
   Future<void> _addNearby(List<NearbyPlace> picked) async {
     if (_busy != null || picked.isEmpty) return;
     // ONE decision — and at most one paywall — for the batch.
-    final allowed = await SubscriptionLimitService(ref)
-        .canAddPlaces(context, picked.length, tripId: _trip?.id);
+    final allowed = await SubscriptionLimitService(ref).canAddPlaces(
+        context, picked.length,
+        tripId: _trip?.id,
+        placeName: picked.length == 1 ? picked.first.name : null);
     if (!mounted || allowed == 0) return;
     setState(() => _busy =
         picked.length == 1 ? 'Adding…' : 'Adding ${picked.length} places…');

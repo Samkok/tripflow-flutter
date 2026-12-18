@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +17,8 @@ import 'package:voyza/screens/map_screen.dart';
 import 'package:voyza/screens/settings_screen.dart';
 import 'package:voyza/core/measurement_config.dart';
 import 'package:voyza/models/optimize_result.dart';
+import 'package:voyza/utils/paywall_copy.dart';
+import 'package:voyza/utils/trip_dates.dart';
 import 'package:voyza/services/first_run_coordinator.dart';
 import 'package:voyza/services/analytics_service.dart';
 import 'package:voyza/services/anonymous_user_service.dart';
@@ -208,6 +211,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   Future<void> _runAfterRoute() async {
     // Let the new route be seen first.
     await Future<void>.delayed(const Duration(milliseconds: 1500));
+    // What Optimize found, read before the card is answered (answering
+    // clears it): the paywall after the first Optimize leads with it.
+    final result = ref.read(optimizeResultProvider);
     await _untilResultCardAnswered();
     if (!mounted || !context.mounted) return;
 
@@ -224,7 +230,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       if (shown) await Future<void>.delayed(const Duration(milliseconds: 500));
     }
     if (!mounted || !context.mounted) return;
-    asked = await _maybeShowOptimizeUpsell() || asked;
+    asked = await _maybeShowOptimizeUpsell(result) || asked;
     // Still nothing asked: the morning reminders, once per dated trip.
     if (!asked && mounted && context.mounted) {
       asked = await _maybeOfferReminders();
@@ -350,10 +356,10 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   }
 
   /// Once per person, after a route by someone without Pro: the paywall
-  /// they can close, framed on what they just saw. Marked as shown only
-  /// when it is shown.
+  /// they can close, headed with what they just saw ([result], board
+  /// UX-2b). Marked as shown only when it is shown.
   /// True when it was shown.
-  Future<bool> _maybeShowOptimizeUpsell() async {
+  Future<bool> _maybeShowOptimizeUpsell(OptimizeResult? result) async {
     if (ref.read(isProProvider)) return false;
     final userId =
         ref.read(currentUserIdProvider) ?? await AnonymousUserService.id;
@@ -365,9 +371,34 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     if (!mounted || !context.mounted || ref.read(isProProvider)) return false;
     await service.markCelebrated(userId, OnboardingMilestone.optimizeUpsell);
     AnalyticsService.instance.paywallViewed('first_optimize');
+    final moment = await _optimizedDayMoment(result);
     if (!mounted || !context.mounted) return false;
-    await showPaywall(context, trigger: PaywallTrigger.firstOptimize);
+    await showPaywall(context,
+        trigger: PaywallTrigger.firstOptimize, moment: moment);
     return true;
+  }
+
+  /// The headline's facts after an Optimize: the time saved only when the
+  /// day kept the new route ("Keep my order" or Undo save nothing), and
+  /// nothing at all when the day is no longer in order.
+  Future<PaywallMoment?> _optimizedDayMoment(OptimizeResult? result) async {
+    if (result == null) return null;
+    try {
+      final plan = await ref
+          .read(dayPlanRepositoryProvider)
+          .get(result.tripId, result.day);
+      if (plan == null || !plan.routed) return null;
+      final kept = listEquals(plan.stopOrder, result.savedOrder);
+      final trip = ref.read(realtimeActiveTripProvider).valueOrNull;
+      final start = trip?.id == result.tripId ? trip?.startDate : null;
+      final n = start == null ? null : daySpanDays(start, result.day) + 1;
+      return OptimizedDayMoment(
+        saved: kept ? result.saved : Duration.zero,
+        dayNumber: n != null && n >= 1 ? n : null,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   /// The one-time measurement prompt for this build: consent in the EEA,

@@ -80,6 +80,81 @@ void main() {
     expect(picked, TripReadyDoor.planTogether);
   });
 
+  testWidgets('almost ready: names the day left, one tap to put it in order',
+      (tester) async {
+    // Day 2 was put in order, then got a third place.
+    final almost = tripProgressOf(
+      trip,
+      [
+        _place('a', d1),
+        _place('b', d1),
+        _place('c', d2),
+        _place('d', d2),
+        _place('e', d2),
+      ],
+      {
+        dayPlanKey(d1): DayPlan(
+            tripId: 't1', day: d1, stopOrder: const ['a', 'b'], routed: true),
+        dayPlanKey(d2): DayPlan(
+            tripId: 't1', day: d2, stopOrder: const ['d', 'c'], routed: true),
+      },
+      DateTime(2026, 12, 15),
+    );
+    expect(tripReadyMomentOf(almost), TripReadyMoment.almost);
+    final boundary = GlobalKey();
+    bool? go;
+    await pumpVoyza(
+      tester,
+      Builder(
+        builder: (context) => Center(
+          child: TextButton(
+            onPressed: () async {
+              go = await showTripAlmostReadySheet(context,
+                  progress: almost,
+                  day: d2,
+                  addedSince: true,
+                  dated: true,
+                  saved: const Duration(hours: 1, minutes: 2));
+            },
+            child: const Text('open'),
+          ),
+        ),
+      ),
+      theme: AppTheme.lightTheme,
+      boundaryKey: boundary,
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('ALMOST READY'), findsOneWidget);
+    expect(find.text('ONE DAY TO GO'), findsOneWidget);
+    expect(find.text('1 of 2 days in order · 1 h 02 saved so far'),
+        findsOneWidget);
+    expect(find.text('DAY 2 · MONDAY'), findsOneWidget);
+    expect(find.text('A place was added after it was put in order.'),
+        findsOneWidget);
+    expect(find.text('Not yet'), findsOneWidget); // the tracker agrees
+    expect(find.text('SHARE THE PLAN'), findsNothing);
+    await exportShot(tester, boundary, 'build/shots/trip_almost_ready.png');
+
+    await tester.tap(find.text('PUT DAY 2 IN ORDER'));
+    await tester.pumpAndSettle();
+    expect(go, isTrue);
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('LATER'));
+    await tester.pumpAndSettle();
+    expect(go, isFalse);
+  });
+
+  test('the quiet "almost" and why the day is left', () {
+    expect(tripAlmostReadyToast(4),
+        'One day to go: put Day 4 in order and your trip is ready.');
+    expect(almostReadyReason(addedSince: false),
+        'Its places are still in the order they were added.');
+  });
+
   test('the quiet version is one line', () {
     expect(tripReadyToast('Kyoto'), 'Kyoto is ready: every day is in order.');
     expect(tripReadyToast(' '), 'Your trip is ready: every day is in order.');
