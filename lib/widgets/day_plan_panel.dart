@@ -17,6 +17,8 @@ import '../models/location_model.dart';
 import '../providers/all_days_route_provider.dart' show tripDayColorsProvider;
 import '../utils/optimize_sheet_text.dart';
 import '../utils/trip_dates.dart' show dayKey;
+import 'lines_time_picker.dart';
+import '../providers/trip_day_labeler_provider.dart';
 
 /// The day planner: where today's route starts (and ends), then
 /// Optimize. Hosted by the Plan sheet's "This day" segment. Lays out:
@@ -901,10 +903,13 @@ class _DayPlanPanelState extends ConsumerState<DayPlanPanel> {
       child: InkWell(
         customBorder: shape,
         onTap: () async {
-          final picked = await showTimePicker(
-            context: context,
-            initialTime: TimeOfDay(hour: start.hour, minute: start.minute),
-            helpText: 'Start at',
+          final picked = await showLinesTimePicker(
+            context,
+            initial: TimeOfDay(hour: start.hour, minute: start.minute),
+            eyebrow: ref.read(activeTripDayLabelerProvider)(
+                ref.read(selectedDateProvider),
+                pattern: 'EEEE d MMM'),
+            title: 'Start at',
           );
           if (picked == null) return;
           // Saved in the day's plan for editors: remembered and shared.

@@ -131,7 +131,7 @@ const _tile = Key('auto-plan-trip-times');
 Future<void> _acceptClock(WidgetTester tester, Key field) async {
   await tester.tap(find.byKey(field));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('OK'));
+  await tester.tap(find.byKey(const Key('lines-time-set')));
   await tester.pumpAndSettle();
 }
 

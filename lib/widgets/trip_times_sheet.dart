@@ -9,6 +9,7 @@ import '../utils/trip_dates.dart';
 import '../utils/trip_day_labels.dart';
 import '../utils/trip_times.dart';
 import 'app_toast.dart';
+import 'lines_time_picker.dart';
 
 /// Opens the sheet where the trip's owner says when they arrive on the
 /// first day and when they leave on the last. Each change saves at once;
@@ -80,10 +81,11 @@ class _TripTimesSheetState extends ConsumerState<TripTimesSheet> {
     final current = arrival ? _trip.arrivalMinute : _trip.departureMinute;
     final initial =
         current ?? (arrival ? _arrivalSuggestion : _departureSuggestion);
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay(hour: initial ~/ 60, minute: initial % 60),
-      helpText: arrival ? 'Arrival time' : 'Departure time',
+    final picked = await showLinesTimePicker(
+      context,
+      initial: TimeOfDay(hour: initial ~/ 60, minute: initial % 60),
+      eyebrow: _trip.name,
+      title: arrival ? 'You arrive at' : 'You leave at',
     );
     if (picked == null || !mounted) return;
     await _save(arrival: arrival, minute: picked.hour * 60 + picked.minute);

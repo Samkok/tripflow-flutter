@@ -125,9 +125,9 @@ void main() {
     await openHoldSheet(tester, 'Hold in place');
     await tester.tap(find.byKey(const Key('hold-time')));
     await tester.pumpAndSettle();
-    expect(find.text('Be at Kiyomizu-dera at'), findsOneWidget);
+    expect(find.text('BE THERE AT'), findsOneWidget);
 
-    await tester.tap(find.text('OK'));
+    await tester.tap(find.byKey(const Key('lines-time-set')));
     await tester.pumpAndSettle();
     expect(await saved(), {'l1': const StopHold.at(12 * 60)});
   });
@@ -137,7 +137,7 @@ void main() {
     await openHoldSheet(tester, 'Hold in place');
     await tester.tap(find.byKey(const Key('hold-time')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.byKey(const Key('lines-sheet-close')));
     await tester.pumpAndSettle();
     expect(await saved(), isEmpty);
   });

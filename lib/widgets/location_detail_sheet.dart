@@ -52,6 +52,7 @@ import 'add_to_trip_sheet.dart';
 import 'app_toast.dart';
 import 'location_photo_gallery.dart';
 import 'lines_calendar.dart';
+import 'lines_time_picker.dart';
 import 'place_tag_sheet.dart';
 
 class LocationDetailSheet extends ConsumerWidget {
@@ -2018,10 +2019,11 @@ class LocationDetailSheet extends ConsumerWidget {
     final current = loc.userClosingMinuteOverride;
     final initial =
         (current != null && current != kNeverCloses) ? current : defaultMinutes;
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay(hour: initial ~/ 60, minute: initial % 60),
-      helpText: 'Close by',
+    final picked = await showLinesTimePicker(
+      context,
+      initial: TimeOfDay(hour: initial ~/ 60, minute: initial % 60),
+      eyebrow: loc.name,
+      title: 'Closes at',
     );
     if (picked == null) return;
     final minutes = picked.hour * 60 + picked.minute;

@@ -8,6 +8,7 @@ import '../providers/day_plan_provider.dart';
 import '../services/day_order_actions.dart';
 import '../utils/trip_times.dart';
 import 'app_toast.dart';
+import 'lines_time_picker.dart';
 
 enum _HoldChoice { free, first, last, time }
 
@@ -83,10 +84,11 @@ Future<void> setStopHold(
           ? TimeOfDay(
               hour: current!.minute! ~/ 60, minute: current.minute! % 60)
           : const TimeOfDay(hour: 12, minute: 0);
-      final picked = await showTimePicker(
-        context: context,
-        initialTime: start,
-        helpText: 'Be at $placeName at',
+      final picked = await showLinesTimePicker(
+        context,
+        initial: start,
+        eyebrow: placeName,
+        title: 'Be there at',
       );
       if (picked == null || !context.mounted) return;
       hold = StopHold.at(picked.hour * 60 + picked.minute);

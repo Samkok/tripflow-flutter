@@ -145,7 +145,7 @@ Future<Opened> open(
 Future<void> acceptSuggestedTime(WidgetTester tester, Key field) async {
   await tester.tap(find.byKey(field));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('OK'));
+  await tester.tap(find.byKey(const Key('lines-time-set')));
   await tester.pumpAndSettle();
 }
 
@@ -230,7 +230,7 @@ void main() {
     final o = await open(tester, _trip());
     await tester.tap(find.byKey(_arrivalField));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.byKey(const Key('lines-sheet-close')).last);
     await tester.pumpAndSettle();
     expect(o.trips.calls, isEmpty);
     expect(o.changes, isEmpty);
@@ -278,7 +278,7 @@ void main() {
     o.trips.dropTimes = true;
     await tester.tap(find.byKey(_arrivalField));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('OK'));
+    await tester.tap(find.byKey(const Key('lines-time-set')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -296,7 +296,7 @@ void main() {
     // The clock opens on noon, before the 3 PM arrival.
     await tester.tap(find.byKey(_departureField));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('OK'));
+    await tester.tap(find.byKey(const Key('lines-time-set')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -380,8 +380,8 @@ void main() {
     final o = await open(tester, _trip(arrival: 15 * 60),
         openClockFor: TripTimeField.departure);
     // The clock is already on top of the sheet: accept what it opened on.
-    expect(find.text('OK'), findsOneWidget);
-    await tester.tap(find.text('OK'));
+    expect(find.byKey(const Key('lines-time-set')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('lines-time-set')));
     await tester.pumpAndSettle();
     expect(o.trips.calls.single.departure, 12 * 60);
     expect(o.trips.calls.single.arrival, isNull);
@@ -393,7 +393,7 @@ void main() {
   testWidgets('cancelling that clock leaves the sheet, nothing saved',
       (tester) async {
     final o = await open(tester, _trip(), openClockFor: TripTimeField.arrival);
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.byKey(const Key('lines-sheet-close')).last);
     await tester.pumpAndSettle();
     expect(o.trips.calls, isEmpty);
     expect(find.text('Set time'), findsNWidgets(2));
