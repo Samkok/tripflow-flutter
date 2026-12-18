@@ -62,7 +62,8 @@ void main() {
       'page', (tester) async {
     await _pumpTrips(tester, const [], allDone);
     expect(find.byKey(const Key('getting-started-card')), findsOneWidget);
-    expect(find.text('Plan your next trip in four steps.'), findsOneWidget);
+    expect(find.text('Welcome back. Four steps to your next trip in order.'),
+        findsOneWidget);
     expect(find.byKey(const Key('getting-started-createTrip')), findsOneWidget);
     // Its Create a trip is the page's only one.
     expect(find.byKey(const Key('trips-new-trip')), findsNothing);

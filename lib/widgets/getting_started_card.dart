@@ -7,9 +7,11 @@ import '../models/trip.dart';
 import '../providers/onboarding_checklist_provider.dart';
 
 /// ── Getting started, as one card on the Trips tab ─────────────────────────
-/// (Concept B, chosen 2026-11-29.) The four checklist steps as numbered
-/// stops joined by a route. The next step is open, with its button; done
-/// steps are ticked; later ones wait, dimmed.
+/// (Concept B, chosen 2026-11-29; in Lines with board UX-3b, 2026-12-18.)
+/// "Get the app", already ticked, then the four checklist steps, as
+/// numbered stops joined by a route, with a bar and "1 of 5": people finish
+/// more when they start with progress. The next step is open, with its
+/// button; done steps are ticked; later ones wait, dimmed.
 ///
 /// With no trips of your own the card IS the Trips tab, always (also after
 /// deleting every trip, and after the steps were done or hidden): under a
@@ -36,8 +38,7 @@ const Map<ChecklistStep, _StepCopy> _copy = {
   ),
   ChecklistStep.addLocations: (
     title: 'Add your places',
-    subtitle:
-        'Search cafés, sights and hotels. Two are enough to plan a route.',
+    subtitle: 'Two are enough to plan a route.',
     action: 'Add places',
     icon: Icons.add_location_alt_rounded,
   ),
@@ -49,7 +50,7 @@ const Map<ChecklistStep, _StepCopy> _copy = {
   ),
   ChecklistStep.optimizeRoute: (
     title: 'Optimize the route',
-    subtitle: 'VoyZa puts the stops in the best order for the day.',
+    subtitle: 'Your first day, in the best order.',
     action: 'Optimize',
     icon: Icons.route_rounded,
   ),
@@ -127,10 +128,13 @@ class GettingStartedCard extends ConsumerWidget {
   /// No trips of your own: the card is the page (see the class comment).
   final bool noTrips;
 
-  /// Links on this card: the Lines blue (Day 2's colour), lighter in dark
-  /// mode, so they read as links next to the ink text.
+  /// Links on this card: the action blue.
   static Color linkColor(BuildContext context) =>
-      LinesPalette.of(context).day(1);
+      LinesPalette.of(context).action;
+
+  /// Steps on the card: "Get the app", already done (board UX-3b: people
+  /// finish more when they start with progress), then the four.
+  static const stepCount = 5;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -147,67 +151,42 @@ class GettingStartedCard extends ConsumerWidget {
         (saved.isDone(ChecklistStep.createTrip) ||
             saved.isComplete ||
             saved.skipped);
-    final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
+    final p = LinesPalette.of(context);
     final active = activeChecklistStep(s);
     const steps = ChecklistStep.values;
+    final doneCount = 1 + steps.where(s.isDone).length;
 
     final card = Container(
       key: const Key('getting-started-card'),
-      padding: const EdgeInsets.fromLTRB(18, 14, 10, 8),
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
       decoration: BoxDecoration(
-        color: (dark ? const Color(0xFF223047) : Colors.white)
-            .withValues(alpha: 0.95),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-            color: theme.colorScheme.onSurface.withValues(alpha: 0.06)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.25 : 0.07),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
+        color: p.surface,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: p.ink, width: 2),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              // Shrinks before it overflows (large text sizes).
               Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        returning ? 'Your next trip' : 'Getting started',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.2,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: linkColor(context).withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        '${s.done.length} of ${steps.length}',
-                        key: const Key('getting-started-progress'),
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          color: linkColor(context),
-                        ),
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  returning ? 'YOUR NEXT TRIP' : 'YOUR FIRST DAY',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: LinesType.eyebrow(p.ink, size: 12),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: p.accent,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                child: Text(
+                  '$doneCount of $stepCount'.toUpperCase(),
+                  key: const Key('getting-started-progress'),
+                  style: LinesType.button(p.onAccent, size: 14),
                 ),
               ),
               // Nothing to hide to on the no-trips page.
@@ -217,25 +196,55 @@ class GettingStartedCard extends ConsumerWidget {
                   onPressed: () => ref.read(checklistProvider.notifier).skip(),
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
-                    foregroundColor: theme.colorScheme.onSurfaceVariant,
+                    foregroundColor: p.quiet,
                   ),
-                  child: const Text('Hide'),
-                ),
+                  child: Text('Hide',
+                      style: LinesType.body(p.quiet, size: 14).copyWith(
+                          decoration: TextDecoration.underline,
+                          decorationColor: p.quiet)),
+                )
+              else
+                const SizedBox(width: 4),
             ],
           ),
-          SizedBox(height: noTrips ? 14 : 6),
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                key: const Key('getting-started-bar'),
+                value: doneCount / stepCount,
+                minHeight: 8,
+                color: p.action,
+                backgroundColor: p.paleStrong,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          _StepRow(
+            number: 1,
+            title: 'Get the app',
+            subtitle: 'Done. You’re in.',
+            done: true,
+            open: false,
+            nextDone: true,
+            last: false,
+            onAction: () {},
+            onCopyTrip: onCopyTrip,
+          ),
           for (var i = 0; i < steps.length; i++)
             _StepRow(
-              number: i + 1,
+              number: i + 2,
               step: steps[i],
+              title: _copy[steps[i]]!.title,
+              subtitle: _subtitle(steps[i], s, open: steps[i] == active),
               done: s.isDone(steps[i]),
               open: steps[i] == active,
               // The route between two stops is drawn solid once the stop
               // above it is done.
               nextDone: i + 1 < steps.length && s.isDone(steps[i]),
               last: i == steps.length - 1,
-              placesSoFar:
-                  steps[i] == ChecklistStep.addLocations ? s.locCount : 0,
               onAction: () => onAction(steps[i]),
               onCopyTrip: onCopyTrip,
             ),
@@ -245,35 +254,28 @@ class GettingStartedCard extends ConsumerWidget {
 
     if (!noTrips) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
         child: card,
       );
     }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Text(
-              'Trips',
-              style: theme.textTheme.headlineMedium?.copyWith(
-                fontSize: 30,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.5,
-                color: theme.colorScheme.onSurface,
-              ),
-            ),
+          Semantics(
+            header: true,
+            child: Text('TRIPS', style: LinesType.title(p.ink, size: 48)),
           ),
+          const SizedBox(height: 10),
+          Container(height: 3, color: p.actionLine),
           Padding(
-            padding: const EdgeInsets.fromLTRB(4, 2, 4, 18),
+            padding: const EdgeInsets.fromLTRB(0, 10, 0, 16),
             child: Text(
               returning
-                  ? 'Plan your next trip in four steps.'
-                  : 'Plan your first day in four steps.',
-              style: theme.textTheme.bodyLarge
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  ? 'Welcome back. Four steps to your next trip in order.'
+                  : 'You’ve started. Four steps to your first day in order.',
+              style: LinesType.body(p.quiet, size: 16),
             ),
           ),
           card,
@@ -281,52 +283,59 @@ class GettingStartedCard extends ConsumerWidget {
       ),
     );
   }
+
+  static String _subtitle(ChecklistStep step, ChecklistState s,
+      {required bool open}) {
+    if (open && step == ChecklistStep.addLocations && s.locCount == 1) {
+      return '1 of 2 added. One more to plan a route.';
+    }
+    return _copy[step]!.subtitle;
+  }
 }
 
 class _StepRow extends StatelessWidget {
   const _StepRow({
     required this.number,
-    required this.step,
+    required this.title,
+    required this.subtitle,
     required this.done,
     required this.open,
     required this.nextDone,
     required this.last,
-    required this.placesSoFar,
     required this.onAction,
     required this.onCopyTrip,
+    this.step,
   });
 
   final int number;
-  final ChecklistStep step;
+
+  /// Null for "Get the app", which has no button.
+  final ChecklistStep? step;
+  final String title;
+  final String subtitle;
   final bool done;
   final bool open;
   final bool nextDone;
   final bool last;
-  final int placesSoFar;
   final VoidCallback onAction;
   final VoidCallback onCopyTrip;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final copy = _copy[step]!;
+    final p = LinesPalette.of(context);
+    final copy = step == null ? null : _copy[step]!;
     final waiting = !done && !open;
-    final muted = theme.colorScheme.onSurface.withValues(alpha: 0.32);
-    final ink = theme.colorScheme.primary;
-    final routeColor = nextDone
-        ? ink
-        : (dark ? Colors.white : const Color(0xFF17263C))
-            .withValues(alpha: 0.2);
 
     final badge = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
-      width: 34,
-      height: 34,
+      width: 32,
+      height: 32,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: done || open ? ink : Colors.transparent,
-        border: done || open ? null : Border.all(color: muted, width: 2),
+        color: done ? p.action : p.surface,
+        border: done
+            ? null
+            : Border.all(color: open ? p.action : p.rule, width: open ? 4 : 3),
       ),
       child: Center(
         child: AnimatedSwitcher(
@@ -335,45 +344,35 @@ class _StepRow extends StatelessWidget {
               ScaleTransition(scale: a, child: child),
           child: done
               ? Icon(Icons.check_rounded,
-                  key: const ValueKey('done'),
-                  size: 20,
-                  color: theme.colorScheme.onPrimary)
+                  key: const ValueKey('done'), size: 20, color: p.onAction)
               : Text(
                   '$number',
                   key: const ValueKey('n'),
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 15,
-                    color: open ? theme.colorScheme.onPrimary : muted,
-                  ),
+                  style: LinesType.heading(open ? p.ink : p.quiet, size: 17),
                 ),
         ),
       ),
     );
 
-    String subtitle = copy.subtitle;
-    if (open && step == ChecklistStep.addLocations && placesSoFar == 1) {
-      subtitle = '1 of 2 added. One more to plan a route.';
-    }
-
     return Semantics(
       container: true,
-      label: 'Step $number of 4, ${copy.title}'
+      label: 'Step $number of ${GettingStartedCard.stepCount}, $title'
           '${done ? ', done' : open ? ', next' : ''}',
       child: IntrinsicHeight(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SizedBox(
-              width: 34,
+              width: 32,
               child: Column(
                 children: [
                   badge,
                   if (!last)
                     Expanded(
                       child: CustomPaint(
-                        painter:
-                            _RouteSegment(color: routeColor, solid: nextDone),
+                        painter: _RouteSegment(
+                            color: nextDone ? p.action : p.rule,
+                            solid: nextDone),
                       ),
                     ),
                 ],
@@ -383,9 +382,9 @@ class _StepRow extends StatelessWidget {
             Expanded(
               child: Padding(
                 padding: EdgeInsets.only(
-                    top: 6, right: 8, bottom: last ? 8 : (open ? 20 : 16)),
+                    top: 4, right: 4, bottom: last ? 6 : (open ? 18 : 12)),
                 child: Opacity(
-                  opacity: waiting ? 0.55 : 1,
+                  opacity: waiting ? 0.6 : 1,
                   child: AnimatedSize(
                     duration: const Duration(milliseconds: 220),
                     curve: Curves.easeOut,
@@ -394,47 +393,35 @@ class _StepRow extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          copy.title,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: done
-                                ? theme.colorScheme.onSurfaceVariant
-                                : theme.colorScheme.onSurface,
-                          ),
+                          title.toUpperCase(),
+                          style: LinesType.heading(done ? p.quiet : p.ink,
+                              size: 19),
                         ),
-                        if (!done) ...[
-                          const SizedBox(height: 3),
+                        if (!done || step == null) ...[
+                          const SizedBox(height: 2),
                           Text(
                             subtitle,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                              height: 1.35,
-                            ),
+                            style: LinesType.body(p.quiet, size: 14)
+                                .copyWith(height: 18 / 14),
                           ),
                         ],
-                        if (open) ...[
-                          const SizedBox(height: 12),
+                        if (open && copy != null) ...[
+                          const SizedBox(height: 10),
                           Wrap(
                             crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 4,
+                            spacing: 2,
                             runSpacing: 4,
                             children: [
                               SizedBox(
                                 height: 44,
-                                child: ElevatedButton.icon(
-                                  key: Key('getting-started-${step.name}'),
+                                child: FilledButton.icon(
+                                  key: Key('getting-started-${step!.name}'),
                                   onPressed: onAction,
                                   icon: Icon(copy.icon, size: 20),
-                                  label: Text(copy.action),
-                                  style: ElevatedButton.styleFrom(
-                                    elevation: 0,
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 18),
-                                    shape: RoundedRectangleBorder(
-                                        borderRadius:
-                                            BorderRadius.circular(12)),
-                                    textStyle: theme.textTheme.titleSmall
-                                        ?.copyWith(fontWeight: FontWeight.w700),
+                                  label: Text(copy.action.toUpperCase()),
+                                  style: FilledButton.styleFrom(
+                                    padding:
+                                        const EdgeInsets.fromLTRB(8, 0, 12, 0),
                                   ),
                                 ),
                               ),
@@ -443,13 +430,18 @@ class _StepRow extends StatelessWidget {
                                   key: const Key('getting-started-copy'),
                                   onPressed: onCopyTrip,
                                   style: TextButton.styleFrom(
-                                    foregroundColor:
-                                        GettingStartedCard.linkColor(context),
+                                    foregroundColor: p.action,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 6),
                                   ),
-                                  child: const Text(
+                                  child: Text(
                                     'Copy with a code',
-                                    style:
-                                        TextStyle(fontWeight: FontWeight.w600),
+                                    style: LinesType.body(p.action, size: 15)
+                                        .copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      decoration: TextDecoration.underline,
+                                      decorationColor: p.action,
+                                    ),
                                   ),
                                 ),
                             ],
@@ -479,11 +471,11 @@ class _RouteSegment extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final p = Paint()
       ..color = color
-      ..strokeWidth = 3
-      ..strokeCap = StrokeCap.round;
+      ..strokeWidth = solid ? 4 : 3
+      ..strokeCap = solid ? StrokeCap.butt : StrokeCap.round;
     final x = size.width / 2;
     if (solid) {
-      canvas.drawLine(Offset(x, 4), Offset(x, size.height - 4), p);
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), p);
       return;
     }
     for (double y = 6; y < size.height - 4; y += 10) {
