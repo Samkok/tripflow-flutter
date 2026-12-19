@@ -1240,6 +1240,7 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
   Future<void> _handleTap(BuildContext context, WidgetRef ref,
       bool isSelectionMode, bool isSelected) async {
     if (isSelectionMode) {
+      AppHaptics.tick();
       final selectedNotifier = ref.read(selectedLocationsProvider.notifier);
       if (isSelected) {
         selectedNotifier.update((state) => state.difference({location.id}));
@@ -1271,17 +1272,43 @@ class _OptimizedLocationCardState extends ConsumerState<OptimizedLocationCard> {
     });
   }
 
+  /// The row's tick box while places are picked: a square in the Lines
+  /// look, filled with a tick once picked. The whole row toggles too.
   Widget _buildCheckbox(WidgetRef ref, bool isSelected) {
-    return Checkbox(
-      value: isSelected,
-      onChanged: (bool? value) {
-        final selectedNotifier = ref.read(selectedLocationsProvider.notifier);
-        if (value == true) {
-          selectedNotifier.update((state) => state.union({location.id}));
-        } else {
-          selectedNotifier.update((state) => state.difference({location.id}));
-        }
-      },
+    final p = LinesPalette.of(context);
+    return Semantics(
+      checked: isSelected,
+      label: location.name,
+      child: InkResponse(
+        key: ValueKey('select-${location.id}'),
+        radius: 22,
+        onTap: () {
+          AppHaptics.tick();
+          final selectedNotifier = ref.read(selectedLocationsProvider.notifier);
+          selectedNotifier.update((state) => isSelected
+              ? state.difference({location.id})
+              : state.union({location.id}));
+        },
+        child: SizedBox.square(
+          dimension: 44,
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              width: 24,
+              height: 24,
+              decoration: BoxDecoration(
+                color: isSelected ? p.action : p.surface,
+                border:
+                    Border.all(color: isSelected ? p.action : p.ink, width: 2),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: isSelected
+                  ? Icon(Icons.check_rounded, size: 17, color: p.onAction)
+                  : null,
+            ),
+          ),
+        ),
+      ),
     );
   }
 

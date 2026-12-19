@@ -219,7 +219,11 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
   /// Multi-select lives in the shared providers the card reads; captured
   /// notifiers reset them on dispose, so leaving the page never leaves
   /// cards half-selected elsewhere.
-  bool get _selectionMode => ref.watch(isSelectionModeProvider);
+  /// Picking places here, not on the map's list (whose selection this
+  /// page leaves alone).
+  bool get _selectionMode =>
+      ref.watch(isSelectionModeProvider) &&
+      !ref.watch(mapListSelectingProvider);
   Set<String> get _selectedIds => ref.watch(selectedLocationsProvider);
   late final StateController<bool> _selectionModeNotifier;
   late final StateController<Set<String>> _selectedNotifier;
@@ -1762,6 +1766,7 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
         onPressed: () {
           AppHaptics.light();
           _selectedNotifier.state = {};
+          ref.read(mapListSelectingProvider.notifier).state = false;
           _selectionModeNotifier.state = true;
         },
       );
@@ -3045,6 +3050,8 @@ class _TripDetailsScreenState extends ConsumerState<TripDetailsScreen> {
       ],
       beforeAction: _ensureMapTrip,
       onMapPressed: () => _showOnMap(location, day),
+      // Only this page's own selection ticks rows (not the map's).
+      selectable: _selectionMode,
       line: line,
       hold: hold,
       screen: 'trip_page',
