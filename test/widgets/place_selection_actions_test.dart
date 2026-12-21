@@ -59,8 +59,10 @@ void main() {
     final h = await _pump(tester);
     final pending = deleteSelectedPlaces(h.context, h.ref);
     await tester.pumpAndSettle();
-    expect(find.text('Delete 2 Locations?'), findsOneWidget);
-    await tester.tap(find.text('Delete'));
+    // The Lines confirm (Sam, 2026-12-19: no old dialogs).
+    expect(find.text('DELETE 2 PLACES?'), findsOneWidget);
+    expect(find.text('DELETE 2 PLACES'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('lines-confirm-yes')));
     await tester.pumpAndSettle();
     await pending;
 
@@ -76,7 +78,8 @@ void main() {
     final day = DateTime(2026, 10, 6);
     final pending = deleteSelectedPlaces(h.context, h.ref, day: day);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete'));
+    expect(find.textContaining('leave this day'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('lines-confirm-yes')));
     await tester.pumpAndSettle();
     await pending;
 
@@ -90,7 +93,7 @@ void main() {
     final h = await _pump(tester);
     final pending = deleteSelectedPlaces(h.context, h.ref);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.byKey(const Key('lines-confirm-no')));
     await tester.pumpAndSettle();
     await pending;
 
@@ -112,12 +115,25 @@ void main() {
     h.ref.read(selectedLocationsProvider.notifier).state = {'c'};
     final pending = skipSelectedPlaces(h.context, h.ref);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Skip'));
+    expect(find.text('SKIP 1 PLACE?'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('lines-confirm-yes')));
     await tester.pumpAndSettle();
     await pending;
     expect(h.trips.skipped, [
       {'c'}
     ]);
     expect(h.ref.read(selectedLocationsProvider), isEmpty);
+  });
+
+  testWidgets('clearing also ends a selection the map started', (tester) async {
+    final h = await _pump(tester);
+    startMapSelection(h.ref);
+    expect(h.ref.read(mapListSelectingProvider), isTrue);
+    expect(h.ref.read(isSelectionModeProvider), isTrue);
+    expect(h.ref.read(selectedLocationsProvider), isEmpty);
+
+    clearPlaceSelection(h.ref);
+    expect(h.ref.read(mapListSelectingProvider), isFalse);
+    expect(h.ref.read(isSelectionModeProvider), isFalse);
   });
 }

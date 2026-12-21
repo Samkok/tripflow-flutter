@@ -13,6 +13,7 @@ import '../utils/same_day_place_guard.dart';
 import '../utils/trip_date_validator.dart';
 import 'accommodation_prompts.dart';
 import 'app_toast.dart';
+import 'lines_kit.dart';
 import 'move_to_trip_sheet.dart';
 import 'trip_day_picker.dart';
 
@@ -24,40 +25,34 @@ import 'trip_day_picker.dart';
 void clearPlaceSelection(WidgetRef ref) {
   ref.read(isSelectionModeProvider.notifier).state = false;
   ref.read(selectedLocationsProvider.notifier).state = {};
+  ref.read(mapListSelectingProvider.notifier).state = false;
 }
+
+/// SELECT on the map's list: an empty selection that belongs to the map.
+void startMapSelection(WidgetRef ref) {
+  ref.read(selectedLocationsProvider.notifier).state = {};
+  ref.read(mapListSelectingProvider.notifier).state = true;
+  ref.read(isSelectionModeProvider.notifier).state = true;
+}
+
+/// "1 place" / "3 places".
+String placesCount(int n) => '$n ${n == 1 ? 'place' : 'places'}';
 
 /// Delete the selection. With [day], a spanning row (an accommodation
 /// across the trip) only loses that day; without one the rows go entirely.
 Future<void> deleteSelectedPlaces(BuildContext context, WidgetRef ref,
     {DateTime? day}) async {
   final selectedCount = ref.read(selectedLocationsProvider).length;
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      backgroundColor: Theme.of(context).cardColor,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: Text('Delete $selectedCount Locations?'),
-      content: const Text(
-          'Are you sure you want to permanently delete the selected locations? This action cannot be undone.'),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: Text('Cancel',
-              style: TextStyle(
-                  color: Theme.of(context).textTheme.bodyMedium?.color)),
-        ),
-        ElevatedButton(
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.error,
-            foregroundColor: Theme.of(context).colorScheme.onError,
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-          child: const Text('Delete'),
-        ),
-      ],
-    ),
+  final confirmed = await showLinesConfirm(
+    context,
+    eyebrow: 'Delete',
+    title: 'Delete ${placesCount(selectedCount)}?',
+    message: day == null
+        ? 'They leave the trip for good. This can\'t be undone.'
+        : 'They leave this day for good. This can\'t be undone.',
+    confirmLabel: 'Delete ${placesCount(selectedCount)}',
+    cancelLabel: 'Keep them',
+    destructive: true,
   );
   if (confirmed != true) return;
   final ids = ref.read(selectedLocationsProvider);
@@ -279,27 +274,14 @@ void markSelectedPlacesDone(WidgetRef ref) {
 
 Future<void> skipSelectedPlaces(BuildContext context, WidgetRef ref) async {
   final selectedCount = ref.read(selectedLocationsProvider).length;
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      backgroundColor: Theme.of(context).cardColor,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: Text('Skip $selectedCount Locations?'),
-      content: const Text(
-          'Are you sure you want to skip the selected locations? They will be excluded from the route but remain on the map.'),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: Text('Cancel',
-              style: TextStyle(
-                  color: Theme.of(context).textTheme.bodyMedium?.color)),
-        ),
-        ElevatedButton(
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: const Text('Skip'),
-        ),
-      ],
-    ),
+  final confirmed = await showLinesConfirm(
+    context,
+    eyebrow: 'Skip',
+    title: 'Skip ${placesCount(selectedCount)}?',
+    message: 'They stay on the day as not visited, off the route. '
+        'Un-skip one from its place sheet.',
+    confirmLabel: 'Skip ${placesCount(selectedCount)}',
+    cancelLabel: 'Keep them',
   );
   if (confirmed != true) return;
   final selectedIds = ref.read(selectedLocationsProvider);

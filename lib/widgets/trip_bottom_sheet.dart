@@ -41,7 +41,9 @@ import '../core/haptics.dart';
 import '../core/theme.dart';
 import 'leg_rail.dart';
 import 'unvisited_places_sheet.dart';
+import 'map_selection_bar.dart';
 import 'optimized_location_card.dart';
+import 'place_selection_actions.dart';
 import 'stop_line.dart';
 import 'reordered_by_line.dart';
 import 'optimize_day_button.dart';
@@ -300,6 +302,72 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     _listQuery.value = value;
   }
 
+  /// Picking places on this list (its SELECT button) rather than on a
+  /// trip page: rows then toggle on a tap and show their tick box.
+  bool _selecting(WidgetRef ref) =>
+      ref.watch(isSelectionModeProvider) && ref.watch(mapListSelectingProvider);
+
+  /// SELECT: the search goes (ALL then means every place on the list) and
+  /// the bar takes the search field's place.
+  void _startSelecting() {
+    AppHaptics.light();
+    _searchSettleTimer?.cancel();
+    _searchController.clear();
+    _searchQuery.value = '';
+    _lastListMatchIds = null;
+    _listQuery.value = '';
+    FocusScope.of(context).unfocus();
+    startMapSelection(ref);
+  }
+
+  /// SELECT beside the STOPS heading, for members who can change places.
+  Widget? _selectButton(WidgetRef ref) {
+    if (_selecting(ref)) return null;
+    if (!(ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false)) {
+      return null;
+    }
+    final p = LinesPalette.of(context);
+    return TextButton(
+      key: const ValueKey('sheet-select'),
+      onPressed: _startSelecting,
+      style: TextButton.styleFrom(
+        foregroundColor: p.ink,
+        minimumSize: const Size(44, 36),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        tapTargetSize: MaterialTapTargetSize.padded,
+      ),
+      child: Text('SELECT', style: LinesType.button(p.ink, size: 14)),
+    );
+  }
+
+  /// The bar that stands in for the search field while selecting.
+  Widget _buildSelectionBar(BuildContext context, WidgetRef ref) {
+    final allDays = ref.watch(allDaysModeProvider);
+    final day = ref.watch(selectedDateProvider);
+    final now = DateTime.now();
+    final pastDay =
+        !allDays && day.isBefore(DateTime(now.year, now.month, now.day));
+    final write =
+        ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false;
+    final ids = allDays
+        ? <String>{
+            for (final stops in ref.watch(allDayStopsProvider).values)
+              for (final l in stops) l.id,
+          }.toList()
+        : [for (final l in ref.watch(locationsForSelectedDateProvider)) l.id];
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: MapSelectionBar(
+        allIds: ids,
+        day: allDays ? null : day,
+        hasWriteAccess: write,
+        canEdit: write && !pastDay,
+        promptContext: this.context,
+        actionsRef: this.ref,
+      ),
+    );
+  }
+
   /// Snap targets shared between the drag-handle tap and the sticky-region
   /// drag forwarder below. Mirrors the [DraggableScrollableSheet.snapSizes]
   /// passed to the sheet's builder.
@@ -403,6 +471,17 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     // guaranteed alive for every day-switch source (map day picker, Whole
     // trip date headers, external focus requests).
     ref.watch(routeClearerProvider);
+    // A selection is of one list: another day, All days or another trip
+    // ends it.
+    void endSelection(Object? _, Object? __) {
+      if (ref.read(mapListSelectingProvider)) clearPlaceSelection(ref);
+    }
+
+    ref.listen(selectedDateProvider, endSelection);
+    ref.listen(allDaysModeProvider, endSelection);
+    ref.listen<String?>(
+        realtimeActiveTripProvider.select((t) => t.valueOrNull?.id),
+        endSelection);
     // Narrow: only flips when the board goes from empty to not (and back).
     final hasPinnedLocations =
         ref.watch(tripProvider.select((s) => s.pinnedLocations.isNotEmpty));
@@ -650,10 +729,14 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
                               if (_nearCollapsed) {
                                 return const SizedBox.shrink();
                               }
-                              return Padding(
-                                padding: const EdgeInsets.only(bottom: 4),
-                                child: _buildPlanSearchField(context),
-                              );
+                              return Consumer(builder: (context, ref, _) {
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: _selecting(ref)
+                                      ? _buildSelectionBar(context, ref)
+                                      : _buildPlanSearchField(context),
+                                );
+                              });
                             },
                           ),
                       ],
@@ -849,11 +932,25 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
         padding: const EdgeInsets.only(top: 8, bottom: 4, left: 4, right: 4),
         child: Row(
           children: [
-            Text('STOPS · $total',
-                key: const ValueKey('sheet-stops-heading'),
-                style: LinesType.eyebrow(p.ink, size: 13)),
-            const Spacer(),
-            Text('BY DAY', style: LinesType.eyebrow(p.quiet, size: 12)),
+            Flexible(
+              child: Text('STOPS · $total',
+                  key: const ValueKey('sheet-stops-heading'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: LinesType.eyebrow(p.ink, size: 13)),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text('BY DAY',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: LinesType.eyebrow(p.quiet, size: 12)),
+            ),
+            if (_selectButton(ref) case final select?) ...[
+              const SizedBox(width: 6),
+              select,
+            ],
             if (_canShareRoute(ref)) ...[
               const SizedBox(width: 6),
               TextButton.icon(
@@ -927,7 +1024,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           onLocationTap: onLocationTap,
           tripId: _mapTripId,
           day: day,
-          selectable: false,
+          selectable: _selecting(ref),
           siblings: stops,
           hold: holds[l.id],
           line: StopLine(
@@ -1310,32 +1407,35 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     }
   }
 
+  /// A past day, said plainly: its order stays as it was (no Optimize,
+  /// no moving or skipping its places). Places can still be marked done.
   Widget _buildHistoryBanner(BuildContext context) {
+    final p = LinesPalette.of(context);
     return Container(
-      margin: const EdgeInsets.only(top: 16),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      key: const ValueKey('sheet-past-day'),
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.secondary.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: Theme.of(context).colorScheme.secondary.withValues(alpha: 0.5),
-          width: 1,
-        ),
+        color: p.pale,
+        borderRadius: BorderRadius.circular(4),
       ),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            Icons.history_toggle_off,
-            color: Theme.of(context).colorScheme.secondary,
-            size: 20,
-          ),
+          Icon(Icons.history_rounded, size: 20, color: p.ink),
           const SizedBox(width: 10),
-          Text(
-            'Viewing Past Trip (Read-Only)',
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                color: Theme.of(context).colorScheme.secondary,
-                fontWeight: FontWeight.bold),
+          Expanded(
+            child: Text.rich(
+              TextSpan(children: [
+                TextSpan(
+                    text: 'PAST DAY  ',
+                    style: LinesType.eyebrow(p.ink, size: 13)),
+                TextSpan(
+                    text: 'Kept as it was: no moving or optimizing.',
+                    style: LinesType.body(p.quiet, size: 13)),
+              ]),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ],
       ),
@@ -1885,11 +1985,26 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
         padding: const EdgeInsets.only(top: 8, bottom: 8, left: 4, right: 4),
         child: Row(
           children: [
-            Text('STOPS · ${allNormal.length}',
-                key: const ValueKey('sheet-stops-heading'),
-                style: LinesType.eyebrow(p.ink, size: 13)),
-            const Spacer(),
-            Text(orderWord, style: LinesType.eyebrow(p.quiet, size: 12)),
+            Flexible(
+              child: Text('STOPS · ${allNormal.length}',
+                  key: const ValueKey('sheet-stops-heading'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: LinesType.eyebrow(p.ink, size: 13)),
+            ),
+            const SizedBox(width: 8),
+            // Gives way (ellipsis) before SELECT and SHARE do.
+            Expanded(
+              child: Text(orderWord,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: LinesType.eyebrow(p.quiet, size: 12)),
+            ),
+            if (_selectButton(ref) case final select?) ...[
+              const SizedBox(width: 6),
+              select,
+            ],
             // The route as a picture, on the day's line while there is a
             // route to share (flow A; it left the layers sheet).
             if (_canShareRoute(ref)) ...[
@@ -1927,7 +2042,9 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
 
     // Drag to reorder inside the day (flow plan, step 3), for members who
     // can edit; off while searching (the list then hides stops).
+    final selecting = _selecting(ref);
     final canReorder = query.isEmpty &&
+        !selecting &&
         (ref.watch(hasActiveTripWriteAccessProvider).valueOrNull ?? false);
     final selectedDay = ref.watch(selectedDateProvider);
     // The day's line (Lines), in the colour the map gives the day.
@@ -1992,8 +2109,8 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           onLocationTap: onLocationTap,
           tripId: _mapTripId,
           day: selectedDay,
-          // The map has no selection bar; holding a row carries it.
-          selectable: false,
+          // SELECT on the list picks rows; otherwise holding one carries it.
+          selectable: selecting,
           line: lineAt(idx),
         );
       } else {
@@ -2032,7 +2149,7 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
           onLocationTap: onLocationTap,
           tripId: _mapTripId,
           day: selectedDay,
-          selectable: false,
+          selectable: selecting,
           line: lineAt(idx),
           hold: holds[location.id],
           isNextStop: location.id == nextStopId,
@@ -2113,43 +2230,42 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
     widgets.addAll(_optimizeUnderStops(context, ref,
         stops: allNormal, searching: query.isNotEmpty));
 
-    // Skipped locations section
+    // The skipped places, under the day's line: off the route, each on
+    // its own short piece of line (Sam, 2026-12-19: the old cards went).
     if (skippedLocations.isNotEmpty) {
-      widgets.add(
-        Padding(
-          padding: const EdgeInsets.only(top: 24.0, bottom: 8.0, left: 4.0),
-          child: Row(
-            children: [
-              Icon(Icons.remove_circle_outline,
-                  color: Colors.grey[600], size: 20),
-              const SizedBox(width: 8),
-              Text(
-                'Skipped Locations',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(color: Colors.grey[600]),
-              ),
-            ],
-          ),
+      final p = LinesPalette.of(context);
+      widgets.add(Padding(
+        padding: const EdgeInsets.only(top: 22, bottom: 4, left: 4, right: 4),
+        child: Row(
+          children: [
+            Text('SKIPPED · ${skippedLocations.length}',
+                key: const ValueKey('sheet-skipped-heading'),
+                style: LinesType.eyebrow(p.ink, size: 13)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text('NOT ON THE ROUTE',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: LinesType.eyebrow(p.quiet, size: 12)),
+            ),
+          ],
         ),
-      );
-
-      // Add skipped location cards
+      ));
       for (final location in skippedLocations) {
-        widgets.add(
-          OptimizedLocationCard(
-            key: ValueKey('skipped_${location.id}'),
-            location: location,
-            number: -1,
-            scrollController: scrollController,
-            sheetController: sheetController,
-            onLocationTap: onLocationTap,
-            tripId: _mapTripId,
-            day: ref.watch(selectedDateProvider),
-            selectable: false,
-          ),
-        );
+        widgets.add(OptimizedLocationCard(
+          key: ValueKey('skipped_${location.id}'),
+          location: location,
+          number: -1,
+          scrollController: scrollController,
+          sheetController: sheetController,
+          onLocationTap: onLocationTap,
+          tripId: _mapTripId,
+          day: selectedDay,
+          selectable: selecting,
+          line:
+              StopLine(color: dayColor, routed: false, first: true, last: true),
+        ));
       }
     }
 
@@ -2164,7 +2280,10 @@ class _TripBottomSheetState extends ConsumerState<TripBottomSheet> {
 
   List<Widget> _optimizeUnderStops(BuildContext context, WidgetRef ref,
       {required List<LocationModel> stops, required bool searching}) {
-    if (searching || ref.watch(allDaysModeProvider)) return const [];
+    // Not while picking places: the bar holds what can be done then.
+    if (searching || ref.watch(allDaysModeProvider) || _selecting(ref)) {
+      return const [];
+    }
     final tripId =
         ref.watch(realtimeActiveTripProvider.select((t) => t.valueOrNull?.id));
     final day = ref.watch(selectedDateProvider);

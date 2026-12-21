@@ -148,6 +148,10 @@ final highlightedLocationIndexProvider = Provider<int?>((ref) {
 final isSelectionModeProvider = StateProvider<bool>((ref) => false);
 final selectedLocationsProvider = StateProvider<Set<String>>((ref) => {});
 
+/// The selection was started from the map's list (its SELECT button), not
+/// from a trip page: each of the two only shows a selection it started.
+final mapListSelectingProvider = StateProvider<bool>((ref) => false);
+
 // Provider for the currently selected date for filtering locations
 final selectedDateProvider = StateProvider<DateTime>((ref) {
   final now = DateTime.now();

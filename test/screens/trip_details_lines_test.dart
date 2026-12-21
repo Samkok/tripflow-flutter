@@ -213,6 +213,10 @@ void main() {
     // The dates under the name open "The trip".
     await tester.scrollUntilVisible(
         find.byKey(const Key('trip-page-dates')), -200);
+    // scrollUntilVisible stops once any of it shows; on some dates that
+    // left the row 10 px above the screen and the tap missed.
+    await tester.ensureVisible(find.byKey(const Key('trip-page-dates')));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(const Key('trip-page-dates')));
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 200));
